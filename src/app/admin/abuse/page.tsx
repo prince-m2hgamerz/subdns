@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { EmptyState, LoadingState } from "@/components/ui/state";
+import { ShieldAlert } from "lucide-react";
 
 type AbuseFlag = {
   id: string;
@@ -43,42 +46,54 @@ const statusBadge: Record<string, "destructive" | "warning" | "default" | "prima
 };
 
 export default function AdminAbusePage() {
-  const { data: session, status: authStatus } = useSession();
+  const { status: authStatus } = useSession();
   const [flags, setFlags] = useState<AbuseFlag[]>([]);
   const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 20, total: 0, pages: 0 });
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("pending");
   const [search, setSearch] = useState("");
-
-  const fetchFlags = useCallback(async (page: number) => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({ page: String(page), limit: "20" });
-      if (statusFilter !== "all") params.set("status", statusFilter);
-      if (search.trim()) params.set("search", search.trim());
-      const res = await fetch(`/api/admin/abuse?${params.toString()}`);
-      if (!res.ok) throw new Error("Failed to fetch");
-      const data = await res.json();
-      setFlags(data.flags);
-      setPagination(data.pagination);
-    } catch {
-      redirect("/auth/login");
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter, search]);
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     if (authStatus === "unauthenticated") redirect("/auth/login");
-    if (authStatus === "authenticated") {
-      setPagination((prev) => ({ ...prev, page: 1 }));
-      fetchFlags(1);
-    }
-  }, [authStatus, statusFilter, fetchFlags]);
+    if (authStatus !== "authenticated") return;
+    let active = true;
+    const params = new URLSearchParams({ page: String(page), limit: "20" });
+    if (statusFilter !== "all") params.set("status", statusFilter);
+    if (search.trim()) params.set("search", search.trim());
 
-  const goToPage = (page: number) => {
-    setPagination((prev) => ({ ...prev, page }));
-    fetchFlags(page);
+    fetch(`/api/admin/abuse?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed"))))
+      .then((data) => {
+        if (!active) return;
+        setFlags(data.flags);
+        setPagination(data.pagination);
+      })
+      .catch(() => {
+        if (active) redirect("/auth/login");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authStatus, statusFilter, search, page]);
+
+  const reloadFlags = async (targetPage: number) => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ page: String(targetPage), limit: "20" });
+      if (statusFilter !== "all") params.set("status", statusFilter);
+      if (search.trim()) params.set("search", search.trim());
+      const res = await fetch(`/api/admin/abuse?${params.toString()}`);
+      if (!res.ok) throw new Error("Failed");
+      const data = await res.json();
+      setFlags(data.flags);
+      setPagination(data.pagination);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleReview = async (id: string, reviewStatus: string) => {
@@ -89,52 +104,43 @@ export default function AdminAbusePage() {
       body: JSON.stringify({ id, reviewStatus, reviewNote: note || null }),
     });
     if (res.ok) {
-      fetchFlags(pagination.page);
+      await reloadFlags(page);
     }
   };
 
   if (authStatus === "loading" || loading) {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="h-10 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <LoadingState label="Loading abuse flags..." rows={5} />;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Abuse Flags</h1>
-        <p className="text-sm text-neutral-500">
-          {pagination.total} total flags
-        </p>
+        <h1 className="text-xl font-medium tracking-tight">Abuse Flags</h1>
+        <p className="mt-1 text-sm text-muted-foreground tabular-nums">{pagination.total} total flags</p>
       </div>
 
       <Card>
         <CardHeader>
-          <div className="flex flex-wrap items-center gap-2 justify-between">
-            <CardTitle>Flagged Subdomains</CardTitle>
-            <div className="flex items-center gap-2">
-              <input
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle className="text-base">Flagged Subdomains</CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
                 type="text"
                 placeholder="Search name or domain..."
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="h-10 rounded-lg border border-neutral-200 bg-white px-3 text-sm dark:border-neutral-800 dark:bg-neutral-950"
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-56"
               />
               <select
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="h-10 rounded-lg border border-neutral-200 bg-white px-3 text-sm dark:border-neutral-800 dark:bg-neutral-950"
+                onChange={(e) => {
+                  setStatusFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-10 rounded-xl border border-border bg-card px-3 text-sm text-foreground"
               >
                 {STATUS_OPTIONS.map((s) => (
                   <option key={s} value={s}>
@@ -147,35 +153,38 @@ export default function AdminAbusePage() {
         </CardHeader>
         <CardContent>
           {flags.length === 0 ? (
-            <div className="py-12 text-center">
-              <p className="text-sm text-neutral-500">No abuse flags found.</p>
-            </div>
+            <EmptyState
+              icon={ShieldAlert}
+              title="No abuse flags found"
+              description="No flagged subdomains match your current filter."
+            />
           ) : (
             <>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-neutral-200 dark:border-neutral-800">
-                      <th className="px-3 py-2 text-left font-medium text-neutral-500">Subdomain</th>
-                      <th className="px-3 py-2 text-left font-medium text-neutral-500">Target</th>
-                      <th className="px-3 py-2 text-left font-medium text-neutral-500">Score</th>
-                      <th className="px-3 py-2 text-left font-medium text-neutral-500">Verdict</th>
-                      <th className="px-3 py-2 text-left font-medium text-neutral-500">Status</th>
-                      <th className="px-3 py-2 text-left font-medium text-neutral-500">User</th>
-                      <th className="px-3 py-2 text-left font-medium text-neutral-500">Date</th>
-                      <th className="px-3 py-2 text-left font-medium text-neutral-500">Actions</th>
+                    <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
+                      <th className="px-3 py-2.5 font-medium">Subdomain</th>
+                      <th className="px-3 py-2.5 font-medium">Target</th>
+                      <th className="px-3 py-2.5 font-medium">Score</th>
+                      <th className="px-3 py-2.5 font-medium">Verdict</th>
+                      <th className="px-3 py-2.5 font-medium">Status</th>
+                      <th className="px-3 py-2.5 font-medium">User</th>
+                      <th className="px-3 py-2.5 font-medium">Date</th>
+                      <th className="px-3 py-2.5 font-medium">Actions</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="divide-y divide-border">
                     {flags.map((f) => (
-                      <tr
-                        key={f.id}
-                        className="border-b border-neutral-100 dark:border-neutral-900"
-                      >
+                      <tr key={f.id} className="hover:bg-surface-subtle/50">
                         <td className="px-3 py-3 font-mono text-xs">{f.subdomainName}</td>
                         <td className="px-3 py-3 font-mono text-xs">{f.targetDomain}</td>
                         <td className="px-3 py-3">
-                          <span className={`font-mono text-xs ${f.score >= 60 ? "text-red-500" : f.score >= 30 ? "text-amber-500" : ""}`}>
+                          <span
+                            className={`font-mono text-xs font-medium tabular-nums ${
+                              f.score >= 60 ? "text-danger" : f.score >= 30 ? "text-warning" : "text-foreground"
+                            }`}
+                          >
                             {f.score}
                           </span>
                         </td>
@@ -185,21 +194,19 @@ export default function AdminAbusePage() {
                           </Badge>
                         </td>
                         <td className="px-3 py-3">
-                          <Badge variant={statusBadge[f.reviewStatus] ?? "default"}>
-                            {f.reviewStatus}
-                          </Badge>
+                          <Badge variant={statusBadge[f.reviewStatus] ?? "default"}>{f.reviewStatus}</Badge>
                         </td>
-                        <td className="px-3 py-3">{f.user?.email || "—"}</td>
-                        <td className="px-3 py-3 text-neutral-500">
+                        <td className="px-3 py-3 text-xs">{f.user?.email || "—"}</td>
+                        <td className="px-3 py-3 text-xs text-muted-foreground">
                           {new Date(f.createdAt).toLocaleDateString()}
                         </td>
                         <td className="px-3 py-3">
-                          {f.reviewStatus === "pending" && (
-                            <div className="flex gap-1">
+                          {f.reviewStatus === "pending" ? (
+                            <div className="flex gap-1.5">
                               <Button
                                 variant="outline"
                                 size="sm"
-                                className="text-green-600 border-green-300"
+                                className="border-success/40 text-success hover:bg-success-muted"
                                 onClick={() => handleReview(f.id, "approved")}
                               >
                                 Approve
@@ -207,17 +214,14 @@ export default function AdminAbusePage() {
                               <Button
                                 variant="outline"
                                 size="sm"
-                                className="text-red-600 border-red-300"
+                                className="border-danger/40 text-danger hover:bg-danger-muted"
                                 onClick={() => handleReview(f.id, "rejected")}
                               >
                                 Reject
                               </Button>
                             </div>
-                          )}
-                          {f.reviewStatus !== "pending" && (
-                            <span className="text-xs text-neutral-400">
-                              {f.reviewStatus}
-                            </span>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">{f.reviewStatus}</span>
                           )}
                         </td>
                       </tr>
@@ -228,23 +232,23 @@ export default function AdminAbusePage() {
 
               {pagination.pages > 1 && (
                 <div className="mt-4 flex items-center justify-between">
-                  <span className="text-sm text-neutral-500">
+                  <span className="text-xs text-muted-foreground tabular-nums">
                     Page {pagination.page} of {pagination.pages}
                   </span>
                   <div className="flex gap-2">
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={pagination.page <= 1 || loading}
-                      onClick={() => goToPage(pagination.page - 1)}
+                      disabled={page <= 1 || loading}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
                     >
                       Previous
                     </Button>
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={pagination.page >= pagination.pages || loading}
-                      onClick={() => goToPage(pagination.page + 1)}
+                      disabled={page >= pagination.pages || loading}
+                      onClick={() => setPage((p) => p + 1)}
                     >
                       Next
                     </Button>

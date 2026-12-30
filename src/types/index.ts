@@ -36,7 +36,7 @@ export interface ActivityItem {
   description: string;
   ip: string | null;
   userAgent: string | null;
-  metadata: any;
+  metadata: Record<string, unknown> | null;
   userId: string | null;
   subdomainId: string | null;
   createdAt: Date;

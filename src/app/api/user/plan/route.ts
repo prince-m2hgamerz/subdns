@@ -20,7 +20,10 @@ export async function GET(req: NextRequest) {
     }
 
     return NextResponse.json({ plan: user.plan || "BRONZE" });
-  } catch (error: any) {
-    return NextResponse.json({ error: error?.message || "Failed to fetch plan" }, { status: 500 });
+  } catch (error: unknown) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to fetch plan" },
+      { status: 500 },
+    );
   }
 }

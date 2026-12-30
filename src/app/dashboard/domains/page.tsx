@@ -2,10 +2,13 @@
 
 import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { EmptyState, LoadingState } from "@/components/ui/state";
 import { Globe, Plus, Loader2, CheckCircle, XCircle, Trash2, RefreshCw } from "lucide-react";
 
 interface CustomDomain {
@@ -24,7 +27,7 @@ interface SubdomainOption {
 }
 
 export default function CustomDomainsPage() {
-  const { data: session, status: authStatus } = useSession();
+  const { status: authStatus } = useSession();
   const [domains, setDomains] = useState<CustomDomain[]>([]);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
@@ -34,15 +37,7 @@ export default function CustomDomainsPage() {
   const [showAddForm, setShowAddForm] = useState(false);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (authStatus === "authenticated") {
-      fetchDomains();
-      fetchSubdomains();
-    }
-  }, [authStatus]);
-
-  async function fetchDomains() {
-    setLoading(true);
+  const fetchDomains = useCallback(async () => {
     try {
       const res = await fetch("/api/custom-domains");
       if (res.ok) {
@@ -52,22 +47,38 @@ export default function CustomDomainsPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
-  async function fetchSubdomains() {
-    try {
-      const res = await fetch("/api/subdomains");
-      if (res.ok) {
-        const data = await res.json();
-        setSubdomains(
-          (data.subdomains || []).map((s: any) => ({
-            id: s.id,
-            name: `${s.name}.${s.domain}`,
-          }))
-        );
-      }
-    } catch {}
-  }
+  useEffect(() => {
+    if (authStatus !== "authenticated") return;
+    let active = true;
+    Promise.all([fetch("/api/custom-domains"), fetch("/api/subdomains")])
+      .then(async ([domRes, subRes]) => {
+        if (!active) return;
+        if (domRes.ok) {
+          const data = await domRes.json();
+          if (active) setDomains(data.data || []);
+        }
+        if (subRes.ok) {
+          const data = await subRes.json();
+          if (active) {
+            setSubdomains(
+              (data.subdomains || []).map((s: { id: string; name: string; domain: string }) => ({
+                id: s.id,
+                name: `${s.name}.${s.domain}`,
+              })),
+            );
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authStatus]);
 
   async function handleAdd() {
     if (!newDomain.trim()) return;
@@ -101,13 +112,11 @@ export default function CustomDomainsPage() {
       const res = await fetch(`/api/custom-domains/${id}/verify`, {
         method: "POST",
       });
-      if (res.ok) {
-        await fetchDomains();
-      } else {
+      if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         alert(data.error || `Verification failed (${res.status})`);
-        await fetchDomains();
       }
+      await fetchDomains();
     } finally {
       setVerifyingId(null);
     }
@@ -128,72 +137,51 @@ export default function CustomDomainsPage() {
   const statusIcon = (status: string) => {
     switch (status) {
       case "VERIFIED":
-        return <CheckCircle className="h-4 w-4 text-green-500" />;
+        return <CheckCircle className="h-4 w-4 text-success" />;
       case "FAILED":
-        return <XCircle className="h-4 w-4 text-red-500" />;
+        return <XCircle className="h-4 w-4 text-danger" />;
       default:
-        return <Loader2 className="h-4 w-4 text-yellow-500 animate-spin" />;
+        return <Loader2 className="h-4 w-4 animate-spin text-warning" />;
     }
   };
 
   if (authStatus === "loading") {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="h-12 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900"
-                />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <LoadingState label="Loading custom domains..." rows={3} />;
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Custom Domains</h1>
-          <p className="text-sm text-neutral-500">
-            Bring your own domain and point it to your subDNS records
+          <h1 className="text-xl font-medium tracking-tight text-foreground">Custom Domains</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Bring your own domain and point it to your SubDNS records
           </p>
         </div>
-        <Button
-          variant="primary"
-          onClick={() => setShowAddForm(!showAddForm)}
-        >
-          <Plus className="mr-2 h-4 w-4" />
+        <Button variant="primary" size="sm" onClick={() => setShowAddForm(!showAddForm)}>
+          <Plus className="h-4 w-4" />
           Add Domain
         </Button>
       </div>
 
       {showAddForm && (
         <Card>
-          <CardContent className="p-4">
+          <CardContent className="p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-              <div className="flex-1">
-                <label className="mb-1 block text-xs text-muted-foreground">
-                  Domain
-                </label>
+              <div className="flex-1 space-y-1.5">
+                <Label htmlFor="custom-domain-input">Domain</Label>
                 <Input
+                  id="custom-domain-input"
                   placeholder="example.com"
                   value={newDomain}
                   onChange={(e) => setNewDomain(e.target.value)}
                 />
               </div>
-              <div className="flex-1">
-                <label className="mb-1 block text-xs text-muted-foreground">
-                  Link to Subdomain (optional)
-                </label>
+              <div className="flex-1 space-y-1.5">
+                <Label htmlFor="custom-domain-sub">Link to Subdomain (optional)</Label>
                 <select
-                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background"
+                  id="custom-domain-sub"
+                  className="flex h-10 w-full rounded-xl border border-border-strong bg-input px-3.5 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   value={selectedSubdomain}
                   onChange={(e) => setSelectedSubdomain(e.target.value)}
                 >
@@ -207,14 +195,11 @@ export default function CustomDomainsPage() {
               </div>
               <Button
                 variant="primary"
+                size="md"
                 onClick={handleAdd}
                 disabled={adding || !newDomain.trim()}
               >
-                {adding ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  "Add"
-                )}
+                {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : "Add"}
               </Button>
             </div>
           </CardContent>
@@ -222,53 +207,45 @@ export default function CustomDomainsPage() {
       )}
 
       {loading ? (
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="h-12 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900"
-                />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+        <LoadingState label="Loading domains..." rows={3} />
       ) : domains.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center gap-2 py-12">
-            <Globe className="h-8 w-8 text-neutral-400" />
-            <p className="text-sm text-neutral-500">No custom domains yet</p>
-            <Button
-              variant="primary"
-              size="sm"
-              className="mt-2"
-              onClick={() => setShowAddForm(true)}
-            >
+        <EmptyState
+          icon={Globe}
+          title="No custom domains yet"
+          description="Add a domain you own and verify ownership via a TXT record."
+          action={
+            <Button variant="primary" size="sm" onClick={() => setShowAddForm(true)}>
               Add your first domain
             </Button>
-          </CardContent>
-        </Card>
+          }
+        />
       ) : (
         <div className="space-y-3">
           {domains.map((d) => (
             <Card key={d.id}>
               <CardHeader className="pb-2">
-                <div className="flex items-start justify-between">
+                <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1">
                     <CardTitle className="text-base">{d.domain}</CardTitle>
                     {d.subdomainName && (
-                      <div className="text-xs text-neutral-500">
+                      <div className="text-xs text-muted-foreground">
                         Linked to: {d.subdomainName}
                       </div>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <Badge
+                    variant={
+                      d.verificationStatus === "VERIFIED"
+                        ? "success"
+                        : d.verificationStatus === "FAILED"
+                          ? "destructive"
+                          : "warning"
+                    }
+                    className="gap-1.5"
+                  >
                     {statusIcon(d.verificationStatus)}
-                    <span className="text-xs text-muted-foreground">
-                      {d.verificationStatus}
-                    </span>
-                  </div>
+                    {d.verificationStatus}
+                  </Badge>
                 </div>
               </CardHeader>
               <CardContent>
@@ -282,23 +259,25 @@ export default function CustomDomainsPage() {
                         disabled={verifyingId === d.id}
                       >
                         {verifyingId === d.id ? (
-                          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <RefreshCw className="mr-1 h-3 w-3" />
+                          <RefreshCw className="h-3.5 w-3.5" />
                         )}
                         Verify
                       </Button>
-                      <code className="rounded bg-neutral-100 px-2 py-1 text-xs dark:bg-neutral-800">
+                      <code className="rounded-xl border border-border bg-surface px-3 py-1 font-mono text-xs text-foreground">
                         TXT: {d.verificationToken}
                       </code>
                     </>
                   )}
                   <Button
-                    variant="ghost"
-                    size="sm"
+                    variant="outline"
+                    size="icon-sm"
+                    className="border-danger/30 text-danger hover:bg-danger-muted hover:text-danger"
                     onClick={() => handleDelete(d.id)}
+                    aria-label="Delete domain"
                   >
-                    <Trash2 className="h-3 w-3 text-red-400" />
+                    <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 </div>
               </CardContent>

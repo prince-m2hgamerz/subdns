@@ -1,315 +1,182 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import Link from "next/link";
+import { Package } from "lucide-react";
+import { CodeBlock } from "@/components/docs/code-block";
+import { cn } from "@/lib/utils";
 
-const languages = [
-  { id: "node", label: "Node.js" },
-  { id: "python", label: "Python" },
-  { id: "go", label: "Go" },
-  { id: "curl", label: "curl" },
-] as const;
+type Lang = "ts" | "python" | "go";
 
-type Lang = (typeof languages)[number]["id"];
-
-const examples: Record<Lang, { title: string; code: string }[]> = {
-  node: [
-    {
-      title: "npm",
-      code: "npm install @subdns/sdk",
-    },
-    {
-      title: "pnpm",
-      code: "pnpm add @subdns/sdk",
-    },
-    {
-      title: "yarn",
-      code: "yarn add @subdns/sdk",
-    },
-  ],
-  python: [
-    {
-      title: "pip",
-      code: "pip install subdns",
-    },
-    {
-      title: "uv",
-      code: "uv add subdns",
-    },
-  ],
-  go: [
-    {
-      title: "go get",
-      code: "go get github.com/subdns/sdk-go",
-    },
-  ],
-  curl: [
-    {
-      title: "",
-      code: "# curl is pre-installed on most systems.\n# No additional installation required.",
-    },
-  ],
+const INSTALL_BY_LANG: Record<Lang, string> = {
+  ts: "npm install @subdns/sdk",
+  python: "pip install subdns",
+  go: "go get github.com/subdns/sdk-go",
 };
 
-const initExamples: Record<Lang, string> = {
-  node: `import { SubDNS } from "@subdns/sdk";
+const QUICKSTART_BY_LANG: Record<Lang, string> = {
+  ts: `import { SubDNS } from "@subdns/sdk";
 
-const client = new SubDNS({
-  apiKey: process.env.SUBDNS_API_KEY,
+const subdns = new SubDNS({
+  apiKey: process.env.SUBDNS_API_KEY!,
+});
+
+// Claim a subdomain
+const subdomain = await subdns.subdomains.create({ name: "my-app" });
+
+// Add a proxied A record
+await subdns.dns.create({
+  subdomainId: subdomain.id,
+  type: "A",
+  name: "@",
+  content: "192.0.2.42",
+  proxied: true,
 });`,
-  python: `from subdns import SubDNS
+  python: `import os
+from subdns import SubDNS
 
-client = SubDNS(
-    api_key=os.environ["SUBDNS_API_KEY"]
+client = SubDNS(api_key=os.environ["SUBDNS_API_KEY"])
+
+subdomain = client.subdomains.create(name="my-app")
+client.dns.create(
+    subdomain_id=subdomain.id,
+    type="A",
+    name="@",
+    content="192.0.2.42",
+    proxied=True,
 )`,
-  go: `import (
+  go: `package main
+
+import (
+  "os"
   "github.com/subdns/sdk-go"
 )
 
-client := subdns.NewClient(
-  os.Getenv("SUBDNS_API_KEY"),
-)`,
-  curl: `# Store your API key for reuse
-export SUBDNS_API_KEY="subdns_xxxxx"
-
-# All requests use the Authorization header
-BASE="https://subdns.m2hio.in"`,
-};
-
-const claimExamples: Record<Lang, string> = {
-  node: `const subdomain = await client.subdomains.create({
-  name: "my-project",
-  type: "CNAME",
-  target: "my-project.vercel.app",
-});
-
-console.log(subdomain.fullDomain);
-// → "my-project.m2hio.in"`,
-  python: `subdomain = client.subdomains.create(
-    name="my-project",
-    type="CNAME",
-    target="my-project.vercel.app",
-)
-
-print(subdomain.full_domain)
-# → "my-project.m2hio.in"`,
-  go: `subdomain, err := client.Subdomains.Create(
-  ctx,
-  &subdns.CreateSubdomainInput{
-    Name:   "my-project",
-    Type:   subdns.RecordTypeCNAME,
-    Target: "my-project.vercel.app",
-  },
-)
-if err != nil {
-  log.Fatal(err)
-}
-fmt.Println(subdomain.FullDomain)
-// → "my-project.m2hio.in"`,
-  curl: `curl -s $BASE/api/subdomains \\
-  -H "Authorization: Bearer $SUBDNS_API_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "name": "my-project",
-    "type": "CNAME",
-    "target": "my-project.vercel.app"
-  }'`,
-};
-
-const listExamples: Record<Lang, string> = {
-  node: `const subdomains = await client.subdomains.list();
-
-subdomains.forEach((sd) => {
-  console.log(sd.fullDomain, sd.status);
-});`,
-  python: `subdomains = client.subdomains.list()
-
-for sd in subdomains:
-    print(sd.full_domain, sd.status)`,
-  go: `subdomains, err := client.Subdomains.List(ctx)
-if err != nil {
-  log.Fatal(err)
-}
-for _, sd := range subdomains {
-  fmt.Println(sd.FullDomain, sd.Status)
-}`,
-  curl: `curl -s $BASE/api/subdomains \\
-  -H "Authorization: Bearer $SUBDNS_API_KEY"`,
-};
-
-const dnsExamples: Record<Lang, string> = {
-  node: `const record = await client.dnsRecords.create({
-  subdomainId: "clx...",
-  type: "A",
-  name: "www",
-  content: "76.76.21.21",
-  proxied: true,
-});
-
-console.log(record.id);`,
-  python: `record = client.dns_records.create(
-    subdomain_id="clx...",
-    type="A",
-    name="www",
-    content="76.76.21.21",
-    proxied=True,
-)
-
-print(record.id)`,
-  go: `record, err := client.DnsRecords.Create(
-  ctx,
-  &subdns.CreateDnsRecordInput{
-    SubdomainID: "clx...",
-    Type:        subdns.RecordTypeA,
-    Name:        "www",
-    Content:     "76.76.21.21",
+func main() {
+  client := subdns.NewClient(os.Getenv("SUBDNS_API_KEY"))
+  sub, _ := client.Subdomains.Create(subdns.CreateSubdomainInput{Name: "my-app"})
+  _, _ = client.DNS.Create(subdns.CreateDNSInput{
+    SubdomainID: sub.ID,
+    Type:        "A",
+    Name:        "@",
+    Content:     "192.0.2.42",
     Proxied:     true,
-  },
-)
-if err != nil {
-  log.Fatal(err)
-}
-fmt.Println(record.ID)`,
-  curl: `curl -s $BASE/api/dns-records \\
-  -H "Authorization: Bearer $SUBDNS_API_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "subdomainId": "clx...",
-    "type": "A",
-    "name": "www",
-    "content": "76.76.21.21",
-    "proxied": true
-  }'`,
+  })
+}`,
 };
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      onClick={() => {
-        navigator.clipboard.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      }}
-      className="absolute right-3 top-3 cursor-pointer rounded-md border border-border bg-muted px-2 py-1 text-xs text-muted-foreground opacity-0 transition-all duration-200 group-hover:opacity-100 hover:bg-card hover:text-foreground"
-    >
-      {copied ? "Copied!" : "Copy"}
-    </button>
-  );
-}
+const DIRECT_FETCH_TS = `// Zero-dependency TypeScript helper against SubDNS REST API
+const BASE_URL = "https://subdns.m2hio.in";
 
-function CodeBlock({ code }: { code: string }) {
-  return (
-    <div className="group relative rounded-xl border border-border bg-card p-4">
-      <pre className="overflow-x-auto text-sm leading-relaxed text-foreground">
-        <code>{code}</code>
-      </pre>
-      <CopyButton text={code} />
-    </div>
-  );
-}
-
-function InlineCode({ children }: { children: React.ReactNode }) {
-  return (
-    <code className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-sm text-foreground">
-      {children}
-    </code>
-  );
-}
+export async function createDnsRecord(apiKey: string, payload: {
+  subdomainId: string;
+  type: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "NS";
+  name: string;
+  content: string;
+  ttl?: number;
+  proxied?: boolean;
+}) {
+  const res = await fetch(\`\${BASE_URL}/api/dns\`, {
+    method: "POST",
+    headers: {
+      Authorization: \`Bearer \${apiKey}\`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}`;
 
 export default function SdkDocsPage() {
-  const [lang, setLang] = useState<Lang>("node");
-
-  useEffect(() => {
-    document.title = "SDK & API Reference — SubDNS";
-  }, []);
+  const [lang, setLang] = useState<Lang>("ts");
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-16 sm:px-6 lg:px-8">
-      <div className="space-y-4">
-        <h1 className="display-lg">SDK Reference</h1>
-        <p className="text-lg text-muted-foreground">
-          Integrate SubDNS into your own applications with official SDKs for Node.js, Python, and Go.
-          Prefer raw HTTP? curl examples are included for every operation.
+    <article className="space-y-10">
+      <header className="space-y-4">
+        <span className="inline-flex items-center gap-2 rounded-full bg-[#bbe2ff]/55 px-3 py-1 font-mono text-xs font-medium text-[#1b4999]">
+          <Package className="h-3.5 w-3.5" />
+          Official Client Patterns
+        </span>
+        <h1 className="text-3xl font-medium tracking-[-0.03em] text-foreground sm:text-5xl">
+          SubDNS SDK &amp; Typed Client
+        </h1>
+        <p className="max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
+          Integrate SubDNS subdomain provisioning and DNS automation into
+          Node.js, Python, Go, or zero-dependency Edge runtimes.
         </p>
-      </div>
+      </header>
 
-      <section className="section-pad">
-        <h2 className="display-sm">Installation</h2>
-        <p className="mt-4 text-muted-foreground">
-          Choose your language:
-        </p>
-
-        <div className="mt-3 flex flex-wrap gap-2">
-          {languages.map((opt) => (
-            <button
-              key={opt.id}
-              onClick={() => setLang(opt.id)}
-              className={`cursor-pointer rounded-lg border px-4 py-2 text-sm font-medium transition-all duration-200 ${
-                lang === opt.id
-                  ? "border-primary bg-primary-muted text-primary shadow-sm"
-                  : "border-border bg-card text-muted-foreground hover:border-gray-300 hover:text-foreground"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+      <section aria-labelledby="sdk-setup" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2
+            id="sdk-setup"
+            className="text-xl font-medium tracking-tight text-foreground sm:text-2xl"
+          >
+            Quickstart by Language
+          </h2>
+          <div className="inline-flex rounded-full border border-border bg-surface p-1">
+            {(
+              [
+                { id: "ts", label: "TypeScript" },
+                { id: "python", label: "Python" },
+                { id: "go", label: "Go" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setLang(opt.id)}
+                className={cn(
+                  "rounded-full px-3.5 py-1 text-xs font-medium transition-colors",
+                  lang === opt.id
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="mt-4 space-y-3">
-          {examples[lang].map((m) => (
-            <div key={m.title}>
-              {m.title && (
-                <p className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  {m.title}
-                </p>
-              )}
-              <CodeBlock code={m.code} />
-            </div>
-          ))}
-        </div>
+        <CodeBlock
+          code={INSTALL_BY_LANG[lang]}
+          language="bash"
+          filename="Install"
+        />
+        <CodeBlock
+          code={QUICKSTART_BY_LANG[lang]}
+          language={lang}
+          filename="Provision a subdomain & DNS record"
+        />
       </section>
 
-      <section className="section-pad">
-        <h2 className="display-sm">Client Initialization</h2>
-        <p className="mt-4 text-muted-foreground">
-          Create a client instance with your API key. Generate one from your{" "}
-          <a href="/dashboard/api-keys" className="text-primary underline underline-offset-2">
-            dashboard
-          </a>
-          .
+      <section aria-labelledby="fetch-client" className="space-y-3">
+        <h2
+          id="fetch-client"
+          className="text-xl font-medium tracking-tight text-foreground sm:text-2xl"
+        >
+          Zero-Dependency Edge / Fetch Helper
+        </h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          Running in Cloudflare Workers, Next.js Route Handlers, or Deno? You
+          can call the{" "}
+          <Link href="/docs/api" className="text-[#3186ff] hover:underline">
+            SubDNS REST API
+          </Link>{" "}
+          directly using standard{" "}
+          <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-xs text-foreground">
+            fetch
+          </code>{" "}
+          with zero extra packages.
         </p>
-        <CodeBlock code={initExamples[lang]} />
+        <CodeBlock
+          code={DIRECT_FETCH_TS}
+          language="typescript"
+          filename="subdns-client.ts"
+        />
       </section>
-
-      <section className="section-pad">
-        <h2 className="display-sm">Claim a Subdomain</h2>
-        <p className="mt-4 text-muted-foreground">
-          Reserve a free subdomain and point it to your target. The response includes the full domain name and current status.
-        </p>
-        <CodeBlock code={claimExamples[lang]} />
-      </section>
-
-      <section className="section-pad">
-        <h2 className="display-sm">List Subdomains</h2>
-        <p className="mt-4 text-muted-foreground">
-          Retrieve all subdomains registered to your account.
-        </p>
-        <CodeBlock code={listExamples[lang]} />
-      </section>
-
-      <section className="section-pad">
-        <h2 className="display-sm">Manage DNS Records</h2>
-        <p className="mt-4 text-muted-foreground">
-          Add DNS records to a subdomain. Supported types: <InlineCode>A</InlineCode>,{" "}
-          <InlineCode>AAAA</InlineCode>, <InlineCode>CNAME</InlineCode>,{" "}
-          <InlineCode>TXT</InlineCode>, <InlineCode>MX</InlineCode>.
-        </p>
-        <CodeBlock code={dnsExamples[lang]} />
-        <p className="mt-3 text-sm text-muted-foreground">
-          Use the corresponding <InlineCode>update</InlineCode> / <InlineCode>delete</InlineCode>{" "}
-          methods to modify or remove records by ID.
-        </p>
-      </section>
-    </div>
+    </article>
   );
 }

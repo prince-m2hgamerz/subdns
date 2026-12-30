@@ -7,8 +7,20 @@ export async function GET(req: NextRequest) {
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  interface CustomDomainRow {
+    id: string;
+    user_id: string;
+    domain: string;
+    subdomain_id: string | null;
+    verification_token: string;
+    verification_status: string;
+    ssl_status: string;
+    subdomains?: { name?: string } | null;
+    created_at: string;
+    updated_at: string;
+  }
   const domains = await getCustomDomains(userId);
-  const data = domains.map((d: any) => ({
+  const data = (domains as CustomDomainRow[]).map((d) => ({
     id: d.id,
     userId: d.user_id,
     domain: d.domain,

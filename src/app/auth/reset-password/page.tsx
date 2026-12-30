@@ -1,17 +1,17 @@
 "use client";
 
 import { useState, FormEvent, Suspense } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { Logo } from "@/components/logo";
 import { Mail, ArrowLeft, CheckCircle, Lock, Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
-import { LiquidChrome } from "@/components/ui/liquid-chrome";
 
 function ResetForm() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const token = searchParams.get("token");
 
   const [email, setEmail] = useState("");
@@ -62,29 +62,26 @@ function ResetForm() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to reset password");
       setSuccess(true);
-    } catch (err: any) {
-      setError(err.message || "Something went wrong. Try again later.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Something went wrong. Try again later.");
     }
   };
 
   if (success) {
     return (
-      <Card className="w-full max-w-md">
+      <Card className="w-full max-w-md rounded-3xl border border-border bg-card shadow-sm">
         <CardHeader className="text-center">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
-            <CheckCircle className="h-6 w-6 text-green-600 dark:text-green-400" />
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-success-muted text-success">
+            <CheckCircle className="h-6 w-6" />
           </div>
-          <CardTitle>Password reset</CardTitle>
-          <CardDescription>
-            Your password has been reset successfully.
-          </CardDescription>
+          <CardTitle className="text-2xl font-medium">Password reset</CardTitle>
+          <CardDescription>Your password has been reset successfully.</CardDescription>
         </CardHeader>
         <CardContent className="text-center">
-          <Link
-            href="/auth/login"
-            className="inline-flex items-center gap-2 text-sm font-medium text-neutral-900 underline dark:text-white"
-          >
-            Sign in with your new password
+          <Link href="/auth/login">
+            <Button variant="primary" size="lg" className="w-full">
+              Sign in with your new password
+            </Button>
           </Link>
         </CardContent>
       </Card>
@@ -93,23 +90,22 @@ function ResetForm() {
 
   if (token) {
     return (
-      <Card className="w-full max-w-md">
+      <Card className="w-full max-w-md rounded-3xl border border-border bg-card shadow-sm">
         <CardHeader>
-          <CardTitle>Set new password</CardTitle>
-          <CardDescription>
-            Enter your new password below.
-          </CardDescription>
+          <CardTitle className="text-2xl font-medium">Set new password</CardTitle>
+          <CardDescription>Enter your new password below.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleConfirmReset} className="space-y-4">
             <div className="space-y-2">
-              <label className="text-sm font-medium">New password</label>
+              <Label htmlFor="reset-password">New password</Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-550" />
+                <Lock className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
+                  id="reset-password"
                   type={showPassword ? "text" : "password"}
                   placeholder="Min. 8 characters"
-                  className="pl-10"
+                  className="pl-10 pr-10"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
@@ -118,17 +114,20 @@ function ResetForm() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="cursor-pointer absolute right-3 top-1/2 -translate-y-1/2 text-neutral-550 hover:text-neutral-700"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
             </div>
+
             <div className="space-y-2">
-              <label className="text-sm font-medium">Confirm password</label>
+              <Label htmlFor="reset-confirm">Confirm password</Label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-550" />
+                <Lock className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
+                  id="reset-confirm"
                   type={showPassword ? "text" : "password"}
                   placeholder="Repeat your password"
                   className="pl-10"
@@ -139,10 +138,12 @@ function ResetForm() {
                 />
               </div>
             </div>
+
             {error && (
-              <p className="text-sm text-red-500">{error}</p>
+              <p className="rounded-xl bg-danger-muted px-3.5 py-2 text-sm text-danger">{error}</p>
             )}
-            <Button type="submit" variant="primary" className="w-full">
+
+            <Button type="submit" variant="primary" size="lg" className="w-full">
               Reset password
             </Button>
           </form>
@@ -153,20 +154,20 @@ function ResetForm() {
 
   if (sent) {
     return (
-      <Card className="w-full max-w-md">
+      <Card className="w-full max-w-md rounded-3xl border border-border bg-card shadow-sm">
         <CardHeader className="text-center">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
-            <CheckCircle className="h-6 w-6 text-green-600 dark:text-green-400" />
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-success-muted text-success">
+            <CheckCircle className="h-6 w-6" />
           </div>
-          <CardTitle>Check your inbox</CardTitle>
-          <CardDescription className="text-neutral-100 dark:text-white">
+          <CardTitle className="text-2xl font-medium">Check your inbox</CardTitle>
+          <CardDescription>
             If an account exists for {email}, we sent a password reset link.
           </CardDescription>
         </CardHeader>
         <CardContent className="text-center">
           <Link
             href="/auth/login"
-            className="inline-flex items-center gap-2 text-sm text-neutral-550 hover:text-neutral-900 cursor-pointer"
+            className="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-4 w-4" /> Back to login
           </Link>
@@ -176,36 +177,41 @@ function ResetForm() {
   }
 
   return (
-    <Card className="w-full max-w-md">
+    <Card className="w-full max-w-md rounded-3xl border border-border bg-card shadow-sm">
       <CardHeader>
-        <CardTitle>Reset your password</CardTitle>
-        <CardDescription>
-          Enter your email and we will send you a reset link.
-        </CardDescription>
+        <CardTitle className="text-2xl font-medium">Reset your password</CardTitle>
+        <CardDescription>Enter your email and we will send you a reset link.</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSendReset} className="space-y-4">
-          <div className="relative">
-                <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-550" />
-            <Input
-              type="email"
-              placeholder="you@example.com"
-              className="pl-10"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
+          <div className="space-y-2">
+            <Label htmlFor="reset-email">Email</Label>
+            <div className="relative">
+              <Mail className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                id="reset-email"
+                type="email"
+                placeholder="you@example.com"
+                className="pl-10"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </div>
           </div>
+
           {error && (
-            <p className="text-sm text-red-500">{error}</p>
+            <p className="rounded-xl bg-danger-muted px-3.5 py-2 text-sm text-danger">{error}</p>
           )}
-          <Button type="submit" variant="primary" className="w-full">
+
+          <Button type="submit" variant="primary" size="lg" className="w-full">
             Send reset link
           </Button>
+
           <div className="text-center">
             <Link
               href="/auth/login"
-              className="text-sm text-neutral-550 hover:text-neutral-900 cursor-pointer"
+              className="text-sm font-medium text-muted-foreground hover:text-foreground"
             >
               Back to login
             </Link>
@@ -218,21 +224,19 @@ function ResetForm() {
 
 export default function ResetPasswordPage() {
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-4">
-      <LiquidChrome
-        baseColor={[0.1, 0.14, 0.22]}
-        speed={0.5}
-        amplitude={0.4}
-        className="pointer-events-none absolute inset-0 opacity-60"
-      />
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/10 via-background/30 to-background/70" />
-      <Suspense fallback={
-        <Card className="w-full max-w-md">
-          <CardHeader>
-            <CardTitle>Loading...</CardTitle>
-          </CardHeader>
-        </Card>
-      }>
+    <div className="flex min-h-screen flex-col items-center justify-center bg-surface px-4 py-12">
+      <div className="mb-6">
+        <Logo />
+      </div>
+      <Suspense
+        fallback={
+          <Card className="w-full max-w-md rounded-3xl border border-border bg-card shadow-sm">
+            <CardHeader>
+              <CardTitle>Loading...</CardTitle>
+            </CardHeader>
+          </Card>
+        }
+      >
         <ResetForm />
       </Suspense>
     </div>

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
+import { assertSafePublicTarget } from "@/lib/url-safety";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId(req);
@@ -56,10 +57,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const update: Record<string, unknown> = {};
 
   if (body.url !== undefined) {
-    if (!body.url.startsWith("https://")) {
-      return NextResponse.json({ error: "URL must start with https://" }, { status: 400 });
+    const targetCheck = await assertSafePublicTarget(String(body.url), {
+      requireHttps: true,
+    });
+    if (!targetCheck.ok) {
+      return NextResponse.json({ error: targetCheck.error }, { status: 400 });
     }
-    update.url = body.url;
+    update.url = targetCheck.url.toString();
   }
   if (body.events !== undefined) {
     if (!Array.isArray(body.events) || body.events.length === 0) {

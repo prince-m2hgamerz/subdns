@@ -12,7 +12,6 @@ import {
   Code2,
   Activity,
   ChevronLeft,
-  ChevronRight,
   BarChart3,
   Gauge,
   Shield,
@@ -53,20 +52,21 @@ export function DeveloperSidebar({
   const [collapsed, setCollapsed] = useState(false);
 
   function isActive(href: string) {
-    if (href === "/developer") {
-      return pathname === "/developer";
-    }
+    if (href === "/developer") return pathname === "/developer";
     return pathname.startsWith(href);
   }
 
   return (
     <>
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm md:hidden" onClick={onClose} />
+        <div
+          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] md:hidden"
+          onClick={onClose}
+        />
       )}
       <aside
         className={cn(
-          "flex flex-col border-r border-border bg-background transition-all overflow-y-auto",
+          "flex flex-col border-r border-border bg-surface transition-all duration-200 overflow-y-auto",
           "fixed inset-y-0 left-0 z-50 -translate-x-full md:static md:z-auto md:translate-x-0",
           mobileOpen && "translate-x-0",
           collapsed ? "w-16" : "w-60",
@@ -74,64 +74,93 @@ export function DeveloperSidebar({
       >
         <div className="flex h-14 items-center gap-2 border-b border-border px-4">
           <Link href="/developer" className="flex items-center gap-2 overflow-hidden">
-            <Code2 className="h-5 w-5 shrink-0" />
-            {!collapsed && <span className="text-sm font-semibold">Developer</span>}
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <Code2 className="h-4 w-4" />
+            </span>
+            {!collapsed && (
+              <span className="text-[15px] font-medium tracking-tight text-foreground">
+                Developer
+              </span>
+            )}
           </Link>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="ml-auto h-6 w-6"
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            <ChevronLeft className={cn("h-4 w-4 transition-transform", collapsed && "rotate-180")} />
-          </Button>
+          {!collapsed && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="ml-auto"
+              onClick={() => setCollapsed(true)}
+              aria-label="Collapse sidebar"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+          )}
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
-          <div className="mb-2 px-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            {!collapsed && "Core"}
+        {collapsed && (
+          <div className="flex justify-center border-b border-border py-2">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setCollapsed(false)}
+              aria-label="Expand sidebar"
+            >
+              <ChevronLeft className="h-4 w-4 rotate-180" />
+            </Button>
           </div>
+        )}
+
+        <nav className="flex-1 space-y-0.5 p-2.5">
+          {!collapsed && (
+            <div className="mb-1.5 px-3 text-[11px] font-medium uppercase tracking-wider text-subtle-foreground">
+              Core
+            </div>
+          )}
           {primaryLinks.map((link) => (
             <Link
               key={link.href}
               href={link.href}
+              onClick={onClose}
               className={cn(
-                "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
+                "flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors",
                 isActive(link.href)
-                  ? "bg-card font-medium text-foreground shadow-sm"
-                  : "text-muted-foreground hover:bg-card hover:text-foreground",
+                  ? "bg-primary text-primary-foreground font-medium"
+                  : "text-muted-foreground hover:bg-secondary hover:text-foreground",
               )}
             >
               <link.icon className="h-4 w-4 shrink-0" />
-              {!collapsed && <span>{link.label}</span>}
+              {!collapsed && <span className="truncate">{link.label}</span>}
             </Link>
           ))}
 
-          <div className={cn("mb-2 mt-4 px-3 text-xs font-medium uppercase tracking-wider text-muted-foreground", collapsed && "mt-6")}>
-            {!collapsed && "Advanced"}
-          </div>
+          {!collapsed && (
+            <div className="mb-1.5 mt-4 px-3 text-[11px] font-medium uppercase tracking-wider text-subtle-foreground">
+              Advanced
+            </div>
+          )}
           {secondaryLinks.map((link) => (
             <Link
               key={link.href}
               href={link.href}
+              onClick={onClose}
               className={cn(
-                "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
+                "flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors",
                 isActive(link.href)
-                  ? "bg-card font-medium text-foreground shadow-sm"
-                  : "text-muted-foreground hover:bg-card hover:text-foreground",
+                  ? "bg-primary text-primary-foreground font-medium"
+                  : "text-muted-foreground hover:bg-secondary hover:text-foreground",
               )}
             >
               <link.icon className="h-4 w-4 shrink-0" />
-              {!collapsed && <span>{link.label}</span>}
+              {!collapsed && <span className="truncate">{link.label}</span>}
             </Link>
           ))}
         </nav>
 
-        <div className="border-t border-border p-3">
+        <div className="border-t border-border p-2.5">
           <Link
             href="/dashboard"
+            onClick={onClose}
             className={cn(
-              "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-primary transition-colors hover:bg-card",
+              "flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-secondary",
               collapsed && "justify-center",
             )}
           >

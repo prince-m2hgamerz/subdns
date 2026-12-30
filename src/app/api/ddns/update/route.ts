@@ -32,9 +32,11 @@ async function authenticate(
   req: NextRequest
 ): Promise<{ userId: string | null; error?: string }> {
   const authHeader = req.headers.get("authorization") || "";
-  let key = authHeader.replace("Bearer ", "").trim();
+  let key = "";
 
-  if (!key && authHeader.startsWith("Basic ")) {
+  if (/^Bearer\s+/i.test(authHeader)) {
+    key = authHeader.replace(/^Bearer\s+/i, "").trim();
+  } else if (/^Basic\s+/i.test(authHeader)) {
     key = parseBasicAuth(authHeader) || "";
   }
 

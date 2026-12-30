@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { Globe, Activity as ActivityIcon, Shield, Zap } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/ui/state";
 import { getPlan, type PlanId } from "@/lib/plans";
 
 async function getStats(userId: string) {
@@ -19,7 +20,8 @@ async function getStats(userId: string) {
     supabase.from("subdomains").select("*", { count: "exact", head: true }).eq("user_id", userId).eq("status", "ACTIVE"),
     supabase.from("dns_records").select("*, subdomain:subdomains!inner(user_id)", { count: "exact", head: true }).eq("subdomain.user_id", userId),
     supabase.from("users").select("plan").eq("id", userId).single(),
-    supabase.from("activities")
+    supabase
+      .from("activities")
       .select("*")
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
@@ -56,13 +58,11 @@ export default async function DashboardPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Overview</h1>
-        <div className="text-sm text-muted-foreground">
-          Welcome back, {session?.user?.name ?? "User"}
-          <span className="ml-2">
-            <Badge variant="outline">{plan.name}</Badge>
-          </span>
-          <span className="ml-2 text-xs text-muted-foreground">
+        <h1 className="text-xl font-medium tracking-tight text-foreground">Overview</h1>
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <span>Welcome back, {session?.user?.name ?? "User"}</span>
+          <Badge variant="outline">{plan.name}</Badge>
+          <span className="text-xs text-subtle-foreground">
             {stats.subdomainCount}/{plan.maxSubdomains} subdomains
           </span>
         </div>
@@ -72,13 +72,15 @@ export default async function DashboardPage() {
         {cards.map((card) => (
           <Card key={card.title}>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">
+              <CardTitle className="text-xs font-medium text-muted-foreground">
                 {card.title}
               </CardTitle>
               <card.icon className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{card.value}</div>
+              <div className="text-2xl font-medium tabular-nums tracking-tight text-foreground">
+                {card.value}
+              </div>
             </CardContent>
           </Card>
         ))}
@@ -86,35 +88,37 @@ export default async function DashboardPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Recent Activity</CardTitle>
+          <CardTitle className="text-base">Recent Activity</CardTitle>
         </CardHeader>
         <CardContent>
           {stats.recentActivity.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              No activity yet. Create your first subdomain to get started.
-            </p>
+            <EmptyState
+              icon={ActivityIcon}
+              title="No activity yet"
+              description="Create your first subdomain to see activity events here."
+            />
           ) : (
-            <div className="space-y-3">
-                {stats.recentActivity.map((event: { id: string; type: string; metadata: unknown; created_at: string }) => (
-                  <div
-                    key={event.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-border px-4 py-3"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{event.type}</p>
-                      {event.metadata ? (
-                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                          {typeof event.metadata === "string"
-                            ? event.metadata
-                            : JSON.stringify(event.metadata).slice(0, 100)}
-                        </p>
-                      ) : null}
-                    </div>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {new Date(event.created_at).toLocaleDateString()}
-                    </span>
+            <div className="divide-y divide-border rounded-xl border border-border">
+              {stats.recentActivity.map((event: { id: string; type: string; metadata: unknown; created_at: string }) => (
+                <div
+                  key={event.id}
+                  className="flex items-center justify-between gap-3 px-4 py-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-foreground">{event.type}</p>
+                    {event.metadata ? (
+                      <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                        {typeof event.metadata === "string"
+                          ? event.metadata
+                          : JSON.stringify(event.metadata).slice(0, 100)}
+                      </p>
+                    ) : null}
                   </div>
-                ))}
+                  <span className="shrink-0 text-xs tabular-nums text-subtle-foreground">
+                    {new Date(event.created_at).toLocaleDateString()}
+                  </span>
+                </div>
+              ))}
             </div>
           )}
         </CardContent>

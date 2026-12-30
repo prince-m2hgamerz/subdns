@@ -100,47 +100,36 @@ export default function TutorialsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Tutorials</h1>
-        <p className="text-sm text-muted-foreground">
-          Learn how to use SubDNS step by step
-        </p>
+        <h1 className="text-xl font-medium tracking-tight text-foreground">Tutorials</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Learn how to use SubDNS step by step</p>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
         {tutorials.map((tutorial) => {
           const Icon = tutorial.icon;
           return (
-            <Link key={tutorial.href} href={tutorial.href}>
-              <Card className="group h-full cursor-pointer transition-all duration-200 hover:border-primary/50 hover:shadow-sm">
+            <Link key={tutorial.href} href={tutorial.href} className="block">
+              <Card hover className="group h-full">
                 <CardHeader>
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-                        <Icon className="h-5 w-5 text-primary" />
-                      </div>
-                      <div>
-                        <CardTitle className="text-base">{tutorial.title}</CardTitle>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          {tutorial.description}
-                        </p>
-                      </div>
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <CardTitle className="text-base">{tutorial.title}</CardTitle>
+                      <p className="mt-1 text-sm text-muted-foreground">{tutorial.description}</p>
                     </div>
                   </div>
                 </CardHeader>
                 <CardContent>
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <Badge variant="outline" className="text-xs">
-                        {tutorial.duration}
-                      </Badge>
-                      <Badge
-                        variant={tutorial.level === "Beginner" ? "default" : "outline"}
-                        className="text-xs"
-                      >
+                      <Badge variant="outline">{tutorial.duration}</Badge>
+                      <Badge variant={tutorial.level === "Beginner" ? "default" : "outline"}>
                         {tutorial.level}
                       </Badge>
                     </div>
-                    <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-1" />
+                    <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
                   </div>
                 </CardContent>
               </Card>
@@ -151,15 +140,15 @@ export default function TutorialsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Need more help?</CardTitle>
+          <CardTitle className="text-base">Need more help?</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="mb-4 text-sm text-muted-foreground">
+          <p className="mb-3 text-sm text-muted-foreground">
             Full documentation and API reference are available on our docs page.
           </p>
           <Link
             href="/docs"
-            className="inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
           >
             View full documentation
             <ExternalLink className="h-3.5 w-3.5" />

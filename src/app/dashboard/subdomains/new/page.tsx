@@ -4,8 +4,9 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Check, ChevronRight, Loader2, Search } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { isValidSubdomain, isReservedName } from "@/lib/utils";
 import { validateNameservers } from "@/lib/validate-nameservers";
@@ -51,26 +52,52 @@ export default function NewSubdomainPage() {
   }, []);
 
   function checkAvailability() {
-    if (!name) { setError("Enter a subdomain name first"); return; }
-    if (!isValidSubdomain(name)) { setError("Invalid subdomain name. Use only lowercase letters, numbers, and hyphens."); setNameAvailable(false); return; }
-    if (isReservedName(name)) { setError("This subdomain name is reserved."); setNameAvailable(false); return; }
+    if (!name) {
+      setError("Enter a subdomain name first");
+      return;
+    }
+    if (!isValidSubdomain(name)) {
+      setError("Invalid subdomain name. Use only lowercase letters, numbers, and hyphens.");
+      setNameAvailable(false);
+      return;
+    }
+    if (isReservedName(name)) {
+      setError("This subdomain name is reserved.");
+      setNameAvailable(false);
+      return;
+    }
     setNameAvailable(true);
     setError("");
   }
 
   function validateStep1() {
-    if (!name) { setError("Subdomain name is required"); return false; }
-    if (!isValidSubdomain(name)) { setError("Invalid subdomain name. Use only lowercase letters, numbers, and hyphens (cannot start or end with a hyphen)."); return false; }
-    if (isReservedName(name)) { setError("This subdomain name is reserved."); return false; }
+    if (!name) {
+      setError("Subdomain name is required");
+      return false;
+    }
+    if (!isValidSubdomain(name)) {
+      setError("Invalid subdomain name. Use only lowercase letters, numbers, and hyphens (cannot start or end with a hyphen).");
+      return false;
+    }
+    if (isReservedName(name)) {
+      setError("This subdomain name is reserved.");
+      return false;
+    }
     setError("");
     return true;
   }
 
   function validateStep2() {
-    if (dnsMode === "STANDARD" && !target) { setError("Target is required for standard DNS mode"); return false; }
+    if (dnsMode === "STANDARD" && !target) {
+      setError("Target is required for standard DNS mode");
+      return false;
+    }
     if (dnsMode === "DELEGATED") {
       const result = validateNameservers(nameservers);
-      if (!result.ok) { setError(result.error); return false; }
+      if (!result.ok) {
+        setError(result.error);
+        return false;
+      }
       setNameservers(result.nameservers);
     }
     setError("");
@@ -78,11 +105,26 @@ export default function NewSubdomainPage() {
   }
 
   function validateStep3() {
-    if (!fullName.trim()) { setError("Full name is required"); return false; }
-    if (!dateOfBirth.trim()) { setError("Date of birth is required"); return false; }
-    if (!address.trim()) { setError("Address is required"); return false; }
-    if (!phone.trim()) { setError("Mobile number is required"); return false; }
-    if (!purpose.trim()) { setError("Purpose is required"); return false; }
+    if (!fullName.trim()) {
+      setError("Full name is required");
+      return false;
+    }
+    if (!dateOfBirth.trim()) {
+      setError("Date of birth is required");
+      return false;
+    }
+    if (!address.trim()) {
+      setError("Address is required");
+      return false;
+    }
+    if (!phone.trim()) {
+      setError("Mobile number is required");
+      return false;
+    }
+    if (!purpose.trim()) {
+      setError("Purpose is required");
+      return false;
+    }
     setError("");
     return true;
   }
@@ -158,42 +200,48 @@ export default function NewSubdomainPage() {
 
   return (
     <div className="mx-auto max-w-lg space-y-6">
-      <div className="flex items-center gap-4">
-        <Link href="/dashboard/subdomains">
-          <Button variant="ghost" size="icon" className="h-8 w-8">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
+      <div className="flex items-center gap-3">
+        <Link
+          href="/dashboard/subdomains"
+          aria-label="Back to subdomains"
+          className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+        >
+          <ArrowLeft className="h-4 w-4" />
         </Link>
         <div>
-          <h1 className="text-2xl font-bold">New Subdomain</h1>
-          <p className="text-sm text-muted-foreground">Claim a free subdomain</p>
+          <h1 className="text-xl font-medium tracking-tight">New Subdomain</h1>
+          <p className="text-sm text-muted-foreground">Claim and configure a SubDNS hostname</p>
         </div>
       </div>
 
-      <div className="flex items-center justify-center gap-0">
+      <div className="flex flex-wrap items-center justify-center gap-y-2">
         {STEPS.map((label, i) => (
           <div key={label} className="flex items-center">
             <div className="flex items-center gap-1.5">
-              <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium ${
-                i < step ? "bg-primary text-primary-foreground" :
-                i === step ? "border-2 border-primary text-primary" :
-                "border border-border text-muted-foreground"
-              }`}>
+              <div
+                className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium ${
+                  i < step
+                    ? "bg-primary text-primary-foreground"
+                    : i === step
+                      ? "border-2 border-foreground text-foreground"
+                      : "border border-border text-muted-foreground"
+                }`}
+              >
                 {i < step ? <Check className="h-3.5 w-3.5" /> : i + 1}
               </div>
-              <span className={`text-xs ${i === step ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+              <span className={`text-xs ${i === step ? "font-medium text-foreground" : "text-muted-foreground"}`}>
                 {label}
               </span>
             </div>
             {i < STEPS.length - 1 && (
-              <ChevronRight className="mx-2 h-4 w-4 text-muted-foreground/50" />
+              <ChevronRight className="mx-1.5 h-4 w-4 text-muted-foreground/50 sm:mx-2" />
             )}
           </div>
         ))}
       </div>
 
       {error && (
-        <div className="rounded-lg bg-red-50 p-3 text-sm text-red-600 dark:bg-red-950 dark:text-red-400">
+        <div className="rounded-2xl bg-danger-muted px-4 py-3 text-sm text-danger">
           {error}
         </div>
       )}
@@ -205,10 +253,11 @@ export default function NewSubdomainPage() {
             <CardDescription>Pick a subdomain name for your project</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Subdomain</label>
+            <div className="space-y-1.5">
+              <Label htmlFor="sub-name">Subdomain</Label>
               <div className="flex items-center gap-2">
                 <Input
+                  id="sub-name"
                   placeholder="your-name"
                   value={name}
                   onChange={(e) => {
@@ -219,7 +268,20 @@ export default function NewSubdomainPage() {
                   maxLength={63}
                   className="font-mono"
                 />
-                <span className="shrink-0 text-sm text-muted-foreground">.{domain || "m2hio.in"}</span>
+                {availableDomains.length > 1 ? (
+                  <select
+                    aria-label="Root domain"
+                    value={domain}
+                    onChange={(e) => setDomain(e.target.value)}
+                    className="h-10 shrink-0 rounded-xl border border-border bg-card px-3 text-sm text-foreground"
+                  >
+                    {availableDomains.map((d) => (
+                      <option key={d} value={d}>.{d}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="shrink-0 text-sm text-muted-foreground">.{domain || "m2hio.in"}</span>
+                )}
               </div>
               <p className="text-xs text-muted-foreground">Lowercase letters, numbers, and hyphens only. Max 63 characters.</p>
             </div>
@@ -229,14 +291,14 @@ export default function NewSubdomainPage() {
               disabled={!name}
               className="w-full"
             >
-              <Search className="mr-2 h-4 w-4" />
+              <Search className="h-4 w-4" />
               Check Availability
             </Button>
             {nameAvailable === true && (
-              <p className="text-sm text-green-600 dark:text-green-400">{name}.{domain || "m2hio.in"} is available!</p>
+              <p className="text-sm text-success">{name}.{domain || "m2hio.in"} is available!</p>
             )}
             {nameAvailable === false && !error && (
-              <p className="text-sm text-red-600 dark:text-red-400">This name is not available. Try another.</p>
+              <p className="text-sm text-danger">This name is not available. Try another.</p>
             )}
           </CardContent>
           <CardFooter>
@@ -253,69 +315,108 @@ export default function NewSubdomainPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
-              <label className="text-sm font-medium">DNS Mode</label>
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setDnsMode("STANDARD")}
-                  className={`flex-1 rounded-lg border px-3 py-3 text-left text-sm transition-colors ${
-                    dnsMode === "STANDARD" ? "border-primary bg-primary/10 text-primary" : "border-border hover:border-primary/50"
-                  }`}>
+              <Label>DNS Mode</Label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => setDnsMode("STANDARD")}
+                  className={`flex-1 rounded-2xl border px-3.5 py-3 text-left text-sm transition-colors ${
+                    dnsMode === "STANDARD"
+                      ? "border-foreground bg-surface-subtle text-foreground"
+                      : "border-border hover:border-border-strong"
+                  }`}
+                >
                   <span className="block font-medium">Standard</span>
-                  <span className="block text-xs text-muted-foreground mt-0.5">Direct traffic using standard IP or CNAME records.</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    Direct traffic using standard IP or CNAME records.
+                  </span>
                 </button>
-                <button type="button" onClick={() => setDnsMode("DELEGATED")}
-                  className={`flex-1 rounded-lg border px-3 py-3 text-left text-sm transition-colors ${
-                    dnsMode === "DELEGATED" ? "border-primary bg-primary/10 text-primary" : "border-border hover:border-primary/50"
-                  }`}>
+                <button
+                  type="button"
+                  onClick={() => setDnsMode("DELEGATED")}
+                  className={`flex-1 rounded-2xl border px-3.5 py-3 text-left text-sm transition-colors ${
+                    dnsMode === "DELEGATED"
+                      ? "border-foreground bg-surface-subtle text-foreground"
+                      : "border-border hover:border-border-strong"
+                  }`}
+                >
                   <span className="block font-medium">Advanced (Delegation)</span>
-                  <span className="block text-xs text-muted-foreground mt-0.5">Use your own external hosting nameservers.</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    Use your own external hosting nameservers.
+                  </span>
                 </button>
               </div>
             </div>
 
             {dnsMode === "STANDARD" ? (
               <>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Target</label>
-                  <Input placeholder="your-app.onrender.com" value={target} onChange={(e) => setTarget(e.target.value)} className="font-mono" />
+                <div className="space-y-1.5">
+                  <Label htmlFor="sub-target">Target</Label>
+                  <Input
+                    id="sub-target"
+                    placeholder="your-app.onrender.com"
+                    value={target}
+                    onChange={(e) => setTarget(e.target.value)}
+                    className="font-mono"
+                  />
                   <p className="text-xs text-muted-foreground">IP address (A) or hostname (CNAME) your subdomain points to</p>
                 </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Record Type</label>
-                  <select value={type} onChange={(e) => setType(e.target.value)}
-                    className="flex h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
+                <div className="space-y-1.5">
+                  <Label htmlFor="sub-type">Record Type</Label>
+                  <select
+                    id="sub-type"
+                    value={type}
+                    onChange={(e) => setType(e.target.value)}
+                    className="flex h-10 w-full rounded-xl border border-border bg-card px-3 py-2 text-sm text-foreground"
+                  >
                     <option value="A">A - IPv4 address</option>
                     <option value="AAAA">AAAA - IPv6 address</option>
                     <option value="CNAME">CNAME - Canonical name</option>
                   </select>
                 </div>
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={proxied} onChange={(e) => setProxied(e.target.checked)}
-                    className="h-4 w-4 rounded border-border" />
+                <label className="flex cursor-pointer items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    checked={proxied}
+                    onChange={(e) => setProxied(e.target.checked)}
+                    className="h-4 w-4 rounded border-border accent-primary"
+                  />
                   <span className="text-sm">Proxy through Cloudflare (orange cloud)</span>
                 </label>
               </>
             ) : (
               <div className="space-y-2">
-                <label className="text-sm font-medium">Nameservers</label>
+                <Label>Nameservers</Label>
                 {nameservers.map((ns, i) => (
                   <div key={i} className="flex gap-2">
-                    <Input placeholder={`ns${i + 1}.example.com`} value={ns}
+                    <Input
+                      placeholder={`ns${i + 1}.example.com`}
+                      value={ns}
                       onChange={(e) => {
                         const next = [...nameservers];
                         next[i] = e.target.value;
                         setNameservers(next);
                       }}
-                      className="font-mono" />
+                      className="font-mono"
+                    />
                     {nameservers.length > 1 && (
-                      <Button type="button" variant="outline" size="icon"
-                        onClick={() => setNameservers(nameservers.filter((_, j) => j !== i))}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        onClick={() => setNameservers(nameservers.filter((_, j) => j !== i))}
+                      >
                         ×
                       </Button>
                     )}
                   </div>
                 ))}
-                <Button type="button" variant="outline" size="sm"
-                  onClick={() => setNameservers([...nameservers, ""])}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setNameservers([...nameservers, ""])}
+                >
                   + Add nameserver
                 </Button>
                 <p className="text-xs text-muted-foreground">The nameservers where your DNS records are managed</p>
@@ -336,26 +437,30 @@ export default function NewSubdomainPage() {
             <CardDescription>We need a few details before creating your subdomain</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Full Name</label>
-              <Input placeholder="Jane Doe" value={fullName} onChange={(e) => setFullName(e.target.value)} />
+            <div className="space-y-1.5">
+              <Label htmlFor="kyc-name">Full Name</Label>
+              <Input id="kyc-name" placeholder="Jane Doe" value={fullName} onChange={(e) => setFullName(e.target.value)} />
             </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Date of Birth</label>
-              <Input type="date" value={dateOfBirth} onChange={(e) => setDateOfBirth(e.target.value)} />
+            <div className="space-y-1.5">
+              <Label htmlFor="kyc-dob">Date of Birth</Label>
+              <Input id="kyc-dob" type="date" value={dateOfBirth} onChange={(e) => setDateOfBirth(e.target.value)} />
             </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Address</label>
-              <Input placeholder="123 Main St, City" value={address} onChange={(e) => setAddress(e.target.value)} />
+            <div className="space-y-1.5">
+              <Label htmlFor="kyc-address">Address</Label>
+              <Input id="kyc-address" placeholder="123 Main St, City" value={address} onChange={(e) => setAddress(e.target.value)} />
             </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Phone Number</label>
-              <Input type="tel" placeholder="+1 (555) 123-4567" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <div className="space-y-1.5">
+              <Label htmlFor="kyc-phone">Phone Number</Label>
+              <Input id="kyc-phone" type="tel" placeholder="+1 (555) 123-4567" value={phone} onChange={(e) => setPhone(e.target.value)} />
             </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Purpose</label>
-              <select value={purpose} onChange={(e) => setPurpose(e.target.value)}
-                className="flex h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
+            <div className="space-y-1.5">
+              <Label htmlFor="kyc-purpose">Purpose</Label>
+              <select
+                id="kyc-purpose"
+                value={purpose}
+                onChange={(e) => setPurpose(e.target.value)}
+                className="flex h-10 w-full rounded-xl border border-border bg-card px-3 py-2 text-sm text-foreground"
+              >
                 <option value="Personal">Personal</option>
                 <option value="Business">Business</option>
                 <option value="Portfolio">Portfolio</option>
@@ -378,28 +483,36 @@ export default function NewSubdomainPage() {
             <CardDescription>You must agree to our terms before launching</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <label className="flex items-start gap-3 rounded-lg border border-border p-4 cursor-pointer hover:border-primary/50 transition-colors">
-              <input type="checkbox" checked={agreedRules} onChange={(e) => setAgreedRules(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-border" />
+            <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-border p-4 transition-colors hover:border-border-strong">
+              <input
+                type="checkbox"
+                checked={agreedRules}
+                onChange={(e) => setAgreedRules(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-border accent-primary"
+              />
               <span className="text-sm">
-                I will not use this subdomain for spam, scams, or phishing.{' '}
-                <Link href="/legal/aup" className="text-primary underline">View Acceptable Use Policy →</Link>
+                I will not use this subdomain for spam, scams, or phishing.{" "}
+                <Link href="/legal/aup" className="text-accent underline">View Acceptable Use Policy →</Link>
               </span>
             </label>
-            <label className="flex items-start gap-3 rounded-lg border border-border p-4 cursor-pointer hover:border-primary/50 transition-colors">
-              <input type="checkbox" checked={agreedEnforcement} onChange={(e) => setAgreedEnforcement(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-border" />
+            <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-border p-4 transition-colors hover:border-border-strong">
+              <input
+                type="checkbox"
+                checked={agreedEnforcement}
+                onChange={(e) => setAgreedEnforcement(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-border accent-primary"
+              />
               <span className="text-sm">
-                I understand SubDNS can instantly delete my site if I break the{' '}
-                <Link href="/legal/terms" className="text-primary underline">Terms of Service</Link>.{' '}
-                Read our <Link href="/legal/privacy" className="text-primary underline">Privacy Policy</Link>.
+                I understand SubDNS can instantly delete my site if I break the{" "}
+                <Link href="/legal/terms" className="text-accent underline">Terms of Service</Link>.{" "}
+                Read our <Link href="/legal/privacy" className="text-accent underline">Privacy Policy</Link>.
               </span>
             </label>
           </CardContent>
           <CardFooter className="flex justify-between">
             <Button variant="ghost" onClick={goBack} disabled={loading}>Back</Button>
             <Button onClick={handleSubmit} disabled={loading}>
-              {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Launching...</> : "Launch Subdomain"}
+              {loading ? <><Loader2 className="h-4 w-4 animate-spin" /> Launching...</> : "Launch Subdomain"}
             </Button>
           </CardFooter>
         </Card>
@@ -409,45 +522,45 @@ export default function NewSubdomainPage() {
         <Card>
           <CardHeader>
             <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-green-100 text-green-600 dark:bg-green-900 dark:text-green-400">
-                <Check className="h-6 w-6" />
+              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-success-muted text-success">
+                <Check className="h-5 w-5" />
               </div>
               <div>
-                <CardTitle>Review & Done</CardTitle>
+                <CardTitle>Review &amp; Done</CardTitle>
                 <CardDescription>Your subdomain is being configured</CardDescription>
               </div>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="rounded-lg border border-border p-4 space-y-3">
-              <div className="flex justify-between text-sm">
+            <div className="space-y-3 rounded-2xl bg-surface-subtle p-4">
+              <div className="flex justify-between gap-4 text-sm">
                 <span className="text-muted-foreground">Subdomain</span>
                 <span className="font-mono font-medium">{name}.{domain}</span>
               </div>
-              <div className="flex justify-between text-sm">
+              <div className="flex justify-between gap-4 text-sm">
                 <span className="text-muted-foreground">DNS Mode</span>
                 <span>{dnsMode === "STANDARD" ? "Standard (Cloudflare managed)" : "Delegated (custom nameservers)"}</span>
               </div>
               {dnsMode === "STANDARD" && (
                 <>
-                  <div className="flex justify-between text-sm">
+                  <div className="flex justify-between gap-4 text-sm">
                     <span className="text-muted-foreground">Target</span>
                     <span className="font-mono">{target}</span>
                   </div>
-                  <div className="flex justify-between text-sm">
+                  <div className="flex justify-between gap-4 text-sm">
                     <span className="text-muted-foreground">Record Type</span>
                     <span>{type}</span>
                   </div>
-                  <div className="flex justify-between text-sm">
+                  <div className="flex justify-between gap-4 text-sm">
                     <span className="text-muted-foreground">Proxied</span>
                     <span>{proxied ? "Yes" : "No"}</span>
                   </div>
                 </>
               )}
               {dnsMode === "DELEGATED" && (
-                <div className="flex justify-between text-sm">
+                <div className="flex justify-between gap-4 text-sm">
                   <span className="text-muted-foreground">Nameservers</span>
-                  <span className="font-mono text-right">{nameservers.filter((ns) => ns.trim()).join(", ")}</span>
+                  <span className="text-right font-mono">{nameservers.filter((ns) => ns.trim()).join(", ")}</span>
                 </div>
               )}
             </div>

@@ -1,4 +1,5 @@
 import { supabaseService } from "./supabase";
+import { assertSafePublicTarget } from "./url-safety";
 
 interface MonitorRow {
   id: string;
@@ -58,13 +59,19 @@ export async function createMonitor(
     .eq("user_id", userId)
     .maybeSingle();
   if (!subdomain) return { success: false, error: "Subdomain not found" };
+
+  const targetCheck = await assertSafePublicTarget(url);
+  if (!targetCheck.ok) {
+    return { success: false, error: targetCheck.error };
+  }
+
   const { data, error } = await supabaseService
     .from("uptime_monitors")
     .insert({
       user_id: userId,
       subdomain_id: subdomainId,
       label,
-      url,
+      url: targetCheck.url.toString(),
       check_interval: checkInterval,
       timeout,
     })
@@ -79,6 +86,11 @@ export async function updateMonitor(
   userId: string,
   fields: Partial<Pick<MonitorRow, "label" | "url" | "check_interval" | "timeout" | "is_active">>
 ): Promise<boolean> {
+  if (fields.url !== undefined) {
+    const check = await assertSafePublicTarget(fields.url);
+    if (!check.ok) return false;
+    fields.url = check.url.toString();
+  }
   const { error } = await supabaseService
     .from("uptime_monitors")
     .update({ ...fields, updated_at: new Date().toISOString() })
@@ -120,9 +132,19 @@ export async function runCheck(monitorId: string): Promise<{ status: "UP" | "DOW
   if (!monitor) return { status: "DOWN", statusCode: null, responseTimeMs: null, errorMessage: "Monitor not found" };
   const start = Date.now();
   try {
+    const safety = await assertSafePublicTarget(monitor.url);
+    if (!safety.ok) {
+      await recordCheck(monitorId, "DOWN", null, 0, safety.error);
+      await updateMonitorStatus(monitorId, "DOWN");
+      return { status: "DOWN", statusCode: null, responseTimeMs: 0, errorMessage: safety.error };
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), (monitor.timeout || 30) * 1000);
-    const res = await fetch(monitor.url, { signal: controller.signal, method: "HEAD" });
+    const res = await fetch(safety.url.toString(), {
+      signal: controller.signal,
+      method: "HEAD",
+      redirect: "manual",
+    });
     clearTimeout(timer);
     const elapsed = Date.now() - start;
     const isUp = res.status < 500;

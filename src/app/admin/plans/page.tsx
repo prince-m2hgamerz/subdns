@@ -6,7 +6,9 @@ import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { LoadingState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/use-toast";
 import { Pencil, Check, X, Plus, Trash2 } from "lucide-react";
 
@@ -32,7 +34,7 @@ type PlanForm = {
 };
 
 export default function AdminPlansPage() {
-  const { data: session, status: authStatus } = useSession();
+  const { status: authStatus } = useSession();
   const router = useRouter();
   const { toast } = useToast();
   const [plans, setPlans] = useState<PlanConfig[]>([]);
@@ -41,7 +43,7 @@ export default function AdminPlansPage() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<PlanForm>({ name: "", description: "", price: 0, features: [] });
 
-  const fetchPlans = useCallback(async () => {
+  const refreshPlans = useCallback(async () => {
     try {
       const res = await fetch("/api/admin/plans");
       if (res.status === 403) {
@@ -67,10 +69,38 @@ export default function AdminPlansPage() {
       router.push("/auth/login");
       return;
     }
-    if (authStatus === "authenticated") {
-      fetchPlans();
-    }
-  }, [authStatus, fetchPlans, router]);
+    if (authStatus !== "authenticated") return;
+    let active = true;
+
+    fetch("/api/admin/plans")
+      .then(async (res) => {
+        if (res.status === 403) {
+          router.push("/auth/login");
+          return null;
+        }
+        if (!res.ok) throw new Error("Failed to fetch");
+        return res.json();
+      })
+      .then((data) => {
+        if (active && data) setPlans(data.plans);
+      })
+      .catch(() => {
+        if (active) {
+          toast({
+            title: "Error",
+            description: "Failed to load plan configurations.",
+            variant: "destructive",
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authStatus, router, toast]);
 
   const startEdit = (plan: PlanConfig) => {
     setEditingId(plan.id);
@@ -126,7 +156,7 @@ export default function AdminPlansPage() {
         variant: "success",
       });
       setEditingId(null);
-      fetchPlans();
+      await refreshPlans();
     } catch (err) {
       toast({
         title: "Error",
@@ -139,28 +169,14 @@ export default function AdminPlansPage() {
   };
 
   if (authStatus === "loading" || loading) {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        {Array.from({ length: 3 }).map((_, i) => (
-          <Card key={i}>
-            <CardContent className="p-6">
-              <div className="space-y-3">
-                <div className="h-5 w-32 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-                <div className="h-10 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    );
+    return <LoadingState label="Loading pricing plans..." rows={4} />;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Plans</h1>
-        <p className="text-sm text-neutral-500">
+        <h1 className="text-xl font-medium tracking-tight">Plans</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
           Edit pricing plan names, descriptions, prices, and feature lists
         </p>
       </div>
@@ -171,27 +187,21 @@ export default function AdminPlansPage() {
         return (
           <Card key={plan.id}>
             <CardHeader>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <CardTitle className="text-lg">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <CardTitle className="text-base">
                     {isEditing ? (
                       <Input
                         value={form.name}
-                        onChange={(e) =>
-                          setForm((prev: any) => ({ ...prev, name: e.target.value }))
-                        }
+                        onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
                         className="w-40"
                       />
                     ) : (
                       plan.name
                     )}
                   </CardTitle>
-                  <Badge
-                    variant={plan.id === "SILVER" ? "success" : "default"}
-                  >
-                    {plan.id}
-                  </Badge>
-                  <span className="text-sm text-neutral-500">
+                  <Badge variant={plan.id === "SILVER" ? "success" : "default"}>{plan.id}</Badge>
+                  <span className="text-xs text-muted-foreground tabular-nums">
                     {plan.maxSubdomains} subdomains max
                   </span>
                 </div>
@@ -204,17 +214,17 @@ export default function AdminPlansPage() {
                         disabled={saving}
                         onClick={() => savePlan(plan.id)}
                       >
-                        <Check size={14} className="mr-1" />
+                        <Check size={14} />
                         {saving ? "Saving..." : "Save"}
                       </Button>
                       <Button size="sm" variant="outline" onClick={cancelEdit}>
-                        <X size={14} className="mr-1" />
+                        <X size={14} />
                         Cancel
                       </Button>
                     </>
                   ) : (
                     <Button size="sm" variant="outline" onClick={() => startEdit(plan)}>
-                      <Pencil size={14} className="mr-1" />
+                      <Pencil size={14} />
                       Edit
                     </Button>
                   )}
@@ -223,42 +233,38 @@ export default function AdminPlansPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Description</label>
+                <div className="space-y-1.5">
+                  <Label>Description</Label>
                   {isEditing ? (
                     <Input
                       value={form.description}
-                      onChange={(e) =>
-                        setForm((prev: any) => ({ ...prev, description: e.target.value }))
-                      }
+                      onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
                     />
                   ) : (
-                    <p className="text-sm text-neutral-500">{plan.description}</p>
+                    <p className="text-sm text-muted-foreground">{plan.description}</p>
                   )}
                 </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Price (INR/month)</label>
+                <div className="space-y-1.5">
+                  <Label>Price (INR/month)</Label>
                   {isEditing ? (
                     <Input
                       type="number"
                       min={0}
                       value={form.price}
-                      onChange={(e) =>
-                        setForm((prev: any) => ({ ...prev, price: Number(e.target.value) }))
-                      }
+                      onChange={(e) => setForm((prev) => ({ ...prev, price: Number(e.target.value) }))}
                       className="w-32"
                     />
                   ) : (
-                    <p className="text-sm text-neutral-500">{plan.priceDisplay}</p>
+                    <p className="text-sm text-muted-foreground tabular-nums">{plan.priceDisplay}</p>
                   )}
                 </div>
               </div>
 
               <div className="space-y-2">
-                <label className="text-sm font-medium">Features</label>
+                <Label>Features</Label>
                 {isEditing ? (
                   <div className="space-y-2">
-                    {form.features.map((f: string, idx: number) => (
+                    {form.features.map((f, idx) => (
                       <div key={idx} className="flex items-center gap-2">
                         <Input
                           value={f}
@@ -266,24 +272,27 @@ export default function AdminPlansPage() {
                           placeholder="Feature description"
                           className="flex-1"
                         />
-                        <button
+                        <Button
                           type="button"
+                          variant="outline"
+                          size="icon-sm"
                           onClick={() => removeFeature(idx)}
-                          className="text-neutral-400 hover:text-red-500 cursor-pointer"
+                          aria-label="Remove feature"
+                          className="text-danger hover:bg-danger-muted"
                         >
-                          <Trash2 size={16} />
-                        </button>
+                          <Trash2 size={14} />
+                        </Button>
                       </div>
                     ))}
                     <Button size="sm" variant="outline" onClick={addFeature}>
-                      <Plus size={14} className="mr-1" />
+                      <Plus size={14} />
                       Add Feature
                     </Button>
                   </div>
                 ) : (
                   <ul className="space-y-1">
                     {plan.features.map((f, idx) => (
-                      <li key={idx} className="text-sm text-neutral-500">
+                      <li key={idx} className="text-sm text-muted-foreground">
                         — {f}
                       </li>
                     ))}

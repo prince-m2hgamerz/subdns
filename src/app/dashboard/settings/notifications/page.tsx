@@ -3,11 +3,13 @@
 import { useState, useEffect } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Loader2, Save, Smartphone } from "lucide-react";
+import { LoadingState } from "@/components/ui/state";
+import { Loader2, Save, Smartphone, ArrowLeft, Bell, Webhook } from "lucide-react";
 
 const eventLabels: Record<string, string> = {
   notify_on_subdomain_created: "Subdomain Created",
@@ -71,27 +73,59 @@ export default function NotificationSettingsPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      <div className="mx-auto max-w-2xl">
+        <LoadingState label="Loading notification preferences..." rows={4} />
       </div>
     );
   }
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Notification Preferences</h1>
-        <p className="text-sm text-muted-foreground">Choose which events trigger email notifications</p>
+      <div className="flex items-center gap-3">
+        <Link
+          href="/dashboard/settings"
+          aria-label="Back to settings"
+          className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+        <div>
+          <h1 className="text-xl font-medium tracking-tight">Notification Preferences</h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">Choose which events trigger email and SMS alerts.</p>
+        </div>
       </div>
+
+      <nav aria-label="Settings sections" className="inline-flex flex-wrap gap-1 rounded-full bg-surface-subtle p-1 text-sm">
+        <Link
+          href="/dashboard/settings"
+          className="flex items-center gap-2 rounded-full px-4 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+        >
+          Profile
+        </Link>
+        <Link
+          href="/dashboard/settings/notifications"
+          className="flex items-center gap-2 rounded-full bg-card px-4 py-1.5 font-medium text-foreground shadow-xs"
+        >
+          <Bell className="h-4 w-4" />
+          Notifications
+        </Link>
+        <Link
+          href="/dashboard/settings/webhooks"
+          className="flex items-center gap-2 rounded-full px-4 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <Webhook className="h-4 w-4" />
+          Webhooks
+        </Link>
+      </nav>
 
       <Card>
         <CardHeader>
           <CardTitle>Email Notifications</CardTitle>
           <CardDescription>You&apos;ll receive emails for the events you enable below.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-3">
           {Object.entries(eventLabels).map(([key, label]) => (
-            <div key={key} className="flex items-center justify-between rounded-lg border p-4">
+            <div key={key} className="flex items-center justify-between gap-4 rounded-xl border border-border bg-surface-subtle/50 p-4">
               <div className="space-y-0.5">
                 <Label htmlFor={key} className="cursor-pointer font-medium">{label}</Label>
                 <p className="text-sm text-muted-foreground">{eventDescriptions[key]}</p>
@@ -108,7 +142,9 @@ export default function NotificationSettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2"><Smartphone className="h-5 w-5" /> SMS Notifications</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Smartphone className="h-5 w-5 text-muted-foreground" /> SMS Notifications
+          </CardTitle>
           <CardDescription>
             {session?.user?.phone
               ? `SMS will be sent to ${session.user.phone} for each event type you enable above.`
@@ -116,16 +152,15 @@ export default function NotificationSettingsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {!session?.user?.phone && (
-            <div className="rounded-lg border border-dashed p-4 text-center">
-              <p className="mb-2 text-sm text-muted-foreground">No phone number on file</p>
-              <Button variant="outline" onClick={() => router.push("/dashboard/settings")}>
+          {!session?.user?.phone ? (
+            <div className="rounded-xl border border-dashed border-border p-5 text-center">
+              <p className="mb-3 text-sm text-muted-foreground">No phone number on file</p>
+              <Button variant="secondary" size="sm" onClick={() => router.push("/dashboard/settings")}>
                 Add Phone Number
               </Button>
             </div>
-          )}
-          {session?.user?.phone && (
-            <div className="flex items-center justify-between rounded-lg border p-4">
+          ) : (
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-surface-subtle/50 p-4">
               <div className="space-y-0.5">
                 <Label htmlFor="notify_by_sms" className="cursor-pointer font-medium">Receive SMS notifications</Label>
                 <p className="text-sm text-muted-foreground">
@@ -144,11 +179,11 @@ export default function NotificationSettingsPage() {
 
       <Button onClick={handleSave} variant="primary" disabled={saving} className="w-full sm:w-auto">
         {saving ? (
-          <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving...</>
+          <><Loader2 className="h-4 w-4 animate-spin" /> Saving...</>
         ) : saved ? (
-          <><Save className="mr-2 h-4 w-4" /> Saved!</>
+          <><Save className="h-4 w-4" /> Saved!</>
         ) : (
-          <><Save className="mr-2 h-4 w-4" /> Save Preferences</>
+          <><Save className="h-4 w-4" /> Save Preferences</>
         )}
       </Button>
     </div>

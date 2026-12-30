@@ -2,6 +2,7 @@
 
 import { Download, Printer, Copy, Check } from "lucide-react";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
 
 interface InvoiceActionsProps {
   orderId: string;
@@ -24,7 +25,7 @@ export function InvoiceActions({ orderId }: InvoiceActionsProps) {
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(
-        `${window.location.origin}/dashboard/billing/${orderId}`
+        `${window.location.origin}/dashboard/billing/${orderId}`,
       );
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
@@ -32,32 +33,23 @@ export function InvoiceActions({ orderId }: InvoiceActionsProps) {
   }
 
   return (
-    <div className="flex items-center gap-2">
-      <button
-        onClick={handlePrint}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground print:hidden"
-      >
+    <div className="flex flex-wrap items-center gap-2 print:hidden">
+      <Button variant="secondary" size="sm" onClick={handlePrint}>
         <Printer className="h-3.5 w-3.5" />
         Print
-      </button>
-      <button
-        onClick={handleDownload}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground print:hidden"
-      >
+      </Button>
+      <Button variant="primary" size="sm" onClick={handleDownload}>
         <Download className="h-3.5 w-3.5" />
         Download PDF
-      </button>
-      <button
-        onClick={handleCopy}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground print:hidden"
-      >
+      </Button>
+      <Button variant="outline" size="sm" onClick={handleCopy}>
         {copied ? (
           <Check className="h-3.5 w-3.5 text-success" />
         ) : (
           <Copy className="h-3.5 w-3.5" />
         )}
         {copied ? "Copied" : "Share"}
-      </button>
+      </Button>
     </div>
   );
 }

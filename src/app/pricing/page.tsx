@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { PricingPage } from "./pricing-client";
+import { safeJsonLd } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "Pricing — SubDNS",
@@ -23,8 +24,8 @@ export default function Page() {
   };
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <PricingPage />;
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
+      <PricingPage />
     </>
   );
 }

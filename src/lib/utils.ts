@@ -33,11 +33,42 @@ export function formatRelativeTime(date: Date | string): string {
 export function generateApiKey(): string {
   const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
   const prefix = "sdns_";
+  const bytes = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(bytes);
   let key = prefix;
-  for (let i = 0; i < 32; i++) {
-    key += chars.charAt(Math.floor(Math.random() * chars.length));
+  for (let i = 0; i < bytes.length; i++) {
+    key += chars.charAt(bytes[i] % chars.length);
   }
   return key;
+}
+
+export function sanitizeSearchTerm(value: string, maxLen = 80): string {
+  return value
+    .replace(/[,()*%\\"'\n\r]/g, "")
+    .trim()
+    .slice(0, maxLen);
+}
+
+export function safeJsonLd(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026");
+}
+
+export function safeHref(href: string | undefined): string {
+  if (!href) return "#";
+  const trimmed = href.trim();
+  if (trimmed.startsWith("/") || trimmed.startsWith("#")) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:") {
+      return trimmed;
+    }
+  } catch {
+    // Disallow relative non-slash or malformed schemes
+  }
+  return "#";
 }
 
 export function isValidSubdomain(name: string): boolean {

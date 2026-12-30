@@ -52,10 +52,11 @@ async function classifyWithNVIDIA(config: LLMConfig): Promise<LLMVerdict | null>
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "meta/llama-3.1-8b-instruct",
+        model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
         messages: [{ role: "user", content: prompt }],
         temperature: 0.1,
         max_tokens: 256,
+        chat_template_kwargs: { enable_thinking: false },
       }),
     });
 

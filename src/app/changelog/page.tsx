@@ -119,7 +119,7 @@ const releases = [
       },
       {
         type: "feature",
-        text: "Subscription plans with Cashfree payments — free tier plus Pro for power users.",
+        text: "Subscription plans with Cashfree payments — free tier plus Silver and Gold for power users.",
       },
       {
         type: "feature",
@@ -254,69 +254,60 @@ const releases = [
 ];
 
 const typeStyles: Record<string, string> = {
-  feature:
-    "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
-  improvement:
-    "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400",
-  fix: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400",
+  feature: "bg-success-muted text-success",
+  improvement: "bg-info-muted text-info",
+  fix: "bg-warning-muted text-warning",
 };
 
 export default function ChangelogPage() {
   return (
-    <>
+    <div className="min-h-screen bg-background text-foreground">
       <Navbar />
-
-      <main className="pt-16">
-        <div className="mx-auto max-w-3xl space-y-12 px-4 py-16 sm:px-6 lg:px-8">
-          <div className="space-y-4">
-            <h1 className="text-4xl font-bold tracking-tight">Changelog</h1>
-
-            <p className="text-lg text-neutral-600 dark:text-neutral-400">
-              Every release makes SubDNS faster, smarter, and more capable.
-              From DNS improvements and platform features to AI-powered
-              enhancements, we believe every meaningful change should be
-              transparent and documented.
-            </p>
-          </div>
-
-          <div className="relative space-y-8 before:absolute before:left-4 before:top-2 before:h-[calc(100%-1rem)] before:w-px before:bg-neutral-200 dark:before:bg-neutral-800">
-            {releases.map((release) => (
-              <div key={release.version} className="relative pl-10">
-                <div className="absolute left-2.5 top-1.5 h-3 w-3 rounded-full border-2 border-neutral-300 bg-background dark:border-neutral-600" />
-
-                <div className="mb-1 flex flex-wrap items-baseline gap-3">
-                  <h2 className="text-xl font-semibold">{release.version}</h2>
-
-                  <span className="text-sm text-neutral-500">
-                    {release.date}
-                  </span>
-                </div>
-
-                <ul className="mt-3 space-y-2">
-                  {release.changes.map((change, index) => (
-                    <li
-                      key={index}
-                      className="flex items-start gap-3 text-sm"
-                    >
-                      <span
-                        className={`shrink-0 rounded px-2 py-0.5 text-xs font-medium capitalize ${typeStyles[change.type]}`}
-                      >
-                        {change.type}
-                      </span>
-
-                      <span className="text-neutral-700 dark:text-neutral-300">
-                        {change.text}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+      <main className="pt-14">
+        <section className="section-pad">
+          <div className="container-marketing">
+            <div className="mx-auto max-w-3xl space-y-12">
+              <div className="space-y-4">
+                <h1 className="display-xl text-foreground">Changelog</h1>
+                <p className="text-base leading-relaxed text-muted-foreground sm:text-lg">
+                  Every release makes SubDNS faster, smarter, and more capable. From DNS improvements and platform features to AI-powered enhancements, every meaningful change is documented here.
+                </p>
               </div>
-            ))}
-          </div>
-        </div>
-      </main>
 
+              <div className="relative space-y-10 before:absolute before:left-3 before:top-2 before:h-[calc(100%-1rem)] before:w-px before:bg-border">
+                {releases.map((release) => (
+                  <div key={release.version} className="relative pl-10">
+                    <div className="absolute left-1.5 top-2 h-3 w-3 rounded-full border-2 border-border-strong bg-background" />
+
+                    <div className="flex flex-wrap items-baseline gap-3">
+                      <h2 className="font-mono text-xl font-medium text-foreground">
+                        {release.version}
+                      </h2>
+                      <span className="text-sm text-subtle-foreground">{release.date}</span>
+                    </div>
+
+                    <ul className="mt-4 space-y-2.5 rounded-2xl border border-border bg-surface p-5">
+                      {release.changes.map((change, index) => (
+                        <li key={index} className="flex items-start gap-3 text-sm">
+                          <span
+                            className={`mt-0.5 shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium capitalize ${typeStyles[change.type]}`}
+                          >
+                            {change.type}
+                          </span>
+                          <span className="leading-relaxed text-muted-foreground">
+                            {change.text}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
       <Footer />
-    </>
+    </div>
   );
 }

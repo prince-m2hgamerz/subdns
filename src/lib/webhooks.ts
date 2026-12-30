@@ -1,5 +1,8 @@
+import "server-only";
 import { createHmac } from "crypto";
 import { supabase } from "./supabase";
+import { assertSafePublicTarget } from "./url-safety";
+export * from "./webhook-constants";
 
 export type WebhookEvent =
   | "subdomain.created"
@@ -192,10 +195,21 @@ async function deliver(
   const start = Date.now();
 
   try {
-    const res = await fetch(url, {
+    const safety = await assertSafePublicTarget(url, { requireHttps: true });
+    if (!safety.ok) {
+      return {
+        status: 0,
+        ok: false,
+        responseBody: safety.error,
+        durationMs: Date.now() - start,
+      };
+    }
+
+    const res = await fetch(safety.url.toString(), {
       method: "POST",
       headers,
       body,
+      redirect: "error",
       signal: AbortSignal.timeout(10000),
     });
 

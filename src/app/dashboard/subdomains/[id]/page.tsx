@@ -8,9 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/state";
 import { AddRecordForm } from "@/components/dns/add-record-form";
 import { DnsRecordRow } from "@/components/dns/dns-record-row";
-import type { DnsRecord, Subdomain } from "@/components/dns/types";
+import type { Subdomain } from "@/components/dns/types";
 
 export default function SubdomainDetailPage() {
   const router = useRouter();
@@ -22,6 +23,7 @@ export default function SubdomainDetailPage() {
   const [error, setError] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   const toggleSelect = (recordId: string) => {
     setSelectedIds((prev) => {
@@ -40,6 +42,37 @@ export default function SubdomainDetailPage() {
       setSelectedIds(new Set(subdomain.dnsRecords.map((r) => r.id)));
     }
   };
+
+  const fetchSubdomain = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/subdomains/${id}`);
+      if (!res.ok) throw new Error("Not found");
+      const data = await res.json();
+      setSubdomain(data.subdomain);
+    } catch {
+      setError("Failed to load subdomain");
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/subdomains/${id}`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Not found"))))
+      .then((data) => {
+        if (active) setSubdomain(data.subdomain);
+      })
+      .catch(() => {
+        if (active) setError("Failed to load subdomain");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id]);
 
   const handleBulkDelete = async () => {
     if (selectedIds.size === 0) return;
@@ -87,23 +120,6 @@ export default function SubdomainDetailPage() {
     URL.revokeObjectURL(url);
   };
 
-  const fetchSubdomain = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/subdomains/${id}`);
-      if (!res.ok) throw new Error("Not found");
-      const data = await res.json();
-      setSubdomain(data.subdomain);
-    } catch {
-      setError("Failed to load subdomain");
-    } finally {
-      setLoading(false);
-    }
-  }, [id]);
-
-  useEffect(() => {
-    fetchSubdomain();
-  }, [fetchSubdomain]);
-
   const handleDeleteSubdomain = async () => {
     if (!confirm("Delete this subdomain and all its DNS records?")) return;
     try {
@@ -115,8 +131,6 @@ export default function SubdomainDetailPage() {
       setError("Failed to delete subdomain");
     }
   };
-
-  const [downloading, setDownloading] = useState(false);
 
   const handleDownloadOwnershipCert = async () => {
     setDownloading(true);
@@ -142,48 +156,43 @@ export default function SubdomainDetailPage() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <p className="text-sm text-muted-foreground">Loading...</p>
-      </div>
-    );
+    return <LoadingState label="Loading subdomain..." rows={5} />;
   }
 
   if (error || !subdomain) {
     return (
       <div className="space-y-4">
         <Link href="/dashboard/subdomains">
-          <Button variant="ghost" className="gap-2">
+          <Button variant="ghost" size="sm">
             <ArrowLeft className="h-4 w-4" /> Back
           </Button>
         </Link>
-        <Card>
-          <CardContent className="py-12 text-center">
-            <p className="text-sm text-muted-foreground">{error || "Subdomain not found"}</p>
-          </CardContent>
-        </Card>
+        <ErrorState
+          title="Subdomain unavailable"
+          description={error || "Subdomain not found"}
+        />
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
           <Link href="/dashboard/subdomains">
-            <Button variant="ghost" size="icon" className="h-8 w-8">
+            <Button variant="ghost" size="icon-sm" aria-label="Back to subdomains">
               <ArrowLeft className="h-4 w-4" />
             </Button>
           </Link>
           <div>
-            <h1 className="text-2xl font-bold">
+            <h1 className="text-xl font-medium tracking-tight text-foreground">
               {subdomain.name}.{subdomain.domain}
             </h1>
-            <p className="text-sm text-muted-foreground">{subdomain.target}</p>
+            <p className="font-mono text-xs text-muted-foreground">{subdomain.target}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Badge variant={subdomain.status === "ACTIVE" ? "default" : "outline"}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={subdomain.status === "ACTIVE" ? "success" : "outline"}>
             {subdomain.status}
           </Badge>
           {subdomain.proxied && <Badge variant="outline">Proxied</Badge>}
@@ -191,10 +200,10 @@ export default function SubdomainDetailPage() {
             <Server className="mr-1 h-3 w-3" />
             {subdomain.dnsMode}
           </Badge>
-          <Button variant="outline" size="sm" className="gap-2" onClick={exportZone}>
+          <Button variant="secondary" size="sm" onClick={exportZone}>
             <Download className="h-4 w-4" /> Export
           </Button>
-          <Button variant="destructive" size="sm" className="gap-2" onClick={handleDeleteSubdomain}>
+          <Button variant="destructive" size="sm" onClick={handleDeleteSubdomain}>
             <Trash2 className="h-4 w-4" /> Delete
           </Button>
         </div>
@@ -203,7 +212,7 @@ export default function SubdomainDetailPage() {
       {subdomain.dnsMode === "DELEGATED" && subdomain.nameservers && subdomain.nameservers.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
+            <CardTitle className="flex items-center gap-2 text-base">
               <ExternalLink className="h-4 w-4" /> Delegated Nameservers
             </CardTitle>
           </CardHeader>
@@ -213,7 +222,7 @@ export default function SubdomainDetailPage() {
             </p>
             <div className="space-y-2">
               {subdomain.nameservers.map((ns, i) => (
-                <div key={i} className="rounded-lg border bg-muted/50 px-3 py-2 font-mono text-sm">
+                <div key={i} className="rounded-xl border border-border bg-surface px-3.5 py-2.5 font-mono text-sm">
                   {ns}
                 </div>
               ))}
@@ -224,30 +233,34 @@ export default function SubdomainDetailPage() {
 
       {subdomain.dnsMode === "STANDARD" && (
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="flex items-center gap-2">
+          <CardHeader className="flex flex-row items-center justify-between gap-3">
+            <CardTitle className="flex items-center gap-2 text-base">
               <Globe className="h-4 w-4" /> DNS Records
             </CardTitle>
             <AddRecordForm subdomainId={id} subdomainName={subdomain.name} onAdded={fetchSubdomain} />
           </CardHeader>
-          <CardContent>
+          <CardContent className="p-0">
             {subdomain.dnsRecords.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                No DNS records yet. Add your first record above.
-              </p>
+              <div className="p-6">
+                <EmptyState
+                  icon={Globe}
+                  title="No DNS records yet"
+                  description="Add your first A, AAAA, CNAME, or TXT record above."
+                />
+              </div>
             ) : (
-              <div className="space-y-2">
+              <div>
                 {selectedIds.size > 0 && (
-                  <div className="flex items-center gap-2 pb-1">
+                  <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-5 py-3">
                     <Button variant="destructive" size="sm" onClick={handleBulkDelete} disabled={bulkDeleting}>
                       {bulkDeleting ? "Deleting..." : `Delete Selected (${selectedIds.size})`}
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => setSelectedIds(new Set())}>
+                    <Button variant="secondary" size="sm" onClick={() => setSelectedIds(new Set())}>
                       Clear Selection
                     </Button>
                   </div>
                 )}
-                <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
+                <div className="flex items-center gap-3 border-b border-border bg-surface px-5 py-2.5 text-xs font-medium text-muted-foreground">
                   <Checkbox
                     checked={subdomain.dnsRecords.length > 0 && selectedIds.size === subdomain.dnsRecords.length}
                     onCheckedChange={toggleSelectAll}
@@ -274,19 +287,17 @@ export default function SubdomainDetailPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
+          <CardTitle className="flex items-center gap-2 text-base">
             <FileCheck className="h-4 w-4" /> Ownership Certificate
           </CardTitle>
         </CardHeader>
         <CardContent>
           <p className="mb-4 text-sm text-muted-foreground">
-            Download a signed document proving you own this subdomain. Contains the subdomain
-            details and a verification signature.
+            Download a signed document proving you own this subdomain. Contains the subdomain details and a verification signature.
           </p>
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
-            className="gap-2"
             onClick={handleDownloadOwnershipCert}
             disabled={downloading}
           >

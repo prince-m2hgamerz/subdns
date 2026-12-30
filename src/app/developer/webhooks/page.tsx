@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
+import { LoadingState, EmptyState } from "@/components/ui/state";
 import {
   Dialog,
   DialogContent,
@@ -24,7 +25,7 @@ import {
   SelectItem,
 } from "@/components/ui/select";
 import { toast } from "@/components/ui/use-toast";
-import { WebhookRow, WebhookDelivery, DEVELOPER_WEBHOOK_EVENTS, DEVELOPER_EVENT_LABELS } from "@/lib/webhooks";
+import { WebhookRow, WebhookDelivery, DEVELOPER_WEBHOOK_EVENTS, DEVELOPER_EVENT_LABELS } from "@/lib/webhook-constants";
 import { Loader2, Plus, Trash2, Play, Edit3, Globe, Key, Eye, EyeOff, RefreshCw, ChevronDown, ChevronUp } from "lucide-react";
 
 interface WebhookForm {
@@ -63,7 +64,7 @@ export default function WebhooksPage() {
     try {
       const res = await fetch("/api/webhooks");
       const data = await res.json();
-      setWebhooks(data.webhooks || []);
+      setWebhooks(data.webhooks || (Array.isArray(data) ? data : []));
       setTotal(data.total || 0);
       setLimit(data.limit || 0);
     } finally {
@@ -71,7 +72,9 @@ export default function WebhooksPage() {
     }
   };
 
-  useEffect(() => { fetchWebhooks(); }, []);
+  useEffect(() => {
+    fetchWebhooks();
+  }, []);
 
   const openCreate = () => {
     setEditing(null);
@@ -113,14 +116,11 @@ export default function WebhooksPage() {
         body.secret = null;
       }
 
-      const res = await fetch(
-        editing ? `/api/webhooks/${editing.id}` : "/api/webhooks",
-        {
-          method: editing ? "PATCH" : "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        },
-      );
+      const res = await fetch(editing ? `/api/webhooks/${editing.id}` : "/api/webhooks", {
+        method: editing ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: "Request failed" }));
@@ -266,28 +266,23 @@ export default function WebhooksPage() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-      </div>
-    );
+    return <LoadingState label="Loading webhooks..." rows={4} />;
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Webhooks</h1>
-          <p className="text-muted-foreground">
+          <h1 className="text-xl font-medium tracking-tight">Webhooks</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
             Manage incoming webhook endpoints. {total} of {limit} used.
           </p>
         </div>
         <Button
-          variant="secondary"
+          variant="primary"
           size="sm"
           onClick={openCreate}
           disabled={total >= limit}
-          className="gap-2"
         >
           <Plus className="h-4 w-4" />
           Add Webhook
@@ -295,27 +290,23 @@ export default function WebhooksPage() {
       </div>
 
       {webhooks.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center gap-2 py-12">
-            <Globe className="h-12 w-12 text-muted-foreground/50" />
-            <p className="text-lg font-medium">No webhooks yet</p>
-            <p className="text-sm text-muted-foreground">
-              Create your first webhook endpoint to receive events.
-            </p>
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={Globe}
+          title="No webhooks yet"
+          description="Create your first webhook endpoint to receive real-time events."
+        />
       ) : (
         <div className="space-y-3">
           {webhooks.map((webhook) => (
             <Card key={webhook.id}>
               <CardHeader className="pb-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
                     <Globe className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <CardTitle className="text-base truncate">{webhook.url}</CardTitle>
+                    <CardTitle className="truncate font-mono text-sm font-medium">{webhook.url}</CardTitle>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Badge variant={webhook.is_active ? "default" : "outline"}>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Badge variant={webhook.is_active ? "success" : "outline"}>
                       {webhook.is_active ? "Active" : "Inactive"}
                     </Badge>
                     <Switch
@@ -325,7 +316,7 @@ export default function WebhooksPage() {
                     />
                   </div>
                 </div>
-                <CardDescription className="flex flex-wrap gap-1 mt-2">
+                <CardDescription className="mt-2 flex flex-wrap gap-1.5">
                   {webhook.events.map((event) => (
                     <Badge key={event} variant="outline" className="text-xs">
                       {DEVELOPER_EVENT_LABELS[event] || event}
@@ -334,81 +325,82 @@ export default function WebhooksPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="flex items-center justify-between text-sm">
-                  <div className="flex items-center gap-4 text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                  <div className="flex flex-wrap items-center gap-4 text-muted-foreground">
                     {webhook.secret && (
-                      <span className="flex items-center gap-1">
-                        <Key className="h-3 w-3" />
+                      <span className="flex items-center gap-1.5">
+                        <Key className="h-3.5 w-3.5" />
                         {revealedSecret === webhook.id ? (
-                          <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{webhook.secret}</code>
+                          <code className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-xs">{webhook.secret}</code>
                         ) : (
                           "Secret configured"
                         )}
                         <Button
                           variant="ghost"
-                          size="icon"
-                          className="h-5 w-5"
+                          size="icon-sm"
+                          aria-label={revealedSecret === webhook.id ? "Hide secret" : "Reveal secret"}
                           onClick={() =>
                             setRevealedSecret(revealedSecret === webhook.id ? null : webhook.id)
                           }
                         >
                           {revealedSecret === webhook.id ? (
-                            <EyeOff className="h-3 w-3" />
+                            <EyeOff className="h-3.5 w-3.5" />
                           ) : (
-                            <Eye className="h-3 w-3" />
+                            <Eye className="h-3.5 w-3.5" />
                           )}
                         </Button>
                         <Button
                           variant="ghost"
-                          size="icon"
-                          className="h-5 w-5"
+                          size="icon-sm"
+                          aria-label="Regenerate secret"
                           onClick={() => handleRegenerateSecret(webhook.id)}
                           disabled={regenerating === webhook.id}
                         >
                           {regenerating === webhook.id ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
-                            <RefreshCw className="h-3 w-3" />
+                            <RefreshCw className="h-3.5 w-3.5" />
                           )}
                         </Button>
                       </span>
                     )}
-                    <span>Max {webhook.max_retries} retries</span>
+                    <span className="text-xs tabular-nums">Max {webhook.max_retries} retries</span>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1.5">
                     <Button
-                      variant="ghost"
+                      variant="outline"
                       size="sm"
                       onClick={() => handleTest(webhook.id)}
                       disabled={testing === webhook.id}
                     >
                       {testing === webhook.id ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
-                        <Play className="h-3 w-3" />
+                        <Play className="h-3.5 w-3.5" />
                       )}
                       Test
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => openEdit(webhook)}>
-                      <Edit3 className="h-3 w-3" />
+                    <Button variant="outline" size="sm" onClick={() => openEdit(webhook)}>
+                      <Edit3 className="h-3.5 w-3.5" />
                       Edit
                     </Button>
                     <Button
-                      variant="ghost"
+                      variant="outline"
                       size="sm"
+                      className="border-danger/30 text-danger hover:bg-danger-muted hover:text-danger"
                       onClick={() => handleDelete(webhook.id)}
                       disabled={deleting === webhook.id}
                     >
                       {deleting === webhook.id ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
-                        <Trash2 className="h-3 w-3 text-destructive" />
+                        <Trash2 className="h-3.5 w-3.5" />
                       )}
                       Delete
                     </Button>
                   </div>
                 </div>
-                <div className="mt-3 border-t pt-3">
+                <div className="mt-3 border-t border-border pt-3">
                   <Button
                     variant="ghost"
                     size="sm"
@@ -417,13 +409,13 @@ export default function WebhooksPage() {
                   >
                     <span>Delivery Logs</span>
                     {expandedId === webhook.id ? (
-                      <ChevronUp className="h-3 w-3" />
+                      <ChevronUp className="h-3.5 w-3.5" />
                     ) : (
-                      <ChevronDown className="h-3 w-3" />
+                      <ChevronDown className="h-3.5 w-3.5" />
                     )}
                   </Button>
                   {expandedId === webhook.id && (
-                    <div className="mt-2 space-y-1">
+                    <div className="mt-2 space-y-1.5">
                       {deliveriesLoading === webhook.id ? (
                         <div className="flex items-center justify-center py-4">
                           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
@@ -432,20 +424,13 @@ export default function WebhooksPage() {
                         deliveries[webhook.id].map((delivery) => (
                           <div
                             key={delivery.id}
-                            className="flex items-center justify-between rounded border px-3 py-2 text-xs"
+                            className="flex items-center justify-between rounded-xl border border-border bg-surface-subtle/40 px-3 py-2 text-xs"
                           >
                             <div className="flex items-center gap-2">
-                              <Badge
-                                variant={
-                                  delivery.ok ? "default" : "destructive"
-                                }
-                                className="text-[10px] px-1 py-0"
-                              >
+                              <Badge variant={delivery.ok ? "success" : "destructive"} className="text-[10px]">
                                 {delivery.status}
                               </Badge>
-                              <span className="text-muted-foreground">
-                                {delivery.status ?? "—"}
-                              </span>
+                              <span className="font-mono text-muted-foreground">{delivery.status ?? "—"}</span>
                             </div>
                             <span className="text-muted-foreground">
                               {new Date(delivery.created_at).toLocaleString()}
@@ -453,9 +438,7 @@ export default function WebhooksPage() {
                           </div>
                         ))
                       ) : (
-                        <p className="py-2 text-center text-xs text-muted-foreground">
-                          No deliveries yet
-                        </p>
+                        <p className="py-2 text-center text-xs text-muted-foreground">No deliveries yet</p>
                       )}
                     </div>
                   )}
@@ -483,7 +466,7 @@ export default function WebhooksPage() {
             }}
             className="space-y-4"
           >
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label htmlFor="url">URL</Label>
               <Input
                 id="url"
@@ -492,7 +475,7 @@ export default function WebhooksPage() {
                 placeholder="https://example.com/webhook"
               />
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label htmlFor="secret">
                 Secret{" "}
                 {editing && (
@@ -506,7 +489,7 @@ export default function WebhooksPage() {
                 placeholder={editing ? "Enter new secret to change" : "Optional signing secret"}
               />
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label htmlFor="max_retries">Max Retries</Label>
               <Select
                 value={String(form.max_retries)}
@@ -524,11 +507,11 @@ export default function WebhooksPage() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Events</Label>
-              <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto rounded-lg border p-3">
+              <div className="grid max-h-48 grid-cols-1 gap-2 overflow-y-auto rounded-xl border border-border p-3 sm:grid-cols-2">
                 {DEVELOPER_WEBHOOK_EVENTS.map((event) => (
-                  <label key={event} className="flex items-center gap-2 text-sm cursor-pointer">
+                  <label key={event} className="flex cursor-pointer items-center gap-2 text-sm">
                     <Checkbox
                       checked={form.events.includes(event)}
                       onCheckedChange={(checked) => {
@@ -540,7 +523,7 @@ export default function WebhooksPage() {
                         }));
                       }}
                     />
-                    {DEVELOPER_EVENT_LABELS[event]}
+                    <span>{DEVELOPER_EVENT_LABELS[event]}</span>
                   </label>
                 ))}
               </div>
@@ -552,7 +535,7 @@ export default function WebhooksPage() {
                 </Button>
               </DialogClose>
               <Button type="submit" disabled={saving}>
-                {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                 {editing ? "Update Webhook" : "Create Webhook"}
               </Button>
             </div>

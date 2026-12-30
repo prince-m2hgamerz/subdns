@@ -7,23 +7,23 @@ interface InvoiceTableProps {
 
 export function InvoiceTable({ items }: InvoiceTableProps) {
   return (
-    <div className="overflow-hidden rounded-lg border border-border print:border-gray-300">
+    <div className="overflow-x-auto rounded-xl border border-border print:border-gray-300">
       <table className="w-full text-sm">
         <thead>
-          <tr className="bg-accent print:bg-gray-100">
-            <th className="px-4 py-2.5 text-left text-xs font-semibold text-accent-foreground print:text-gray-900">
+          <tr className="bg-surface print:bg-gray-100">
+            <th className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground print:text-gray-900">
               SERVICE
             </th>
-            <th className="px-4 py-2.5 text-left text-xs font-semibold text-accent-foreground print:text-gray-900">
+            <th className="px-4 py-2.5 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground print:text-gray-900">
               BILLING PERIOD
             </th>
-            <th className="px-4 py-2.5 text-center text-xs font-semibold text-accent-foreground print:text-gray-900">
+            <th className="px-4 py-2.5 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground print:text-gray-900">
               QTY
             </th>
-            <th className="px-4 py-2.5 text-right text-xs font-semibold text-accent-foreground print:text-gray-900">
+            <th className="px-4 py-2.5 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground print:text-gray-900">
               UNIT PRICE
             </th>
-            <th className="px-4 py-2.5 text-right text-xs font-semibold text-accent-foreground print:text-gray-900">
+            <th className="px-4 py-2.5 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground print:text-gray-900">
               SUBTOTAL
             </th>
           </tr>
@@ -42,16 +42,16 @@ export function InvoiceTable({ items }: InvoiceTableProps) {
                   {item.description}
                 </p>
               </td>
-              <td className="px-4 py-3 text-xs text-foreground print:text-gray-700">
+              <td className="px-4 py-3 text-xs text-muted-foreground print:text-gray-700">
                 {item.period}
               </td>
-              <td className="px-4 py-3 text-center text-sm text-foreground print:text-gray-900">
+              <td className="px-4 py-3 text-center text-sm tabular-nums text-foreground print:text-gray-900">
                 {item.quantity}
               </td>
-              <td className="px-4 py-3 text-right text-sm text-foreground print:text-gray-900">
+              <td className="px-4 py-3 text-right text-sm tabular-nums text-foreground print:text-gray-900">
                 {formatCurrency(item.unitPrice)}
               </td>
-              <td className="px-4 py-3 text-right text-sm font-medium text-foreground print:text-gray-900">
+              <td className="px-4 py-3 text-right text-sm font-medium tabular-nums text-foreground print:text-gray-900">
                 {formatCurrency(item.subtotal)}
               </td>
             </tr>

@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkDnsPropagation } from "@/lib/cloudflare";
 
-export async function GET(
-  _request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function GET(_request: Request) {
   try {
     const { searchParams } = new URL(_request.url);
     const domain = searchParams.get("domain");

@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const webhookId = searchParams.get("webhook_id");
 
-  const query = supabase
+  let query = supabase
     .from("webhook_deliveries")
     .select("*, webhooks!inner(user_id)")
     .eq("webhooks.user_id", userId)
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     .limit(50);
 
   if (webhookId) {
-    query.eq("webhook_id", webhookId);
+    query = query.eq("webhook_id", webhookId);
   }
 
   const { data, error } = await query;

@@ -6,15 +6,28 @@ import { redirect, useSearchParams } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/state";
 import { useToast } from "@/components/ui/use-toast";
 import { Check, Loader2 } from "lucide-react";
 import { PLANS, type PlanId } from "@/lib/plans";
 
 const CASHFREE_SCRIPT = "https://sdk.cashfree.com/js/v3/cashfree.js";
 
+interface CashfreeInstance {
+  checkout: (options: {
+    paymentSessionId: string;
+    redirectTarget: string;
+  }) => Promise<{ error?: { message?: string }; paymentDetails?: unknown }>;
+}
+
+interface WindowWithCashfree extends Window {
+  Cashfree?: (options: { mode: string }) => CashfreeInstance;
+}
+
 function loadCashfreeScript(): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (typeof window !== "undefined" && (window as any).Cashfree) {
+    const win = typeof window !== "undefined" ? (window as WindowWithCashfree) : undefined;
+    if (win?.Cashfree) {
       resolve();
       return;
     }
@@ -34,21 +47,24 @@ export default function UpgradePage() {
   const scriptLoaded = useRef(false);
   const searchParams = useSearchParams();
 
-  const currentPlan = (session?.user as { plan?: string })?.plan as PlanId || "BRONZE";
+  const currentPlan = ((session?.user as { plan?: string })?.plan as PlanId) || "BRONZE";
 
-  const verifyOrder = useCallback(async (orderId: string) => {
-    try {
-      const res = await fetch(`/api/payment/verify?order_id=${orderId}`);
-      const data = await res.json();
-      if (data.success) {
-        toast({ title: "Payment Confirmed!", description: `Your plan has been upgraded.`, variant: "success" });
-      } else if (data.status === "FAILED") {
-        toast({ title: "Payment Failed", description: "Please try again.", variant: "destructive" });
+  const verifyOrder = useCallback(
+    async (orderId: string) => {
+      try {
+        const res = await fetch(`/api/payment/verify?order_id=${orderId}`);
+        const data = await res.json();
+        if (data.success) {
+          toast({ title: "Payment Confirmed!", description: "Your plan has been upgraded.", variant: "success" });
+        } else if (data.status === "FAILED") {
+          toast({ title: "Payment Failed", description: "Please try again.", variant: "destructive" });
+        }
+      } catch {
+        // silent — verification happens in webhook too
       }
-    } catch {
-      // silent — verification happens in webhook too
-    }
-  }, [toast]);
+    },
+    [toast],
+  );
 
   useEffect(() => {
     if (authStatus === "unauthenticated") redirect("/auth/login");
@@ -63,7 +79,9 @@ export default function UpgradePage() {
 
   useEffect(() => {
     loadCashfreeScript()
-      .then(() => { scriptLoaded.current = true; })
+      .then(() => {
+        scriptLoaded.current = true;
+      })
       .catch(console.error);
   }, []);
 
@@ -86,7 +104,12 @@ export default function UpgradePage() {
         throw new Error(data.error || "Failed to create order");
       }
 
-      const cashfree = (window as any).Cashfree({
+      const CashfreeFactory = (window as WindowWithCashfree).Cashfree;
+      if (!CashfreeFactory) {
+        throw new Error("Payment SDK unavailable");
+      }
+
+      const cashfree = CashfreeFactory({
         mode: data.mode || "production",
       });
 
@@ -105,13 +128,22 @@ export default function UpgradePage() {
         const verifyData = await verifyRes.json();
 
         if (verifyData.success) {
-          toast({ title: "Upgrade Successful!", description: `You are now on the ${PLANS[planId].name} plan.`, variant: "success" });
+          toast({
+            title: "Upgrade Successful!",
+            description: `You are now on the ${PLANS[planId].name} plan.`,
+            variant: "success",
+          });
         } else {
-          toast({ title: "Payment Pending", description: "Your payment is being processed. It may take a few minutes.", variant: "default" });
+          toast({
+            title: "Payment Pending",
+            description: "Your payment is being processed. It may take a few minutes.",
+            variant: "default",
+          });
         }
       }
-    } catch (error: any) {
-      toast({ title: "Error", description: error?.message || "Something went wrong", variant: "destructive" });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Something went wrong";
+      toast({ title: "Error", description: message, variant: "destructive" });
     } finally {
       setProcessing(null);
     }
@@ -120,18 +152,16 @@ export default function UpgradePage() {
   if (authStatus === "loading") {
     return (
       <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
+        <Skeleton className="h-8 w-48" />
         <div className="grid gap-6 md:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
             <Card key={i}>
-              <CardContent className="p-6">
-                <div className="space-y-4">
-                  <div className="h-6 w-24 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-                  <div className="h-10 w-20 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-                  {Array.from({ length: 6 }).map((_, j) => (
-                    <div key={j} className="h-4 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-                  ))}
-                </div>
+              <CardContent className="space-y-4 p-6">
+                <Skeleton className="h-6 w-24" />
+                <Skeleton className="h-10 w-20" />
+                {Array.from({ length: 6 }).map((_, j) => (
+                  <Skeleton key={j} className="h-4 w-full" />
+                ))}
               </CardContent>
             </Card>
           ))}
@@ -145,9 +175,10 @@ export default function UpgradePage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Upgrade Plan</h1>
-        <div className="text-sm text-muted-foreground">
-          Current plan: <Badge variant="outline">{PLANS[currentPlan].name}</Badge>
+        <h1 className="text-xl font-medium tracking-tight">Upgrade Plan</h1>
+        <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+          <span>Current plan:</span>
+          <Badge variant="outline">{PLANS[currentPlan].name}</Badge>
         </div>
       </div>
 
@@ -157,28 +188,25 @@ export default function UpgradePage() {
           const isDowngrade = plan.priority < PLANS[currentPlan].priority;
 
           return (
-            <Card
-              key={plan.id}
-              className={isCurrent ? "border-foreground/30" : ""}
-            >
+            <Card key={plan.id} className={isCurrent ? "border-foreground/40" : ""}>
               <CardHeader>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <CardTitle>{plan.name}</CardTitle>
-                  {isCurrent && <Badge>Current</Badge>}
+                  {isCurrent && <Badge variant="primary">Current</Badge>}
                 </div>
                 <CardDescription>{plan.description}</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-4">
+              <CardContent className="space-y-5">
                 <div className="flex items-baseline gap-1">
-                  <span className="text-3xl font-bold">{plan.priceDisplay}</span>
+                  <span className="text-3xl font-medium tracking-tight tabular-nums">{plan.priceDisplay}</span>
                   <span className="text-sm text-muted-foreground">/month</span>
                 </div>
 
                 <ul className="space-y-2">
                   {plan.features.map((f) => (
                     <li key={f} className="flex items-start gap-2 text-sm">
-                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-green-500" />
-                      {f}
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+                      <span>{f}</span>
                     </li>
                   ))}
                 </ul>
@@ -192,7 +220,7 @@ export default function UpgradePage() {
                   >
                     {processing === plan.id ? (
                       <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        <Loader2 className="h-4 w-4 animate-spin" />
                         Processing...
                       </>
                     ) : plan.price === 0 ? (
@@ -204,9 +232,7 @@ export default function UpgradePage() {
                 )}
 
                 {isDowngrade && (
-                  <p className="text-center text-xs text-muted-foreground">
-                    Contact support to downgrade
-                  </p>
+                  <p className="text-center text-xs text-muted-foreground">Contact support to downgrade</p>
                 )}
               </CardContent>
             </Card>

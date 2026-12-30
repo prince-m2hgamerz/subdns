@@ -20,7 +20,7 @@ export function InvoiceSummary({
         <span className="text-muted-foreground print:text-gray-500">
           Subtotal:
         </span>
-        <span className="text-foreground print:text-gray-900">
+        <span className="tabular-nums text-foreground print:text-gray-900">
           {formatCurrency(subtotal)}
         </span>
       </div>
@@ -28,16 +28,16 @@ export function InvoiceSummary({
         <span className="text-muted-foreground print:text-gray-500">
           GST ({gstRate}%):
         </span>
-        <span className="text-foreground print:text-gray-900">
+        <span className="tabular-nums text-foreground print:text-gray-900">
           {formatCurrency(gstAmount)}
         </span>
       </div>
       <Separator />
       <div className="flex items-center justify-between">
-        <span className="text-base font-bold text-foreground print:text-gray-900">
+        <span className="text-base font-medium text-foreground print:text-gray-900">
           Total:
         </span>
-        <span className="text-lg font-bold text-accent print:text-indigo-700">
+        <span className="text-lg font-medium tabular-nums text-foreground print:text-gray-900">
           {formatCurrency(total)}
         </span>
       </div>

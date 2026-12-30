@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { createDnsRecord as cfCreate, detectDuplicateRecords, validateDnsRecord } from "@/lib/cloudflare";
+import {
+  createDnsRecord as cfCreate,
+  deleteDnsRecord as cfDelete,
+  detectDuplicateRecords,
+  validateDnsRecord,
+} from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { requireAdmin } from "@/lib/admin-auth-guard";
 
@@ -24,7 +29,7 @@ export async function POST(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.allowed) return auth.response;
 
-  const { subdomainId, type, name, content, ttl = 1, priority, proxied = false, service, protocol, weight, port, tag, flags } = await req.json();
+  const { subdomainId, type, name, content, ttl = 1, priority, proxied = false } = await req.json();
 
   if (!subdomainId || !type || !content) {
     return NextResponse.json(
@@ -106,6 +111,60 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ record }, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to create DNS record";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  const auth = await requireAdmin();
+  if (!auth.allowed) return auth.response;
+
+  const id = new URL(req.url).searchParams.get("id");
+  if (!id) {
+    return NextResponse.json({ error: "Record id is required" }, { status: 400 });
+  }
+
+  try {
+    const { data: existing, error: fetchError } = await supabase
+      .from("dns_records")
+      .select("id, cloudflare_id, subdomain_id, type, name, content")
+      .eq("id", id)
+      .single();
+
+    if (fetchError || !existing) {
+      return NextResponse.json({ error: "DNS record not found" }, { status: 404 });
+    }
+
+    if (existing.cloudflare_id) {
+      await cfDelete(existing.cloudflare_id).catch(() => null);
+    }
+
+    const { error: deleteError } = await supabase
+      .from("dns_records")
+      .delete()
+      .eq("id", id);
+
+    if (deleteError) {
+      return NextResponse.json({ error: deleteError.message }, { status: 500 });
+    }
+
+    await logActivity({
+      userId: auth.userId,
+      subdomainId: existing.subdomain_id ?? undefined,
+      event: "ADMIN_DNS_DELETED",
+      metadata: {
+        recordId: existing.id,
+        type: existing.type,
+        name: existing.name,
+        content: existing.content,
+      },
+      ip: req.headers.get("x-forwarded-for") ?? undefined,
+      userAgent: req.headers.get("user-agent") ?? undefined,
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to delete DNS record";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

@@ -1,144 +1,272 @@
+"use client";
+
 import Link from "next/link";
-import { Terminal, Moon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { Globe, Network, Users, Eye } from "lucide-react";
+import { Logo } from "@/components/logo";
 
-interface FooterLink {
-  label: string;
-  href: string;
-  external?: boolean;
+gsap.registerPlugin(ScrollTrigger);
+
+interface PublicStats {
+  subdomains: number;
+  dnsRecords: number;
+  users: number;
+  websiteVisits: number;
+  updatedAt?: string;
 }
 
-interface FooterGroup {
-  title: string;
-  links: FooterLink[];
-}
-
-const footerLinks: FooterGroup[] = [
+const FOOTER_COLUMNS = [
   {
-    title: "Products",
+    title: "Product",
     links: [
-      { label: "Subdomains", href: "/features" },
-      { label: "DNS", href: "/features" },
-      { label: "CLI", href: "/docs/cli" },
-      { label: "API", href: "/docs/api" },
-      { label: "Enterprise", href: "/enterprise" },
-    ],
-  },
-  {
-    title: "Resources",
-    links: [
-      { label: "Documentation", href: "/docs" },
-      { label: "API Reference", href: "/docs/api" },
-      { label: "Get Started", href: "/auth/register" },
-      { label: "Status", href: "/status" },
-      { label: "FAQ", href: "/faq" },
-      { label: "Verify Certificate", href: "/verify" },
-      { label: "Changelog", href: "/changelog" },
-    ],
-  },
-  {
-    title: "Company",
-    links: [
-      { label: "About", href: "/about" },
-      { label: "Blog", href: "/blog" },
+      { label: "Features", href: "/features" },
       { label: "Pricing", href: "/pricing" },
-      { label: "Contact", href: "/contact" },
-    ],
-  },
-  {
-    title: "Legal",
-    links: [
-      { label: "Terms of Service", href: "/legal/terms" },
-      { label: "Privacy Policy", href: "/legal/privacy" },
-      { label: "Cookie Policy", href: "/legal/cookies" },
-      { label: "Refunds & Cancellations", href: "/legal/refunds" },
-      { label: "Acceptable Use Policy", href: "/legal/aup" },
-      { label: "DMCA Policy", href: "/legal/dmca" },
-      { label: "Disclaimer", href: "/disclaimer" },
-    ],
-  },
-  {
-    title: "Community",
-    links: [
-      { label: "GitHub", href: "https://github.com/prince-m2hgamerz", external: true },
-      { label: "X / Twitter", href: "https://x.com/m2hgamerz", external: true },
-      { label: "Telegram", href: "https://t.me/m2hgamerz", external: true },
-    ],
-  },
-  {
-    title: "Use Cases",
-    links: [
-      { label: "Personal Sites", href: "/features" },
-      { label: "Developer Portfolios", href: "/features" },
-      { label: "Project Pages", href: "/features" },
-      { label: "API Endpoints", href: "/features" },
+      { label: "Interactive Demo", href: "/demo" },
+      { label: "Verify Subdomain", href: "/verify" },
+      { label: "Status", href: "/status" },
     ],
   },
   {
     title: "Developers",
     links: [
       { label: "Documentation", href: "/docs" },
-      { label: "CLI Reference", href: "/docs/cli" },
       { label: "REST API", href: "/docs/api" },
-      { label: "SDKs & Libraries", href: "/docs" },
-      { label: "Integrations", href: "/docs" },
+      { label: "SubDNS CLI", href: "/docs/cli" },
+      { label: "TypeScript SDK", href: "/docs/sdk" },
+      { label: "Developer Portal", href: "/developer" },
     ],
   },
   {
-    title: "More",
+    title: "Resources",
     links: [
-      { label: "Brand Assets", href: "/brand" },
-      { label: "System Status", href: "/status" },
+      { label: "Blog", href: "/blog" },
+      { label: "Changelog", href: "/changelog" },
+      { label: "FAQ", href: "/faq" },
+      { label: "Tutorials", href: "/docs/tutorials/getting-started" },
+    ],
+  },
+  {
+    title: "Company",
+    links: [
+      { label: "About", href: "/about" },
+      { label: "Enterprise", href: "/enterprise" },
       { label: "Security", href: "/security" },
-      { label: "GDPR", href: "/privacy" },
+      { label: "Contact", href: "/contact" },
     ],
   },
 ];
 
+const WORDMARK_LETTERS = ["S", "u", "b", "D", "N", "S"];
+
+let lastVisitRecordedAt = 0;
+
 export function Footer() {
+  const wordmarkRef = useRef<HTMLDivElement>(null);
+  const [stats, setStats] = useState<PublicStats | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const now = Date.now();
+    const shouldIncrementVisit = now - lastVisitRecordedAt > 3000;
+    if (shouldIncrementVisit) {
+      lastVisitRecordedAt = now;
+    }
+
+    async function loadStats(method: "GET" | "POST") {
+      try {
+        const res = await fetch("/api/stats/public", {
+          method,
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as PublicStats;
+        if (active && typeof json.subdomains === "number") {
+          setStats(json);
+        }
+      } catch {
+        // Keep last observed stats silently if offline
+      }
+    }
+
+    void loadStats(shouldIncrementVisit ? "POST" : "GET");
+    const interval = setInterval(() => {
+      void loadStats("GET");
+    }, 15000);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
+
+  useEffect(() => {
+    const prefersReduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    if (prefersReduced) return;
+
+    const container = wordmarkRef.current;
+    if (!container) return;
+
+    const ctx = gsap.context(() => {
+      const letters = gsap.utils.toArray<HTMLElement>(".agy-footer-letter");
+      gsap.fromTo(
+        letters,
+        { y: 28, opacity: 0.35 },
+        {
+          y: 0,
+          opacity: 1,
+          stagger: 0.045,
+          duration: 0.7,
+          ease: "power3.out",
+          scrollTrigger: {
+            trigger: container,
+            start: "top 92%",
+            toggleActions: "play none none reverse",
+          },
+        },
+      );
+    }, wordmarkRef);
+
+    return () => ctx.revert();
+  }, []);
+
+  const statItems = [
+    {
+      label: "Subdomains Created",
+      value: stats ? stats.subdomains.toLocaleString() : "—",
+      icon: Globe,
+    },
+    {
+      label: "DNS Records Managed",
+      value: stats ? stats.dnsRecords.toLocaleString() : "—",
+      icon: Network,
+    },
+    {
+      label: "Active Users",
+      value: stats ? stats.users.toLocaleString() : "—",
+      icon: Users,
+    },
+    {
+      label: "Website Visited",
+      value: stats ? stats.websiteVisits.toLocaleString() : "—",
+      icon: Eye,
+    },
+  ];
+
   return (
-    <footer className="border-t border-border">
-      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-2 gap-8 sm:grid-cols-6 lg:grid-cols-8 xl:grid-cols-12 sm:gap-10">
-          <div className="col-span-2 sm:col-span-6 lg:col-span-2 xl:col-span-2">
-            <Link href="/" className="group inline-flex items-center gap-2.5 transition-all duration-200 hover:opacity-80">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-gray-100 transition-all duration-200 group-hover:border-gray-alpha-400">
-                <Terminal className="h-4 w-4" />
-              </div>
-              <span className="text-sm font-semibold tracking-tight">SubDNS</span>
-            </Link>
+    <footer className="border-t border-border bg-background/88 pt-12 backdrop-blur-sm sm:pt-16">
+      <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-12">
+        {/* Live Realtime Platform Stats Strip */}
+        <div
+          aria-label="Live SubDNS platform statistics"
+          className="agy-frosted-card rounded-[24px] p-5 sm:p-6"
+        >
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-2 text-xs font-medium text-foreground">
+              <span className="inline-flex h-2 w-2 rounded-full bg-success shadow-[0_0_0_3px_rgba(22,163,74,0.2)]" />
+              <span>Realtime Platform Telemetry</span>
+            </div>
+            <span className="text-[11px] text-muted-foreground">
+              Synced live with database
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
+            {statItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div
+                  key={item.label}
+                  className="flex flex-col gap-2.5 rounded-2xl border border-border/70 bg-background/70 p-3.5 sm:flex-row sm:items-start sm:gap-3 sm:p-4"
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#bbe2ff]/60 text-[#3186ff] sm:h-9 sm:w-9">
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xl font-medium tracking-tight text-foreground tabular-nums sm:text-2xl">
+                      {item.value}
+                    </div>
+                    <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground sm:text-xs">
+                      {item.label}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Giant Antigravity-inspired wordmark */}
+        <div
+          ref={wordmarkRef}
+          aria-hidden="true"
+          className="my-10 select-none overflow-hidden py-1 text-center sm:my-12"
+        >
+          <div className="inline-flex items-baseline justify-center font-medium leading-[0.86] tracking-[-0.055em] text-black text-[clamp(4.25rem,18vw,15rem)]">
+            {WORDMARK_LETTERS.map((ch, idx) => (
+              <span key={`${ch}-${idx}`} className="agy-footer-letter inline-block">
+                {ch}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-10 lg:grid-cols-12">
+          {/* Brand summary */}
+          <div className="lg:col-span-4">
+            <Logo />
             <p className="mt-4 max-w-xs text-sm leading-relaxed text-muted-foreground">
-              Every developer deserves a free home on the internet. Claim your corner of the web with full DNS control on m2hio.in.
+              Fast, reliable subdomains on{" "}
+              <code className="rounded bg-secondary px-1 py-0.5 font-mono text-xs text-foreground">
+                m2hio.in
+              </code>{" "}
+              with Cloudflare edge DNS, instant SSL, CLI, and REST API.
             </p>
           </div>
 
-          {footerLinks.map((group) => (
-            <div key={group.title} className="sm:col-span-3 lg:col-span-2 xl:col-span-1">
-              <h4 className="mb-4 text-sm font-semibold text-foreground">{group.title}</h4>
-              <ul className="space-y-2.5">
-                {group.links.map((link) => (
-                  <li key={link.label}>
-                    <Link
-                      href={link.href}
-                      className="group inline-flex items-center text-sm text-muted-foreground transition-colors duration-200 hover:text-foreground"
-                      {...(link.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-                    >
-                      {link.label}
-                      {link.external && <span className="ml-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100">↗</span>}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+          {/* Link columns */}
+          <div className="grid grid-cols-2 gap-8 sm:grid-cols-4 lg:col-span-8">
+            {FOOTER_COLUMNS.map((col) => (
+              <div key={col.title}>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                  {col.title}
+                </h3>
+                <ul className="mt-4 space-y-2.5">
+                  {col.links.map((link) => (
+                    <li key={link.href}>
+                      <Link
+                        href={link.href}
+                        className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        {link.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
         </div>
 
-        <div className="mt-16 flex flex-col items-center justify-between gap-4 border-t border-border pt-8 sm:flex-row">
-          <p className="text-sm text-muted-foreground">
-            &copy; {new Date().getFullYear()} SubDNS. All rights reserved.
-          </p>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Moon className="h-3.5 w-3.5" />
-            <span>Dark mode</span>
+        {/* Legal & status row */}
+        <div className="mt-12 flex flex-col gap-4 border-t border-border/80 pt-6 pb-8 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+          <p>© {new Date().getFullYear()} SubDNS by M2HIO. All rights reserved.</p>
+          <div className="flex flex-wrap items-center gap-5">
+            <Link href="/privacy" className="hover:text-foreground">
+              Privacy Policy
+            </Link>
+            <Link href="/terms" className="hover:text-foreground">
+              Terms of Service
+            </Link>
+            <Link href="/legal/aup" className="hover:text-foreground">
+              Acceptable Use
+            </Link>
+            <Link href="/status" className="hover:text-foreground">
+              System Status
+            </Link>
           </div>
         </div>
       </div>

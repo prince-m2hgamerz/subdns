@@ -2,49 +2,37 @@
 
 import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { LoadingState } from "@/components/ui/state";
 
 export default function AdminSupportPage() {
-  const { data: session, status: authStatus } = useSession();
+  const { status: authStatus } = useSession();
 
   if (authStatus === "unauthenticated") redirect("/auth/login");
 
   if (authStatus === "loading") {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <div key={i} className="h-10 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <LoadingState label="Loading support module..." rows={3} />;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Support</h1>
-        <p className="text-sm text-neutral-500">Contact and support module</p>
+        <h1 className="text-xl font-medium tracking-tight">Support</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Contact and support module</p>
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>Support Module</CardTitle>
+          <CardTitle className="text-base">Support Module</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-4 dark:border-yellow-900 dark:bg-yellow-950/30">
-            <p className="text-sm font-medium text-yellow-800 dark:text-yellow-200">
-              Support module is not yet active
-            </p>
-            <p className="mt-1 text-xs text-yellow-700 dark:text-yellow-300">
+          <div className="rounded-2xl border border-warning/30 bg-warning-muted p-4">
+            <p className="text-sm font-medium text-warning">Support module is not yet active</p>
+            <p className="mt-1 text-xs text-muted-foreground">
               The contact form and ticketing system are under development.
             </p>
           </div>
@@ -53,19 +41,19 @@ export default function AdminSupportPage() {
 
       <Card className="opacity-60">
         <CardHeader>
-          <CardTitle>Contact Form Preview</CardTitle>
+          <CardTitle className="text-base">Contact Form Preview</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Subject</label>
+          <div className="space-y-1.5">
+            <Label>Subject</Label>
             <Input placeholder="How can we help?" disabled />
           </div>
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Message</label>
+          <div className="space-y-1.5">
+            <Label>Message</Label>
             <textarea
               disabled
               placeholder="Describe your issue..."
-              className="flex h-24 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm placeholder:text-neutral-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-800 dark:bg-neutral-950"
+              className="flex h-24 w-full rounded-xl border border-border bg-card px-3.5 py-2.5 text-sm placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
             />
           </div>
           <div className="flex justify-end">
@@ -78,25 +66,27 @@ export default function AdminSupportPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Getting Help</CardTitle>
+          <CardTitle className="text-base">Getting Help</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
-          <p className="text-neutral-500">
+          <p className="text-muted-foreground">
             While the support module is being built, here are ways to get help:
           </p>
-          <ul className="list-inside list-disc space-y-1 text-neutral-600 dark:text-neutral-400">
+          <ul className="list-inside list-disc space-y-1.5 text-muted-foreground">
             <li>
               Check the{" "}
-              <a href="/docs" className="text-blue-600 hover:underline dark:text-blue-400">
+              <Link href="/docs" className="text-accent hover:underline">
                 documentation
-              </a>{" "}
+              </Link>{" "}
               for guides and FAQs.
             </li>
             <li>
               Report issues on the{" "}
               <a
                 href="https://github.com/prince-m2hgamerz/subdns/issues"
-                className="text-blue-600 hover:underline dark:text-blue-400"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-accent hover:underline"
               >
                 GitHub repository
               </a>

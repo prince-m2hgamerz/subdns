@@ -3,23 +3,23 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium transition-all duration-200",
+  "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors duration-200",
   {
     variants: {
       variant: {
-        default: "bg-gray-150 text-gray-550 border border-gray-250",
-        primary: "bg-primary-muted text-primary border border-primary/20",
-        success: "bg-success-muted text-success border border-success/20",
-        warning: "bg-warning-muted text-warning border border-warning/20",
-        destructive: "bg-danger-muted text-danger border border-danger/20",
-        info: "bg-info-muted text-info border border-info/20",
-        outline: "border border-gray-250 text-muted-foreground",
+        default: "bg-secondary text-muted-foreground",
+        primary: "bg-primary text-primary-foreground",
+        success: "bg-success-muted text-success",
+        warning: "bg-warning-muted text-warning",
+        destructive: "bg-danger-muted text-danger",
+        info: "bg-info-muted text-info",
+        outline: "border border-border-strong text-muted-foreground bg-transparent",
       },
     },
     defaultVariants: {
       variant: "default",
     },
-  }
+  },
 );
 
 export interface BadgeProps

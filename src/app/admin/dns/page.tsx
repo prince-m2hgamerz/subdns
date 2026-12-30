@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { EmptyState, LoadingState } from "@/components/ui/state";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Globe, Trash2, Search } from "lucide-react";
 
@@ -84,7 +85,6 @@ function buildContent(type: string, fields: FormFields): string {
     case "AAAA":
     case "CNAME":
     case "TXT":
-      return fields.content;
     case "MX":
       return fields.content;
     case "SRV":
@@ -99,6 +99,7 @@ function buildContent(type: string, fields: FormFields): string {
 export default function AdminDnsPage() {
   const { status } = useSession();
   const [records, setRecords] = useState<DnsRecord[]>([]);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [subdomains, setSubdomains] = useState<Subdomain[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -108,30 +109,34 @@ export default function AdminDnsPage() {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
 
-  const fetchData = useCallback(async () => {
-    try {
-      const [recordsRes, subsRes] = await Promise.all([
-        fetch("/api/admin/dns"),
-        fetch("/api/admin/subdomains"),
-      ]);
-      if (!recordsRes.ok || !subsRes.ok) throw new Error("Failed to fetch");
-      setRecords(await recordsRes.json());
-      const subs: Subdomain[] = await subsRes.json();
-      setSubdomains(subs);
-      if (subs.length > 0 && !form.subdomainId) {
-        setForm((f) => ({ ...f, subdomainId: subs[0].id }));
-      }
-    } catch {
-      redirect("/auth/login");
-    } finally {
-      setLoading(false);
-    }
-  }, [form.subdomainId]);
-
   useEffect(() => {
     if (status === "unauthenticated") redirect("/auth/login");
-    if (status === "authenticated") fetchData();
-  }, [status, fetchData]);
+    if (status !== "authenticated") return;
+    let active = true;
+
+    Promise.all([fetch("/api/admin/dns"), fetch("/api/admin/subdomains")])
+      .then(async ([recordsRes, subsRes]) => {
+        if (!recordsRes.ok || !subsRes.ok) throw new Error("Failed");
+        const recs = await recordsRes.json();
+        const subs: Subdomain[] = await subsRes.json();
+        if (!active) return;
+        setRecords(recs);
+        setSubdomains(subs);
+        if (subs.length > 0) {
+          setForm((f) => (f.subdomainId ? f : { ...f, subdomainId: subs[0].id }));
+        }
+      })
+      .catch(() => {
+        if (active) redirect("/auth/login");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [status]);
 
   const updateField = (key: keyof FormFields, value: string | boolean) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -182,7 +187,6 @@ export default function AdminDnsPage() {
       }
 
       const data = await res.json();
-
       setRecords((prev) => [data.record, ...prev]);
       setShowForm(false);
       resetForm();
@@ -193,10 +197,34 @@ export default function AdminDnsPage() {
     }
   };
 
+  const handleDeleteRecord = async (record: DnsRecord) => {
+    if (!window.confirm(`Delete ${record.type} record "${record.name}"?`)) {
+      return;
+    }
+    setDeletingId(record.id);
+    setError("");
+    try {
+      const res = await fetch(`/api/admin/dns?id=${encodeURIComponent(record.id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || `Failed to delete record (${res.status})`);
+        return;
+      }
+      setRecords((prev) => prev.filter((item) => item.id !== record.id));
+    } catch {
+      setError("Failed to delete DNS record");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const subdomainLabel = (s: Subdomain) => `${s.name}.${s.domain}`;
 
   const filteredRecords = records.filter((r) => {
-    const matchesSearch = !search ||
+    const matchesSearch =
+      !search ||
       r.name.toLowerCase().includes(search.toLowerCase()) ||
       r.content.toLowerCase().includes(search.toLowerCase()) ||
       r.type.toLowerCase().includes(search.toLowerCase());
@@ -208,45 +236,39 @@ export default function AdminDnsPage() {
     switch (form.type) {
       case "A":
         return (
-          <>
-            <div>
-              <Label>IPv4 Address</Label>
-              <Input
-                placeholder="192.0.2.1"
-                value={form.content}
-                onChange={(e) => updateField("content", e.target.value)}
-                required
-              />
-            </div>
-          </>
+          <div>
+            <Label>IPv4 Address</Label>
+            <Input
+              placeholder="192.0.2.1"
+              value={form.content}
+              onChange={(e) => updateField("content", e.target.value)}
+              required
+            />
+          </div>
         );
       case "AAAA":
         return (
-          <>
-            <div>
-              <Label>IPv6 Address</Label>
-              <Input
-                placeholder="2001:db8::1"
-                value={form.content}
-                onChange={(e) => updateField("content", e.target.value)}
-                required
-              />
-            </div>
-          </>
+          <div>
+            <Label>IPv6 Address</Label>
+            <Input
+              placeholder="2001:db8::1"
+              value={form.content}
+              onChange={(e) => updateField("content", e.target.value)}
+              required
+            />
+          </div>
         );
       case "CNAME":
         return (
-          <>
-            <div>
-              <Label>Target</Label>
-              <Input
-                placeholder="target.example.com"
-                value={form.content}
-                onChange={(e) => updateField("content", e.target.value)}
-                required
-              />
-            </div>
-          </>
+          <div>
+            <Label>Target</Label>
+            <Input
+              placeholder="target.example.com"
+              value={form.content}
+              onChange={(e) => updateField("content", e.target.value)}
+              required
+            />
+          </div>
         );
       case "MX":
         return (
@@ -273,17 +295,15 @@ export default function AdminDnsPage() {
         );
       case "TXT":
         return (
-          <>
-            <div>
-              <Label>Value</Label>
-              <Input
-                placeholder="v=spf1 include:_spf.example.com ~all"
-                value={form.content}
-                onChange={(e) => updateField("content", e.target.value)}
-                required
-              />
-            </div>
-          </>
+          <div>
+            <Label>Value</Label>
+            <Input
+              placeholder="v=spf1 include:_spf.example.com ~all"
+              value={form.content}
+              onChange={(e) => updateField("content", e.target.value)}
+              required
+            />
+          </div>
         );
       case "SRV":
         return (
@@ -416,33 +436,25 @@ export default function AdminDnsPage() {
   const canProxy = ["A", "AAAA", "CNAME"].includes(form.type);
 
   if (status === "loading" || loading) {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="h-16 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <LoadingState label="Loading DNS records..." rows={5} />;
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">DNS Records</h1>
-          <p className="text-sm text-neutral-500">
-            Manage all DNS records across subdomains
-          </p>
+          <h1 className="text-xl font-medium tracking-tight">DNS Records</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Manage all DNS records across subdomains</p>
         </div>
-        <Button onClick={() => { setShowForm(!showForm); resetForm(); }}>
-          <Plus size={16} className="mr-1" />
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={() => {
+            setShowForm(!showForm);
+            resetForm();
+          }}
+        >
+          <Plus size={16} />
           New Record
         </Button>
       </div>
@@ -450,12 +462,12 @@ export default function AdminDnsPage() {
       {showForm && (
         <Card>
           <CardHeader>
-            <CardTitle>Create DNS Record</CardTitle>
+            <CardTitle className="text-base">Create DNS Record</CardTitle>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
                   <Label>Record Type</Label>
                   <Select value={form.type} onValueChange={(v) => updateField("type", v)}>
                     <SelectTrigger>
@@ -469,9 +481,9 @@ export default function AdminDnsPage() {
                       ))}
                     </SelectContent>
                   </Select>
-                  <p className="mt-1 text-xs text-neutral-500">{TYPE_HELP[form.type]}</p>
+                  <p className="text-xs text-muted-foreground">{TYPE_HELP[form.type]}</p>
                 </div>
-                <div>
+                <div className="space-y-1.5">
                   <Label>Subdomain</Label>
                   <Select value={form.subdomainId} onValueChange={(v) => updateField("subdomainId", v)}>
                     <SelectTrigger>
@@ -489,7 +501,7 @@ export default function AdminDnsPage() {
               </div>
 
               {form.type !== "SRV" && (
-                <div>
+                <div className="space-y-1.5">
                   <Label>Name (optional — defaults to subdomain name)</Label>
                   <Input
                     placeholder="www or @ for root"
@@ -501,8 +513,8 @@ export default function AdminDnsPage() {
 
               {typeFields}
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
                   <Label>TTL (seconds)</Label>
                   <Select value={form.ttl} onValueChange={(v) => updateField("ttl", v)}>
                     <SelectTrigger>
@@ -528,21 +540,29 @@ export default function AdminDnsPage() {
                         checked={form.proxied}
                         onCheckedChange={(v) => updateField("proxied", v)}
                       />
-                      <Label htmlFor="proxied">Proxy (Cloudflare CDN)</Label>
+                      <Label htmlFor="proxied" className="cursor-pointer">
+                        Proxy (Cloudflare CDN)
+                      </Label>
                     </div>
                   </div>
                 )}
               </div>
 
-              {error && (
-                <p className="text-sm text-red-500">{error}</p>
-              )}
+              {error && <p className="text-sm text-danger">{error}</p>}
 
               <div className="flex gap-2">
-                <Button type="submit" disabled={saving}>
+                <Button type="submit" variant="primary" size="sm" disabled={saving}>
                   {saving ? "Creating..." : "Create Record"}
                 </Button>
-                <Button type="button" variant="ghost" onClick={() => { setShowForm(false); resetForm(); }}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setShowForm(false);
+                    resetForm();
+                  }}
+                >
                   Cancel
                 </Button>
               </div>
@@ -553,7 +573,7 @@ export default function AdminDnsPage() {
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder="Search records..."
             className="pl-9"
@@ -561,78 +581,85 @@ export default function AdminDnsPage() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <Select value={typeFilter} onValueChange={setTypeFilter}>
-          <SelectTrigger className="w-36">
-            <SelectValue placeholder="All types" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="">All types</SelectItem>
-            {RECORD_TYPES.map((t) => (
-              <SelectItem key={t} value={t}>{t}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <select
+          aria-label="Filter by record type"
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value)}
+          className="h-10 w-full rounded-xl border border-border bg-card px-3 text-sm text-foreground sm:w-40"
+        >
+          <option value="">All types</option>
+          {RECORD_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
       </div>
 
       {filteredRecords.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center">
-            <Globe className="mx-auto mb-2 h-8 w-8 text-neutral-300" />
-            <p className="text-sm text-neutral-500">
-              {records.length === 0 ? "No DNS records found." : "No records match your search."}
-            </p>
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={Globe}
+          title={records.length === 0 ? "No DNS records found" : "No matching records"}
+          description={
+            records.length === 0
+              ? "DNS records created by users or admins will appear here."
+              : "Try adjusting your search query or record type filter."
+          }
+        />
       ) : (
-        <div className="overflow-x-auto rounded-xl border">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b bg-neutral-50 dark:bg-neutral-900">
-                <th className="px-4 py-3 text-left font-medium text-neutral-500">Type</th>
-                <th className="px-4 py-3 text-left font-medium text-neutral-500">Name</th>
-                <th className="px-4 py-3 text-left font-medium text-neutral-500">Content</th>
-                <th className="px-4 py-3 text-left font-medium text-neutral-500">Subdomain</th>
-                <th className="px-4 py-3 text-left font-medium text-neutral-500">TTL</th>
-                <th className="px-4 py-3 text-left font-medium text-neutral-500">Status</th>
-                <th className="px-4 py-3 text-right font-medium text-neutral-500">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredRecords.map((r) => (
-                <tr key={r.id} className="border-b last:border-0 hover:bg-neutral-50 dark:hover:bg-neutral-900">
-                  <td className="px-4 py-3">
-                    <Badge variant="outline" className="font-mono">{r.type}</Badge>
-                  </td>
-                  <td className="max-w-[200px] truncate px-4 py-3 font-mono text-xs">
-                    {r.name}
-                  </td>
-                  <td className="max-w-[250px] truncate px-4 py-3 font-mono text-xs text-neutral-600">
-                    {r.content}
-                  </td>
-                  <td className="px-4 py-3 text-xs text-neutral-600">
-                    {r.subdomain ? `${r.subdomain.name}.${r.subdomain.domain}` : "—"}
-                  </td>
-                  <td className="px-4 py-3 text-xs text-neutral-500">
-                    {r.ttl === 1 ? "Auto" : `${r.ttl}s`}
-                  </td>
-                  <td className="px-4 py-3">
-                    <Badge variant={r.status === "ACTIVE" ? "success" : "outline"}>
-                      {r.status}
-                    </Badge>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      className="cursor-pointer text-neutral-400 hover:text-red-500"
-                      title="Delete record"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </td>
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border bg-surface-subtle/50 text-left text-xs uppercase text-muted-foreground">
+                  <th className="px-4 py-3 font-medium">Type</th>
+                  <th className="px-4 py-3 font-medium">Name</th>
+                  <th className="px-4 py-3 font-medium">Content</th>
+                  <th className="px-4 py-3 font-medium">Subdomain</th>
+                  <th className="px-4 py-3 font-medium">TTL</th>
+                  <th className="px-4 py-3 font-medium">Status</th>
+                  <th className="px-4 py-3 text-right font-medium">Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredRecords.map((r) => (
+                  <tr key={r.id} className="hover:bg-surface-subtle/50">
+                    <td className="px-4 py-3">
+                      <Badge variant="outline" className="font-mono">
+                        {r.type}
+                      </Badge>
+                    </td>
+                    <td className="max-w-[200px] truncate px-4 py-3 font-mono text-xs">{r.name}</td>
+                    <td className="max-w-[250px] truncate px-4 py-3 font-mono text-xs text-muted-foreground">
+                      {r.content}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-muted-foreground">
+                      {r.subdomain ? `${r.subdomain.name}.${r.subdomain.domain}` : "—"}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-muted-foreground tabular-nums">
+                      {r.ttl === 1 ? "Auto" : `${r.ttl}s`}
+                    </td>
+                    <td className="px-4 py-3">
+                      <Badge variant={r.status === "ACTIVE" ? "success" : "outline"}>{r.status}</Badge>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteRecord(r)}
+                        disabled={deletingId === r.id}
+                        className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-border-strong bg-card text-danger transition-colors hover:bg-danger-muted disabled:opacity-40"
+                        title="Delete record"
+                        aria-label="Delete record"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
     </div>
   );

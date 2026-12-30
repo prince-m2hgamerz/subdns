@@ -14,7 +14,6 @@ interface CountryCodeSelectProps {
 export function CountryCodeSelect({ value, onChange }: CountryCodeSelectProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [mounted, setMounted] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -29,10 +28,6 @@ export function CountryCodeSelect({ value, onChange }: CountryCodeSelectProps) {
       c.code.toLowerCase().includes(q)
     );
   });
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   useEffect(() => {
     if (open && inputRef.current) {
@@ -67,34 +62,17 @@ export function CountryCodeSelect({ value, onChange }: CountryCodeSelectProps) {
     };
   }, [open]);
 
-  const trigger = (
-    <button
-      ref={buttonRef}
-      type="button"
-      onClick={() => setOpen(!open)}
-      className={cn(
-        "flex h-10 items-center gap-1.5 rounded-xl border border-gray-250 bg-gray-100 px-3 py-2 text-sm",
-        "transition-all duration-200",
-        "hover:bg-gray-200",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2",
-      )}
-    >
-      <span className="text-base leading-none">{selected.flag}</span>
-      <span className="text-foreground">{selected.dial}</span>
-      <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", open && "rotate-180")} />
-    </button>
-  );
-
   const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties>({});
   const [listMaxHeight, setListMaxHeight] = useState(256);
 
   useEffect(() => {
-    if (open && buttonRef.current) {
+    if (!open || !buttonRef.current) return;
+    const id = setTimeout(() => {
+      if (!buttonRef.current) return;
       const rect = buttonRef.current.getBoundingClientRect();
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const margin = 12;
-
       const dropdownW = Math.min(320, vw - margin * 2);
 
       let left = rect.left;
@@ -107,12 +85,9 @@ export function CountryCodeSelect({ value, onChange }: CountryCodeSelectProps) {
       const searchH = 44;
       const below = vh - rect.bottom - gap;
       const above = rect.top - gap;
-
       const openUpward = below < 260 && above > below;
-
       const available = openUpward ? above : below;
       const maxList = Math.min(256, Math.max(150, available - searchH - 8));
-
       const top = openUpward
         ? rect.top - maxList - searchH - 8 - gap
         : rect.bottom + gap;
@@ -125,71 +100,84 @@ export function CountryCodeSelect({ value, onChange }: CountryCodeSelectProps) {
         width: `${dropdownW}px`,
       });
       setListMaxHeight(maxList);
-    }
+    }, 0);
+    return () => clearTimeout(id);
   }, [open]);
 
   return (
     <div ref={containerRef} className="relative">
-      {trigger}
-      {open && mounted && createPortal(
-        <div
-          style={dropdownStyle}
-          className="rounded-xl border border-gray-250 bg-card shadow-lg"
-        >
-          <div className="flex items-center gap-2 border-b border-gray-250 px-3 py-2">
-            <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <input
-              ref={inputRef}
-              type="text"
-              placeholder="Search country..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setOpen(false);
-                  setSearch("");
-                }
-              }}
-            />
-          </div>
-          <div
-            className="overflow-y-auto p-1"
-            style={{ maxHeight: listMaxHeight, overscrollBehavior: "contain" }}
-          >
-            {filtered.length === 0 ? (
-              <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-                No countries found
-              </div>
-            ) : (
-              filtered.map((country) => (
-                <button
-                  key={country.code}
-                  type="button"
-                  onClick={() => {
-                    onChange(country.dial);
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => setOpen(!open)}
+        className={cn(
+          "flex h-10 items-center gap-1.5 rounded-xl border border-border-strong bg-input px-3 py-2 text-sm",
+          "transition-colors duration-200 hover:bg-surface",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+        )}
+      >
+        <span className="text-base leading-none">{selected.flag}</span>
+        <span className="text-foreground">{selected.dial}</span>
+        <ChevronDown
+          className={cn("h-4 w-4 text-muted-foreground transition-transform", open && "rotate-180")}
+        />
+      </button>
+
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div style={dropdownStyle} className="rounded-2xl border border-border bg-card shadow-lg">
+            <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+              <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <input
+                ref={inputRef}
+                type="text"
+                placeholder="Search country..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-subtle-foreground"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
                     setOpen(false);
                     setSearch("");
-                  }}
-                  className={cn(
-                    "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
-                    "hover:bg-gray-100",
-                    country.dial === value && "bg-gray-100 font-medium",
-                  )}
-                >
-                  <span className="text-base leading-none">{country.flag}</span>
-                  <span className="flex-1 text-left">{country.name}</span>
-                  <span className="text-muted-foreground">{country.dial}</span>
-                  {country.dial === value && (
-                    <Check className="h-4 w-4 text-primary" />
-                  )}
-                </button>
-              ))
-            )}
-          </div>
-        </div>,
-        document.body
-      )}
+                  }
+                }}
+              />
+            </div>
+            <div
+              className="overflow-y-auto p-1"
+              style={{ maxHeight: listMaxHeight, overscrollBehavior: "contain" }}
+            >
+              {filtered.length === 0 ? (
+                <div className="px-3 py-6 text-center text-sm text-muted-foreground">
+                  No countries found
+                </div>
+              ) : (
+                filtered.map((country) => (
+                  <button
+                    key={country.code}
+                    type="button"
+                    onClick={() => {
+                      onChange(country.dial);
+                      setOpen(false);
+                      setSearch("");
+                    }}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors hover:bg-surface",
+                      country.dial === value && "bg-surface font-medium",
+                    )}
+                  >
+                    <span className="text-base leading-none">{country.flag}</span>
+                    <span className="flex-1 text-left text-foreground">{country.name}</span>
+                    <span className="text-muted-foreground">{country.dial}</span>
+                    {country.dial === value && <Check className="h-4 w-4 text-primary" />}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

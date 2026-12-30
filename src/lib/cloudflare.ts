@@ -153,9 +153,9 @@ export async function checkDnsPropagation(domain: string): Promise<{
       const res = await fetch(url, {
         headers: { Accept: "application/dns-json" },
       });
-      const data = await res.json();
+      const data = (await res.json()) as { Answer?: Array<{ data: string }> };
       if (data.Answer) {
-        data.Answer.forEach((a: any) => results.push(a.data));
+        data.Answer.forEach((a) => results.push(a.data));
       }
     }
 

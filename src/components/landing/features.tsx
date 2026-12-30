@@ -2,72 +2,72 @@
 
 import { Globe, Shield, Terminal, ArrowRight } from "lucide-react";
 import Link from "next/link";
-import Image from "next/image";
 
 const features = [
   {
     icon: Globe,
     title: "Your Corner, Instantly",
-    description: "Pick any available subdomain under m2hio.in and go live in seconds. No forms, no approvals. Just you and your next project.",
+    description:
+      "Pick any available subdomain under m2hio.in and go live in seconds. No forms, no approvals. Just you and your next project.",
     cta: "Claim yours",
     href: "/auth/register",
-    image: "/card-images/card-your-corner.svg",
+    preview: "my-project.m2hio.in",
   },
   {
     icon: Shield,
     title: "Automatic SSL, Zero Effort",
-    description: "Wildcard SSL certificates and Cloudflare proxying. Enterprise-grade security that just works — no configuration needed.",
+    description:
+      "Wildcard SSL certificates and Cloudflare proxying. Enterprise-grade security that just works — no configuration needed.",
     cta: "View docs",
     href: "/docs",
-    image: "/card-images/card-ssl.svg",
+    preview: "TLS 1.3 · Cloudflare Edge",
   },
   {
     icon: Terminal,
     title: "Ship From the Terminal",
-    description: "Create subdomains, manage DNS, and automate your entire workflow with our CLI and REST API. Programmatic control over everything.",
+    description:
+      "Create subdomains, manage DNS, and automate your entire workflow with our CLI and REST API. Programmatic control over everything.",
     cta: "API reference",
     href: "/docs/api",
-    image: "/card-images/card-terminal.svg",
+    preview: "$ npx subdns claim app",
   },
 ];
 
 export function Features() {
   return (
-    <section className="section-pad border-t border-border">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+    <section className="section-pad border-t border-border bg-background">
+      <div className="container-marketing">
         <div className="mx-auto max-w-2xl text-center">
-          <h2 className="display-lg">Everything you need to build</h2>
+          <h2 className="display-lg text-foreground">Everything you need to build</h2>
           <p className="mt-4 text-base text-muted-foreground sm:text-lg">
             From personal projects to production apps — claim your place on the web with tools that just work.
           </p>
         </div>
 
-        <div className="mt-16 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {features.map((feature) => {
             const Icon = feature.icon;
             return (
               <div
                 key={feature.title}
-                className="glass glass-hover group flex flex-col rounded-2xl p-6"
+                className="flex flex-col rounded-3xl border border-border bg-surface p-6 transition-colors duration-200 hover:border-border-strong sm:p-7"
               >
-                <div className="relative mb-6 aspect-[4/3] overflow-hidden rounded-xl">
-                  <Image
-                    src={feature.image}
-                    alt={feature.title}
-                    fill
-                    className="object-cover"
-                  />
+                <div className="mb-6 flex items-center justify-between rounded-2xl border border-border bg-card px-4 py-3.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-surface text-foreground">
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <span className="truncate font-mono text-xs text-muted-foreground">
+                    {feature.preview}
+                  </span>
                 </div>
-                <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg border border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.04)]">
-                  <Icon className="h-4.5 w-4.5 text-[#888888]" />
-                </div>
-                <h3 className="text-lg font-semibold text-[#FFFFFF]">{feature.title}</h3>
-                <p className="mt-2 flex-1 text-sm leading-relaxed text-[#888888]">
+
+                <h3 className="text-xl font-medium tracking-tight text-foreground">{feature.title}</h3>
+                <p className="mt-2.5 flex-1 text-sm leading-relaxed text-muted-foreground">
                   {feature.description}
                 </p>
                 <Link
                   href={feature.href}
-                  className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-[#FFFFFF] transition-all duration-200 hover:gap-2"
+                  className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-foreground transition-opacity hover:opacity-75"
                 >
                   {feature.cta}
                   <ArrowRight className="h-3.5 w-3.5" />

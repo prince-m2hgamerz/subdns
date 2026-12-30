@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { EmptyState, LoadingState } from "@/components/ui/state";
 import { Plus, Trash2, Server, ArrowUp, ArrowDown, Check } from "lucide-react";
 
 type Domain = {
@@ -32,22 +34,27 @@ export default function AdminDomainsPage() {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [updating, setUpdating] = useState<string | null>(null);
 
-  const fetchDomains = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/domains");
-      if (!res.ok) throw new Error("Failed to fetch");
-      setDomains(await res.json());
-    } catch {
-      redirect("/auth/login");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
     if (status === "unauthenticated") redirect("/auth/login");
-    if (status === "authenticated") fetchDomains();
-  }, [status, fetchDomains]);
+    if (status !== "authenticated") return;
+    let active = true;
+
+    fetch("/api/admin/domains")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed"))))
+      .then((data) => {
+        if (active) setDomains(data);
+      })
+      .catch(() => {
+        if (active) redirect("/auth/login");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [status]);
 
   const addDomain = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,39 +148,24 @@ export default function AdminDomainsPage() {
     }
     ops.push(updateDomain(id, { isDefault: true }));
     await Promise.all(ops);
-    setDomains((prev) =>
-      prev.map((d) => ({ ...d, isDefault: d.id === id }))
-    );
+    setDomains((prev) => prev.map((d) => ({ ...d, isDefault: d.id === id })));
   };
 
   if (status === "loading" || loading) {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-32 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <div key={i} className="h-20 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <LoadingState label="Loading root domains..." rows={3} />;
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Domains</h1>
-          <p className="text-sm text-neutral-500">
+          <h1 className="text-xl font-medium tracking-tight">Domains</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
             Manage root domains available for subdomain registration
           </p>
         </div>
-        <Button onClick={() => setShowForm(!showForm)}>
-          <Plus size={16} className="mr-1" />
+        <Button size="sm" variant="primary" onClick={() => setShowForm(!showForm)}>
+          <Plus size={16} />
           Add Domain
         </Button>
       </div>
@@ -181,52 +173,54 @@ export default function AdminDomainsPage() {
       {showForm && (
         <Card>
           <CardHeader>
-            <CardTitle>New Root Domain</CardTitle>
+            <CardTitle className="text-base">New Root Domain</CardTitle>
           </CardHeader>
           <CardContent>
             <form onSubmit={addDomain} className="space-y-4">
-              <div>
-                <label className="mb-1 block text-sm font-medium">Domain</label>
+              <div className="space-y-1.5">
+                <Label htmlFor="domain-name">Domain</Label>
                 <Input
+                  id="domain-name"
                   placeholder="example.com"
                   value={formDomain}
                   onChange={(e) => setFormDomain(e.target.value)}
                   required
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium">Cloudflare Zone ID</label>
+              <div className="space-y-1.5">
+                <Label htmlFor="zone-id">Cloudflare Zone ID</Label>
                 <Input
+                  id="zone-id"
                   placeholder="Optional zone identifier"
                   value={formZoneId}
                   onChange={(e) => setFormZoneId(e.target.value)}
                 />
               </div>
               <div className="flex items-center gap-4">
-                <label className="flex items-center gap-2 text-sm">
+                <label className="flex cursor-pointer items-center gap-2 text-sm">
                   <input
                     type="checkbox"
                     checked={formActive}
                     onChange={(e) => setFormActive(e.target.checked)}
-                    className="rounded"
+                    className="h-4 w-4 rounded border-border accent-primary"
                   />
                   Active
                 </label>
-                <label className="flex items-center gap-2 text-sm">
+                <label className="flex cursor-pointer items-center gap-2 text-sm">
                   <input
                     type="checkbox"
                     checked={formDefault}
                     onChange={(e) => setFormDefault(e.target.checked)}
-                    className="rounded"
+                    className="h-4 w-4 rounded border-border accent-primary"
                   />
                   Default
                 </label>
               </div>
               <div className="flex gap-2">
-                <Button type="submit" disabled={saving}>
+                <Button type="submit" variant="primary" size="sm" disabled={saving}>
                   {saving ? "Saving..." : "Create Domain"}
                 </Button>
-                <Button type="button" variant="ghost" onClick={() => setShowForm(false)}>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setShowForm(false)}>
                   Cancel
                 </Button>
               </div>
@@ -236,41 +230,36 @@ export default function AdminDomainsPage() {
       )}
 
       {domains.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center">
-            <Server className="mx-auto mb-2 h-8 w-8 text-neutral-300" />
-            <p className="text-sm text-neutral-500">
-              No root domains configured yet.
-            </p>
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={Server}
+          title="No root domains configured"
+          description="Add a root domain to let users register subdomains under it."
+        />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
-          {domains.map((domain) => (
+          {domains.map((domain, idx) => (
             <Card key={domain.id} className="group relative">
-              <CardHeader className="pb-3">
-                <div className="flex items-center justify-between">
+              <CardHeader className="pb-3 pr-10">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <div className="flex flex-col gap-0.5">
                       <button
-                        onClick={() => {
-                          const idx = domains.indexOf(domain);
-                          moveUp(idx);
-                        }}
-                        disabled={updating !== null || domains.indexOf(domain) === 0}
-                        className="text-neutral-400 hover:text-neutral-600 disabled:opacity-20 disabled:cursor-not-allowed cursor-pointer leading-none"
+                        type="button"
+                        onClick={() => moveUp(idx)}
+                        disabled={updating !== null || idx === 0}
+                        className="cursor-pointer leading-none text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-25"
                         title="Move up"
+                        aria-label="Move domain up"
                       >
                         <ArrowUp size={12} />
                       </button>
                       <button
-                        onClick={() => {
-                          const idx = domains.indexOf(domain);
-                          moveDown(idx);
-                        }}
-                        disabled={updating !== null || domains.indexOf(domain) === domains.length - 1}
-                        className="text-neutral-400 hover:text-neutral-600 disabled:opacity-20 disabled:cursor-not-allowed cursor-pointer leading-none"
+                        type="button"
+                        onClick={() => moveDown(idx)}
+                        disabled={updating !== null || idx === domains.length - 1}
+                        className="cursor-pointer leading-none text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-25"
                         title="Move down"
+                        aria-label="Move domain down"
                       >
                         <ArrowDown size={12} />
                       </button>
@@ -279,18 +268,19 @@ export default function AdminDomainsPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <button
+                      type="button"
                       onClick={() => setAsDefault(domain.id)}
                       disabled={updating !== null}
                       className="cursor-pointer"
                       title={domain.isDefault ? "Default domain" : "Set as default"}
                     >
                       {domain.isDefault ? (
-                        <Badge variant="default">
-                          <Check size={10} className="mr-0.5" />
+                        <Badge variant="primary" className="gap-1">
+                          <Check size={10} />
                           Default
                         </Badge>
                       ) : (
-                        <Badge variant="outline" className="hover:border-neutral-400">
+                        <Badge variant="outline" className="hover:border-border-strong">
                           Set Default
                         </Badge>
                       )}
@@ -304,22 +294,22 @@ export default function AdminDomainsPage() {
               <CardContent>
                 <div className="space-y-1.5 text-sm">
                   <p>
-                    <span className="text-neutral-500">Zone ID: </span>
-                    <span className="font-mono text-xs">
-                      {domain.zoneId || "—"}
-                    </span>
+                    <span className="text-muted-foreground">Zone ID: </span>
+                    <span className="font-mono text-xs">{domain.zoneId || "—"}</span>
                   </p>
                   <p>
-                    <span className="text-neutral-500">Added: </span>
+                    <span className="text-muted-foreground">Added: </span>
                     {new Date(domain.createdAt).toLocaleDateString()}
                   </p>
                 </div>
               </CardContent>
               <button
+                type="button"
                 onClick={() => deleteDomain(domain.id)}
                 disabled={deleting === domain.id}
-                className="absolute right-3 top-3 visible md:invisible md:group-hover:visible text-neutral-400 hover:text-red-500 cursor-pointer"
+                className="absolute right-3 top-3 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-border-strong bg-card text-danger transition-colors hover:bg-danger-muted"
                 title="Delete domain"
+                aria-label="Delete domain"
               >
                 <Trash2 size={14} />
               </button>

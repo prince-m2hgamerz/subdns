@@ -1,390 +1,584 @@
 "use client";
 
 import Link from "next/link";
-import { Menu, X, ChevronDown, ExternalLink, LayoutDashboard, Monitor } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Logo } from "@/components/logo";
+import { usePathname } from "next/navigation";
 import { useState, useRef, useEffect } from "react";
-import { cn } from "@/lib/utils";
 import { useSession, signOut } from "next-auth/react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import {
+  ChevronDown,
+  Menu,
+  X,
+  ArrowRight,
+  Globe,
+  Terminal,
+  Code2,
+  Package,
+  BookOpen,
+  Activity,
+  Shield,
+  HelpCircle,
+  LayoutDashboard,
+  LogOut,
+  Users,
+} from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Logo } from "@/components/logo";
+import { cn } from "@/lib/utils";
 
-const products = [
-  { label: "Subdomains", href: "/features", desc: "Claim your free corner of the internet" },
-  { label: "DNS", href: "/features", desc: "Full DNS control on the global edge" },
-  { label: "CLI", href: "/docs/cli", desc: "Manage your subdomains from the terminal" },
-  { label: "API", href: "/docs/api", desc: "Build and automate with our REST API" },
-];
-
-const resources = [
-  { label: "Documentation", href: "/docs", desc: "Guides, CLI docs, and API reference" },
-  { label: "Blog", href: "/blog", desc: "News, guides, and product updates" },
-  { label: "GitHub", href: "https://github.com", desc: "Open source, contributions, and ideas", external: true },
-  { label: "Status", href: "/status", desc: "Real-time service status" },
-  { label: "Changelog", href: "/changelog", desc: "What's new and what's changed" },
-];
-
-function Dropdown({
-  label,
-  items,
-  open,
-  onToggle,
-  onClose,
-}: {
+interface DropdownItem {
   label: string;
-  items: { label: string; href: string; desc?: string; external?: boolean }[];
-  open: boolean;
-  onToggle: () => void;
-  onClose: () => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-    }
-    if (open) document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [open, onClose]);
-
-  return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={onToggle}
-        className={cn(
-          "group flex cursor-pointer items-center gap-1 rounded-lg px-3 py-2 text-sm transition-all duration-200",
-          open
-            ? "text-foreground bg-gray-100"
-            : "text-muted-foreground hover:text-foreground hover:bg-gray-100"
-        )}
-      >
-        <span className="relative">
-          {label}
-          <span className="absolute -bottom-px left-0 h-px w-0 bg-foreground transition-all duration-300 group-hover:w-full" />
-        </span>
-        <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-200", open && "rotate-180")} />
-      </button>
-      {open && (
-        <div className="absolute left-0 top-full mt-2 w-56 rounded-lg border border-border bg-background p-2">
-          {items.map((item) => (
-            <Link
-              key={item.label}
-              href={item.href}
-              onClick={onClose}
-              className={cn(
-                "group flex cursor-pointer items-center gap-3 rounded px-3 py-2.5 text-sm transition-all duration-200 hover:bg-gray-100",
-                item.external ? "justify-between" : ""
-              )}
-              {...(item.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-            >
-              <div>
-                <div className="font-medium text-foreground transition-colors duration-200">{item.label}</div>
-                {item.desc && (
-                  <div className="text-xs text-muted-foreground">{item.desc}</div>
-                )}
-              </div>
-              {item.external && <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />}
-            </Link>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+  description: string;
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
+const DROPDOWN_MENUS: Record<
+  string,
+  { intro: string; items: DropdownItem[] }
+> = {
+  Product: {
+    intro: "Everything you need to register, configure, and monitor your subdomains.",
+    items: [
+      {
+        label: "Features",
+        description: "Instant subdomains, DNS record types, Cloudflare proxy, and auto SSL.",
+        href: "/features",
+        icon: Globe,
+      },
+      {
+        label: "Interactive Demo",
+        description: "Preview subdomain claiming and live DNS management.",
+        href: "/demo",
+        icon: LayoutDashboard,
+      },
+      {
+        label: "Subdomain Lookup",
+        description: "Verify ownership and live resolution of any m2hio.in domain.",
+        href: "/verify",
+        icon: Shield,
+      },
+      {
+        label: "Status Page",
+        description: "Real-time availability metrics across DNS and edge nodes.",
+        href: "/status",
+        icon: Activity,
+      },
+    ],
+  },
+  Developers: {
+    intro: "Automate DNS across CI/CD, terminals, and edge runtimes.",
+    items: [
+      {
+        label: "Documentation",
+        description: "Step-by-step guides, tutorials, and platform walkthroughs.",
+        href: "/docs",
+        icon: BookOpen,
+      },
+      {
+        label: "REST API",
+        description: "Programmatic DNS, webhooks, DDNS, and API key endpoints.",
+        href: "/docs/api",
+        icon: Code2,
+      },
+      {
+        label: "SubDNS CLI",
+        description: "Deploy and manage records directly from your terminal.",
+        href: "/docs/cli",
+        icon: Terminal,
+      },
+      {
+        label: "TypeScript SDK",
+        description: "Type-safe client for Node.js, Bun, Edge, and browser apps.",
+        href: "/docs/sdk",
+        icon: Package,
+      },
+    ],
+  },
+  Resources: {
+    intro: "Release notes, engineering articles, support, and security.",
+    items: [
+      {
+        label: "Blog",
+        description: "Deep dives on DNS, Cloudflare proxy, and platform releases.",
+        href: "/blog",
+        icon: BookOpen,
+      },
+      {
+        label: "Changelog",
+        description: "Weekly product updates, API additions, and improvements.",
+        href: "/changelog",
+        icon: Activity,
+      },
+      {
+        label: "FAQ",
+        description: "Answers on free plans, DNS propagation, SSL, and upgrades.",
+        href: "/faq",
+        icon: HelpCircle,
+      },
+      {
+        label: "Security & Privacy",
+        description: "How SubDNS isolates zones, secures tokens, and handles abuse.",
+        href: "/security",
+        icon: Shield,
+      },
+    ],
+  },
+};
+
 export function Navbar() {
-  const [open, setOpen] = useState(false);
-  const [productsOpen, setProductsOpen] = useState(false);
-  const [resourcesOpen, setResourcesOpen] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
-  const navRef = useRef<HTMLElement>(null);
+  const pathname = usePathname();
   const { data: session } = useSession();
+  const prefersReduced = useReducedMotion();
+
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [mobileExpanded, setMobileExpanded] = useState<string | null>("Product");
+  const [scrollState, setScrollState] = useState({
+    atTop: true,
+    scrollingUp: false,
+  });
+  const navRef = useRef<HTMLElement>(null);
+  const lastScrollY = useRef(0);
+  const closeTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openedByHoverRef = useRef(false);
+
+  const isHome = pathname === "/";
 
   useEffect(() => {
-    function handleScroll() {
-      setScrolled(window.scrollY > 0);
-    }
-    handleScroll();
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
+    const updateScroll = () => {
+      const y = window.scrollY;
+      const prev = lastScrollY.current;
+      const isTop = y <= 16;
+
+      setScrollState((current) => {
+        const nextScrollingUp = isTop
+          ? false
+          : y < prev - 4
+            ? true
+            : y > prev + 4
+              ? false
+              : current.scrollingUp;
+
+        if (
+          current.atTop === isTop &&
+          current.scrollingUp === nextScrollingUp
+        ) {
+          return current;
+        }
+        return { atTop: isTop, scrollingUp: nextScrollingUp };
+      });
+
+      lastScrollY.current = y;
+    };
+
+    const rafId = requestAnimationFrame(updateScroll);
+    window.addEventListener("scroll", updateScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", updateScroll);
+    };
   }, []);
 
   useEffect(() => {
-    if (navRef.current) navRef.current.dataset.navOpen = String(open);
-  }, [open]);
-
-  useEffect(() => {
-    if (open) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setOpenMenu(null);
+        setMobileOpen(false);
+      }
     }
-    return () => { document.body.style.overflow = ""; };
-  }, [open]);
+    function handleClickOutside(e: MouseEvent) {
+      if (navRef.current && !navRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
+
+  const handleOpen = (key: string, fromHover = false) => {
+    if (closeTimeout.current) clearTimeout(closeTimeout.current);
+    openedByHoverRef.current = fromHover;
+    setOpenMenu(key);
+  };
+
+  const handleScheduleClose = () => {
+    closeTimeout.current = setTimeout(() => setOpenMenu(null), 150);
+  };
+
+  const isAdmin =
+    (session?.user as { role?: string } | undefined)?.role === "ADMIN";
+  const activeMenu = openMenu ? DROPDOWN_MENUS[openMenu] : null;
+  const isNormalHeader =
+    Boolean(openMenu || mobileOpen) ||
+    (!scrollState.atTop && scrollState.scrollingUp) ||
+    (!isHome && scrollState.atTop);
 
   return (
-      <nav
-        ref={navRef}
-        className={cn(
-          "fixed top-0 z-50 w-full transition-all duration-500",
-          scrolled
-            ? "bg-[rgba(255,255,255,0.04)] backdrop-blur-[20px] border-b border-[rgba(255,255,255,0.08)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-            : "bg-transparent"
-        )}
-      >
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center gap-8">
+    <header
+      ref={navRef}
+      onMouseLeave={handleScheduleClose}
+      className={cn(
+        "z-40 transition-all duration-300",
+        isHome ? "fixed inset-x-0 top-0" : "sticky top-0",
+        isNormalHeader
+          ? "border-b border-border/80 bg-background/92 backdrop-blur-xl shadow-[0_8px_24px_-18px_rgba(15,23,58,0.16)]"
+          : "border-b border-transparent bg-transparent shadow-none backdrop-blur-none",
+      )}
+    >
+      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between px-4 sm:px-6 lg:px-12">
+        <div className="flex items-center gap-7">
           <Logo />
 
-          <div className="hidden items-center gap-0.5 md:flex">
-            <Dropdown
-              label="Products"
-              items={products}
-              open={productsOpen}
-              onToggle={() => { setProductsOpen(!productsOpen); setResourcesOpen(false); }}
-              onClose={() => setProductsOpen(false)}
-            />
-            <Dropdown
-              label="Resources"
-              items={resources}
-              open={resourcesOpen}
-              onToggle={() => { setResourcesOpen(!resourcesOpen); setProductsOpen(false); }}
-              onClose={() => setResourcesOpen(false)}
-            />
-            <Link
-              href="/enterprise"
-              className="group relative cursor-pointer rounded-lg px-3 py-2 text-sm text-muted-foreground transition-all duration-200 hover:text-foreground hover:bg-gray-100"
-            >
-              Enterprise
-              <span className="absolute bottom-1 left-3 h-px w-[calc(100%-1.5rem)] scale-x-0 bg-foreground transition-transform duration-300 group-hover:scale-x-100" />
-            </Link>
-            <Link
-              href="/about"
-              className="group relative cursor-pointer rounded-lg px-3 py-2 text-sm text-muted-foreground transition-all duration-200 hover:text-foreground hover:bg-gray-100"
-            >
-              About
-              <span className="absolute bottom-1 left-3 h-px w-[calc(100%-1.5rem)] scale-x-0 bg-foreground transition-transform duration-300 group-hover:scale-x-100" />
-            </Link>
+          <nav
+            aria-label="Primary Navigation"
+            className="hidden items-center gap-1 lg:flex"
+          >
+            {Object.keys(DROPDOWN_MENUS).map((key) => {
+              const isOpen = openMenu === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onMouseEnter={() => handleOpen(key, true)}
+                  onClick={() => {
+                    if (isOpen && openedByHoverRef.current) {
+                      openedByHoverRef.current = false;
+                      return;
+                    }
+                    openedByHoverRef.current = false;
+                    setOpenMenu(isOpen ? null : key);
+                  }}
+                  aria-expanded={isOpen}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[14px] font-medium transition-colors duration-200",
+                    isOpen
+                      ? "bg-[#bbe2ff]/40 text-foreground"
+                      : "text-foreground/78 hover:bg-[#bbe2ff]/35 hover:text-foreground",
+                  )}
+                >
+                  {key}
+                  <ChevronDown
+                    className={cn(
+                      "h-3.5 w-3.5 opacity-70 transition-transform duration-200",
+                      isOpen && "rotate-180 opacity-100",
+                    )}
+                  />
+                </button>
+              );
+            })}
+
             <Link
               href="/pricing"
-              className="group relative cursor-pointer rounded-lg px-3 py-2 text-sm text-muted-foreground transition-all duration-200 hover:text-foreground hover:bg-gray-100"
+              className={cn(
+                "rounded-full px-3 py-1.5 text-[14px] font-medium transition-colors duration-200",
+                pathname === "/pricing"
+                  ? "bg-secondary text-foreground"
+                  : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground",
+              )}
             >
               Pricing
-              <span className="absolute bottom-1 left-3 h-px w-[calc(100%-1.5rem)] scale-x-0 bg-foreground transition-transform duration-300 group-hover:scale-x-100" />
             </Link>
             <Link
-              href="/faq"
-              className="group relative cursor-pointer rounded-lg px-3 py-2 text-sm text-muted-foreground transition-all duration-200 hover:text-foreground hover:bg-gray-100"
+              href="/enterprise"
+              className={cn(
+                "rounded-full px-3 py-1.5 text-[14px] font-medium transition-colors duration-200",
+                pathname === "/enterprise"
+                  ? "bg-secondary text-foreground"
+                  : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground",
+              )}
             >
-              FAQ
-              <span className="absolute bottom-1 left-3 h-px w-[calc(100%-1.5rem)] scale-x-0 bg-foreground transition-transform duration-300 group-hover:scale-x-100" />
+              Enterprise
             </Link>
-            <Link
-              href="/contact"
-              className="group relative cursor-pointer rounded-lg px-3 py-2 text-sm text-muted-foreground transition-all duration-200 hover:text-foreground hover:bg-gray-100"
-            >
-              Contact
-              <span className="absolute bottom-1 left-3 h-px w-[calc(100%-1.5rem)] scale-x-0 bg-foreground transition-transform duration-300 group-hover:scale-x-100" />
-            </Link>
-            <Link
-              href="/verify"
-              className="group relative cursor-pointer rounded-lg px-3 py-2 text-sm text-muted-foreground transition-all duration-200 hover:text-foreground hover:bg-gray-100"
-            >
-              Verify
-              <span className="absolute bottom-1 left-3 h-px w-[calc(100%-1.5rem)] scale-x-0 bg-foreground transition-transform duration-300 group-hover:scale-x-100" />
-            </Link>
-          </div>
+          </nav>
         </div>
 
-        <div className="hidden items-center gap-3 md:flex">
-          <Link href="/demo">
-            <Button variant="secondary" size="nav">Get a Demo</Button>
-          </Link>
+        {/* Desktop actions */}
+        <div className="hidden items-center gap-2 lg:flex">
           {session ? (
-            <div className="flex items-center gap-2">
-              <Link href="/dashboard">
-                <Button variant="ghost" size="nav" className="gap-2">
-                  <LayoutDashboard className="h-3.5 w-3.5" />
-                  Dashboard
-                </Button>
+            <>
+              <Link
+                href="/dashboard"
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
+              >
+                <LayoutDashboard className="h-3.5 w-3.5" />
+                Dashboard
               </Link>
-              <Button variant="outline" size="nav" onClick={() => signOut()}>
-                Sign Out
+              {isAdmin && (
+                <Link
+                  href="/admin"
+                  className={buttonVariants({ variant: "ghost", size: "sm" })}
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  Admin
+                </Link>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => signOut({ callbackUrl: "/" })}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign out
               </Button>
-            </div>
+            </>
           ) : (
-            <div className="flex items-center gap-2">
-              <Link href="/auth/login">
-                <Button variant="ghost" size="nav">Log In</Button>
+            <>
+              <Link
+                href="/auth/login"
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
+              >
+                Sign in
               </Link>
-              <Link href="/auth/register">
-                <Button variant="primary" size="nav">Sign Up</Button>
+              <Link
+                href="/auth/register"
+                className={buttonVariants({ variant: "primary", size: "sm" })}
+              >
+                Claim subdomain
+                <ArrowRight className="h-3.5 w-3.5" />
               </Link>
-            </div>
+            </>
           )}
         </div>
 
-        <button
-          onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
-          className="flex cursor-pointer items-center rounded-lg p-2 hover:bg-gray-100 md:hidden"
-        >
-          {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </button>
+        {/* Mobile controls */}
+        <div className="flex items-center gap-1.5 lg:hidden">
+          {!session && (
+            <Link
+              href="/auth/register"
+              className={buttonVariants({
+                variant: "primary",
+                size: "sm",
+                className: "hidden xs:inline-flex sm:inline-flex",
+              })}
+            >
+              Get started
+            </Link>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setMobileOpen(!mobileOpen)}
+            aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={mobileOpen}
+            className="flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-colors hover:bg-secondary"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
       </div>
 
-      {open && (
-        <div className="fixed inset-0 z-40 md:hidden" onClick={() => setOpen(false)}>
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
-        </div>
-      )}
-      <div
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
-        className={cn(
-          "fixed top-0 right-0 bottom-0 z-50 w-[85vw] max-w-sm border-l border-border bg-background shadow-2xl transition-transform duration-300 ease-in-out md:hidden",
-          open ? "translate-x-0" : "translate-x-full"
-        )}
-      >
-        <div className="flex h-full flex-col overflow-y-auto overscroll-contain px-5 pb-8 pt-4">
-          <div className="mb-4 flex items-center justify-between">
-            <Logo />
-            <button
-              onClick={() => setOpen(false)}
-              className="flex cursor-pointer items-center rounded-lg p-2 hover:bg-gray-100"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
+      {/* Desktop Mega Dropdown */}
+      <AnimatePresence>
+        {openMenu && activeMenu && (
+          <motion.div
+            key={openMenu}
+            initial={prefersReduced ? false : { opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            onMouseEnter={() => {
+              if (closeTimeout.current) clearTimeout(closeTimeout.current);
+            }}
+            className="hidden border-t border-border/80 bg-background/95 backdrop-blur-2xl lg:block"
+          >
+            <div className="mx-auto grid max-w-[1440px] grid-cols-12 gap-8 px-12 py-8">
+              <div className="col-span-4 flex flex-col justify-between pr-6">
+                <div>
+                  <p className="text-xs font-medium uppercase tracking-wider text-[#3186ff]">
+                    {openMenu}
+                  </p>
+                  <p className="mt-2 text-lg font-medium tracking-tight text-foreground">
+                    {activeMenu.intro}
+                  </p>
+                </div>
+                <Link
+                  href="/docs"
+                  onClick={() => setOpenMenu(null)}
+                  className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  Explore all documentation
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
 
-          <div className="space-y-6">
-            <div>
-              <div className="space-y-0.5">
+              <div className="col-span-8 grid grid-cols-2 gap-3">
+                {activeMenu.items.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setOpenMenu(null)}
+                      className="group flex items-start gap-3.5 rounded-2xl border border-transparent p-3.5 transition-all duration-200 hover:border-border hover:bg-surface"
+                    >
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-muted text-accent transition-transform duration-200 group-hover:scale-105">
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <span className="inline-flex items-center gap-1 text-[14px] font-medium text-foreground">
+                          {item.label}
+                          <ArrowRight className="h-3 w-3 -translate-x-1 opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100" />
+                        </span>
+                        <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">
+                          {item.description}
+                        </p>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Mobile Drawer */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <motion.div
+            initial={prefersReduced ? false : { opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={prefersReduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="max-h-[calc(100dvh-3.5rem)] overflow-y-auto border-t border-border bg-background lg:hidden"
+          >
+            <div className="space-y-3 px-4 py-5 sm:px-6">
+              {Object.entries(DROPDOWN_MENUS).map(([key, section]) => {
+                const expanded = mobileExpanded === key;
+                return (
+                  <div
+                    key={key}
+                    className="rounded-2xl border border-border/80 bg-surface/60"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMobileExpanded(expanded ? null : key)
+                      }
+                      aria-expanded={expanded}
+                      className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-foreground"
+                    >
+                      <span>{key}</span>
+                      <ChevronDown
+                        className={cn(
+                          "h-4 w-4 text-muted-foreground transition-transform duration-200",
+                          expanded && "rotate-180",
+                        )}
+                      />
+                    </button>
+                    {expanded && (
+                      <div className="space-y-1 border-t border-border/60 px-2 py-2">
+                        {section.items.map((item) => {
+                          const Icon = item.icon;
+                          return (
+                            <Link
+                              key={item.href}
+                              href={item.href}
+                              onClick={() => setMobileOpen(false)}
+                              className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors hover:bg-secondary/80"
+                            >
+                              <Icon className="h-4 w-4 shrink-0 text-accent" />
+                              <span className="font-medium text-foreground">
+                                {item.label}
+                              </span>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
                 <Link
                   href="/pricing"
-                  onClick={() => setOpen(false)}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium text-foreground transition-colors hover:bg-gray-100"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex items-center justify-center rounded-2xl border border-border bg-surface px-4 py-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
                 >
                   Pricing
                 </Link>
                 <Link
                   href="/enterprise"
-                  onClick={() => setOpen(false)}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium text-foreground transition-colors hover:bg-gray-100"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex items-center justify-center rounded-2xl border border-border bg-surface px-4 py-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
                 >
                   Enterprise
                 </Link>
-                <Link
-                  href="/about"
-                  onClick={() => setOpen(false)}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium text-foreground transition-colors hover:bg-gray-100"
-                >
-                  About
-                </Link>
-                <Link
-                  href="/faq"
-                  onClick={() => setOpen(false)}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium text-foreground transition-colors hover:bg-gray-100"
-                >
-                  FAQ
-                </Link>
-                <Link
-                  href="/contact"
-                  onClick={() => setOpen(false)}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium text-foreground transition-colors hover:bg-gray-100"
-                >
-                  Contact
-                </Link>
-                <Link
-                  href="/verify"
-                  onClick={() => setOpen(false)}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium text-foreground transition-colors hover:bg-gray-100"
-                >
-                  Verify
-                </Link>
               </div>
-            </div>
 
-            <div>
-              <div className="mb-2 flex items-center gap-2 px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60">
-                Products
-                <span className="h-px flex-1 bg-border" />
-              </div>
-              <div className="space-y-0.5">
-                {products.map((item) => (
-                  <Link
-                    key={item.label}
-                    href={item.href}
-                    onClick={() => setOpen(false)}
-                    className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-3 text-sm transition-colors hover:bg-gray-100"
-                  >
-                    <div>
-                      <div className="font-medium text-foreground">{item.label}</div>
-                      {item.desc && <div className="text-xs text-muted-foreground">{item.desc}</div>}
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-2 flex items-center gap-2 px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground/60">
-                Resources
-                <span className="h-px flex-1 bg-border" />
-              </div>
-              <div className="space-y-0.5">
-                {resources.map((item) => (
-                  <Link
-                    key={item.label}
-                    href={item.href}
-                    onClick={() => setOpen(false)}
-                    className={cn(
-                      "flex cursor-pointer items-center gap-3 rounded-lg px-3 py-3 text-sm transition-colors hover:bg-gray-100",
-                      item.external ? "justify-between" : ""
+              <div className="flex flex-col gap-2 pt-2">
+                {session ? (
+                  <>
+                    <Link
+                      href="/dashboard"
+                      onClick={() => setMobileOpen(false)}
+                      className={buttonVariants({
+                        variant: "primary",
+                        className: "w-full",
+                      })}
+                    >
+                      <LayoutDashboard className="h-4 w-4" />
+                      Open Dashboard
+                    </Link>
+                    {isAdmin && (
+                      <Link
+                        href="/admin"
+                        onClick={() => setMobileOpen(false)}
+                        className={buttonVariants({
+                          variant: "secondary",
+                          className: "w-full",
+                        })}
+                      >
+                        Admin Console
+                      </Link>
                     )}
-                    {...(item.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-                  >
-                    <div>
-                      <div className="font-medium text-foreground">{item.label}</div>
-                      {item.desc && <div className="text-xs text-muted-foreground">{item.desc}</div>}
-                    </div>
-                    {item.external && <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />}
-                  </Link>
-                ))}
+                    <Button
+                      variant="ghost"
+                      className="w-full"
+                      onClick={() => {
+                        setMobileOpen(false);
+                        signOut({ callbackUrl: "/" });
+                      }}
+                    >
+                      Sign out
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      href="/auth/register"
+                      onClick={() => setMobileOpen(false)}
+                      className={buttonVariants({
+                        variant: "primary",
+                        className: "w-full",
+                      })}
+                    >
+                      Claim your subdomain
+                      <ArrowRight className="h-4 w-4" />
+                    </Link>
+                    <Link
+                      href="/auth/login"
+                      onClick={() => setMobileOpen(false)}
+                      className={buttonVariants({
+                        variant: "secondary",
+                        className: "w-full",
+                      })}
+                    >
+                      Sign in
+                    </Link>
+                  </>
+                )}
               </div>
             </div>
-          </div>
-
-          <div className="mt-auto flex flex-col gap-2 pt-6">
-            <Link href="/demo" onClick={() => setOpen(false)}>
-              <Button variant="secondary" size="sm" className="w-full gap-2">
-                <Monitor className="h-3.5 w-3.5" />
-                Get a Demo
-              </Button>
-            </Link>
-            {session ? (
-              <>
-                <Link href="/dashboard" onClick={() => setOpen(false)}>
-                  <Button variant="primary" size="sm" className="w-full gap-2">
-                    <LayoutDashboard className="h-3.5 w-3.5" />
-                    Dashboard
-                  </Button>
-                </Link>
-                <Button variant="outline" size="sm" onClick={() => signOut()} className="w-full">
-                  Sign Out
-                </Button>
-              </>
-            ) : (
-              <>
-                <Link href="/auth/login" onClick={() => setOpen(false)}>
-                  <Button variant="outline" size="sm" className="w-full">Log In</Button>
-                </Link>
-                <Link href="/auth/register" onClick={() => setOpen(false)}>
-                  <Button variant="primary" size="sm" className="w-full">Sign Up</Button>
-                </Link>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-    </nav>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </header>
   );
 }

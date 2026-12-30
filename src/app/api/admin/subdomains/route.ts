@@ -1,22 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/admin-auth-guard";
+import { sanitizeSearchTerm } from "@/lib/utils";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.allowed) return auth.response;
 
   const { searchParams } = new URL(req.url);
-  const search = searchParams.get("search") ?? "";
+  const search = sanitizeSearchTerm(searchParams.get("search") ?? "");
   const status = searchParams.get("status") ?? "";
+  const userIdFilter = searchParams.get("userId") ?? "";
 
   let query = supabase
     .from("subdomains")
-    .select("*, user:users(email, name)")
+    .select("*, user:users(id, email, name)")
     .order("created_at", { ascending: false });
 
   if (status) {
     query = query.eq("status", status);
+  }
+
+  if (userIdFilter) {
+    query = query.eq("user_id", userIdFilter);
   }
 
   if (search) {
@@ -29,7 +35,7 @@ export async function GET(req: NextRequest) {
 
   const userIds = [...new Set((subdomains ?? []).map(s => s.user_id).filter(Boolean))];
 
-  let kycMap: Record<string, {
+  const kycMap: Record<string, {
     full_name: string;
     phone: string;
     address: string;
@@ -75,7 +81,16 @@ export async function GET(req: NextRequest) {
           phone: kycRaw.phone,
           address: kycRaw.address,
           purpose: kycRaw.purpose,
-          status: kycRaw.status,
+          status:
+            (kycRaw as { verification_status?: string; status?: string })
+              .verification_status === "verified"
+              ? "APPROVED"
+              : (
+                  (kycRaw as { verification_status?: string; status?: string })
+                    .verification_status ||
+                  kycRaw.status ||
+                  "PENDING"
+                ).toUpperCase(),
           verifiedAt: kycRaw.verified_at,
         } : null,
       };

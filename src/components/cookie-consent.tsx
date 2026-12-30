@@ -2,8 +2,10 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
 
-const ADSENSE_SRC = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8492704974936957";
+const ADSENSE_SRC =
+  "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8492704974936957";
 
 function loadAdSense() {
   if (document.querySelector(`script[src="${ADSENSE_SRC}"]`)) return;
@@ -40,29 +42,22 @@ export function CookieConsent() {
   if (!visible) return null;
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-background/95 p-4 shadow-lg backdrop-blur-sm">
-      <div className="mx-auto flex max-w-7xl items-start justify-between gap-4">
-        <p className="text-sm text-muted-foreground">
-          This site uses cookies and similar technologies to improve your
-          experience. By continuing, you agree to our{" "}
-          <Link href="/legal/cookies" className="underline hover:text-foreground">
+    <div className="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-3xl rounded-2xl border border-border bg-card p-4 shadow-lg sm:p-5">
+      <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          This site uses cookies and similar technologies to improve your experience. By continuing, you agree to our{" "}
+          <Link href="/legal/cookies" className="text-foreground underline underline-offset-2 hover:opacity-80">
             Cookie Policy
           </Link>
           .
         </p>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            onClick={reject}
-            className="rounded-md border border-border px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground"
-          >
+        <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
+          <Button variant="secondary" size="sm" onClick={reject}>
             Reject All
-          </button>
-          <button
-            onClick={accept}
-            className="rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-90"
-          >
+          </Button>
+          <Button variant="primary" size="sm" onClick={accept}>
             Accept All
-          </button>
+          </Button>
         </div>
       </div>
     </div>

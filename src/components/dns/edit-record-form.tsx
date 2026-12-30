@@ -13,8 +13,14 @@ import {
   SelectContent,
   SelectItem,
 } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { PresetSelector } from "./preset-selector";
 import type { DnsRecord } from "./types";
 
@@ -94,23 +100,22 @@ export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Pro
       }
       toast({ title: "Record updated", variant: "success" });
       onSaved();
-    } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to update record";
+      toast({ title: "Error", description: message, variant: "destructive" });
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm" onClick={onCancel}>
-      <div className="relative w-full max-w-xl rounded-2xl border border-border bg-background p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <button onClick={onCancel} className="absolute right-4 top-4 text-muted-foreground hover:text-foreground">
-          <X className="h-5 w-5" />
-        </button>
+    <Dialog open onOpenChange={(v) => !v && onCancel()}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Edit DNS Record</DialogTitle>
+        </DialogHeader>
 
-        <h2 className="mb-6 text-lg font-semibold">Edit DNS Record</h2>
-
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form onSubmit={handleSubmit} className="mt-2 space-y-5">
           <PresetSelector
             subdomainName={subdomainName}
             onSelect={(p) => {
@@ -134,9 +139,7 @@ export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Pro
                 <SelectContent>
                   {["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "CAA"].map((t) => (
                     <SelectItem key={t} value={t}>
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0">{t}</Badge>
-                      </div>
+                      <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0">{t}</Badge>
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -201,7 +204,7 @@ export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Pro
                   : type === "AAAA" ? "2001:db8::1"
                   : type === "CNAME" ? "target.example.com"
                   : type === "MX" ? "mail.example.com"
-                  : type === "TXT" ? 'v=spf1 include:_spf.example.com ~all'
+                  : type === "TXT" ? "v=spf1 include:_spf.example.com ~all"
                   : type === "CAA" ? '0 issue "letsencrypt.org"'
                   : "value"
                 }
@@ -237,15 +240,15 @@ export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Pro
             </div>
           )}
 
-          <div className="flex justify-end gap-3 pt-2">
-            <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
-            <Button type="submit" disabled={loading}>
-              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={onCancel}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={loading}>
+              {loading && <Loader2 className="h-4 w-4 animate-spin" />}
               Save Changes
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

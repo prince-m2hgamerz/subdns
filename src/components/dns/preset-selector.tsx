@@ -47,7 +47,7 @@ export function PresetSelector({
         </SelectContent>
       </Select>
       {selectedPreset && (
-        <div className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+        <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs text-muted-foreground">
           Resolves to: <span className="font-mono text-foreground">{selectedPreset.content.replace("{subdomain}", subdomainName)}</span>
         </div>
       )}

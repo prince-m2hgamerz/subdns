@@ -37,14 +37,11 @@ export function InvoiceHeader({
     <div className="flex items-start justify-between print:mb-8">
       <div className="space-y-1">
         <div className="flex items-center gap-3">
-          <h1 className="text-3xl font-bold tracking-tight text-primary print:text-gray-900">
+          <h1 className="text-2xl font-medium tracking-tight text-foreground print:text-gray-900">
             {title}
           </h1>
           <div className="hidden print:block">
-            <Badge
-              variant={statusVariant[status] || "outline"}
-              className="text-[10px]"
-            >
+            <Badge variant={statusVariant[status] || "outline"} className="text-[10px]">
               {statusLabel[status] || status}
             </Badge>
           </div>
@@ -55,10 +52,7 @@ export function InvoiceHeader({
       </div>
       <div className="space-y-1 text-right">
         <div className="block print:hidden">
-          <Badge
-            variant={statusVariant[status] || "outline"}
-            className="text-[10px]"
-          >
+          <Badge variant={statusVariant[status] || "outline"} className="text-[10px]">
             {statusLabel[status] || status}
           </Badge>
         </div>

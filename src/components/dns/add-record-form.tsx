@@ -13,10 +13,15 @@ import {
   SelectContent,
   SelectItem,
 } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Plus, X } from "lucide-react";
+import { Loader2, Plus } from "lucide-react";
 import { PresetSelector } from "./preset-selector";
-import type { DnsRecord } from "./types";
 
 const TTL_OPTIONS = [
   { label: "Auto", value: "1" },
@@ -104,8 +109,9 @@ export function AddRecordForm({
       setSrvPort("");
       setOpen(false);
       onAdded();
-    } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to add record";
+      toast({ title: "Error", description: message, variant: "destructive" });
     } finally {
       setLoading(false);
     }
@@ -113,161 +119,152 @@ export function AddRecordForm({
 
   return (
     <div>
-      <Button variant="outline" size="sm" className="gap-2" onClick={() => setOpen(!open)}>
+      <Button variant="primary" size="sm" onClick={() => setOpen(true)}>
         <Plus className="h-4 w-4" /> Add Record
       </Button>
 
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm" onClick={() => setOpen(false)}>
-          <div
-            className="relative w-full max-w-xl rounded-2xl border border-border bg-background p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button onClick={() => setOpen(false)} className="absolute right-4 top-4 text-muted-foreground hover:text-foreground">
-              <X className="h-5 w-5" />
-            </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Add DNS Record</DialogTitle>
+          </DialogHeader>
 
-            <h2 className="mb-6 text-lg font-semibold">Add DNS Record</h2>
+          <form onSubmit={handleSubmit} className="mt-2 space-y-5">
+            <PresetSelector
+              subdomainName={subdomainName}
+              onSelect={(p) => {
+                setType(p.type);
+                setContent(p.content);
+                setTtl(String(p.ttl ?? "1"));
+                setPriority(p.priority != null ? String(p.priority) : "");
+                setProxied(p.proxied);
+              }}
+            />
 
-            <form onSubmit={handleSubmit} className="space-y-5">
-              <PresetSelector
-                subdomainName={subdomainName}
-                onSelect={(p) => {
-                  setType(p.type);
-                  setContent(p.content);
-                  setTtl(String(p.ttl ?? "1"));
-                  setPriority(p.priority != null ? String(p.priority) : "");
-                  setProxied(p.proxied);
-                }}
-              />
+            <hr className="border-border" />
 
-              <hr className="border-border" />
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label>Type</Label>
-                  <Select value={type} onValueChange={setType}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "CAA"].map((t) => (
-                        <SelectItem key={t} value={t}>
-                          <div className="flex items-center gap-2">
-                            <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0">{t}</Badge>
-                          </div>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-2">
-                  <Label>TTL</Label>
-                  <Select value={ttl} onValueChange={setTtl}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {TTL_OPTIONS.map((t) => (
-                        <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Type</Label>
+                <Select value={type} onValueChange={setType}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "CAA"].map((t) => (
+                      <SelectItem key={t} value={t}>
+                        <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0">{t}</Badge>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
-              {isSrv && (
-                <>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label>Service</Label>
-                      <Input placeholder="_sip" value={srvService} onChange={(e) => setSrvService(e.target.value)} required />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Protocol</Label>
-                      <Select value={srvProtocol} onValueChange={setSrvProtocol}>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="_tcp">TCP</SelectItem>
-                          <SelectItem value="_udp">UDP</SelectItem>
-                          <SelectItem value="_tls">TLS</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label>Port</Label>
-                      <Input placeholder="5060" value={srvPort} onChange={(e) => setSrvPort(e.target.value)} required />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Weight</Label>
-                      <Input placeholder="10" value={srvWeight} onChange={(e) => setSrvWeight(e.target.value)} />
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {!isSrv && (
-                <div className="space-y-2">
-                  <Label>Value *</Label>
-                  <Input
-                    placeholder={
-                      type === "A" ? "192.168.1.1"
-                      : type === "AAAA" ? "2001:db8::1"
-                      : type === "CNAME" ? "target.example.com"
-                      : type === "MX" ? "mail.example.com"
-                      : type === "TXT" ? 'v=spf1 include:_spf.example.com ~all'
-                      : type === "CAA" ? '0 issue "letsencrypt.org"'
-                      : "value"
-                    }
-                    value={content}
-                    onChange={(e) => setContent(e.target.value)}
-                    className="font-mono"
-                    required
-                  />
-                </div>
-              )}
-
-              {isSrv && (
-                <div className="space-y-2">
-                  <Label>Target</Label>
-                  <Input placeholder="sip.example.com" value={content} onChange={(e) => setContent(e.target.value)} className="font-mono" required />
-                  <p className="text-xs text-muted-foreground">
-                    Format: priority weight port target → {priority || "10"} {srvWeight} {srvPort || "0"} {content || "target"}
-                  </p>
-                </div>
-              )}
-
-              {showPriority && (
-                <div className="space-y-2">
-                  <Label>Priority</Label>
-                  <Input type="number" placeholder="10" value={priority} onChange={(e) => setPriority(e.target.value)} />
-                </div>
-              )}
-
-              {showProxied && (
-                <div className="flex items-center gap-2">
-                  <Checkbox id="add-proxied" checked={proxied} onCheckedChange={(v) => setProxied(v === true)} />
-                  <Label htmlFor="add-proxied" className="cursor-pointer">Proxy through Cloudflare (orange cloud)</Label>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-3 pt-2">
-                <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-                <Button type="submit" disabled={loading}>
-                  {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  <Plus className="mr-1.5 h-4 w-4" />
-                  Add Record
-                </Button>
+              <div className="space-y-2">
+                <Label>TTL</Label>
+                <Select value={ttl} onValueChange={setTtl}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TTL_OPTIONS.map((t) => (
+                      <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            </div>
+
+            {isSrv && (
+              <>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label>Service</Label>
+                    <Input placeholder="_sip" value={srvService} onChange={(e) => setSrvService(e.target.value)} required />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Protocol</Label>
+                    <Select value={srvProtocol} onValueChange={setSrvProtocol}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="_tcp">TCP</SelectItem>
+                        <SelectItem value="_udp">UDP</SelectItem>
+                        <SelectItem value="_tls">TLS</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label>Port</Label>
+                    <Input placeholder="5060" value={srvPort} onChange={(e) => setSrvPort(e.target.value)} required />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Weight</Label>
+                    <Input placeholder="10" value={srvWeight} onChange={(e) => setSrvWeight(e.target.value)} />
+                  </div>
+                </div>
+              </>
+            )}
+
+            {!isSrv && (
+              <div className="space-y-2">
+                <Label>Value *</Label>
+                <Input
+                  placeholder={
+                    type === "A" ? "192.168.1.1"
+                    : type === "AAAA" ? "2001:db8::1"
+                    : type === "CNAME" ? "target.example.com"
+                    : type === "MX" ? "mail.example.com"
+                    : type === "TXT" ? "v=spf1 include:_spf.example.com ~all"
+                    : type === "CAA" ? '0 issue "letsencrypt.org"'
+                    : "value"
+                  }
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  className="font-mono"
+                  required
+                />
+              </div>
+            )}
+
+            {isSrv && (
+              <div className="space-y-2">
+                <Label>Target</Label>
+                <Input placeholder="sip.example.com" value={content} onChange={(e) => setContent(e.target.value)} className="font-mono" required />
+                <p className="text-xs text-muted-foreground">
+                  Format: priority weight port target → {priority || "10"} {srvWeight} {srvPort || "0"} {content || "target"}
+                </p>
+              </div>
+            )}
+
+            {showPriority && (
+              <div className="space-y-2">
+                <Label>Priority</Label>
+                <Input type="number" placeholder="10" value={priority} onChange={(e) => setPriority(e.target.value)} />
+              </div>
+            )}
+
+            {showProxied && (
+              <div className="flex items-center gap-2">
+                <Checkbox id="add-proxied" checked={proxied} onCheckedChange={(v) => setProxied(v === true)} />
+                <Label htmlFor="add-proxied" className="cursor-pointer">Proxy through Cloudflare (orange cloud)</Label>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={loading}>
+                {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+                <Plus className="h-4 w-4" />
+                Add Record
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

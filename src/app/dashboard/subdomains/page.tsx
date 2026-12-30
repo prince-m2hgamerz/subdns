@@ -3,10 +3,11 @@ import { redirect } from "next/navigation";
 import { authOptions } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import Link from "next/link";
-import { Plus } from "lucide-react";
+import { Globe, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/ui/state";
 
 type Subdomain = {
   id: string;
@@ -34,58 +35,56 @@ export default async function SubdomainsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Subdomains</h1>
-          <p className="text-sm text-muted-foreground">
+          <h1 className="text-xl font-medium tracking-tight text-foreground">Subdomains</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
             Manage your subdomains and DNS records
           </p>
         </div>
         <Link href="/dashboard/subdomains/new">
-          <Button variant="primary" className="gap-2">
+          <Button variant="primary" size="sm">
             <Plus className="h-4 w-4" /> New Subdomain
           </Button>
         </Link>
       </div>
 
       {(subdomains?.length ?? 0) === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center">
-            <p className="text-sm text-muted-foreground">
-              No subdomains yet. Create your first one.
-            </p>
+        <EmptyState
+          icon={Globe}
+          title="No subdomains yet"
+          description="Claim your first subdomain on m2hio.in to configure DNS records and automatic SSL."
+          action={
             <Link href="/dashboard/subdomains/new">
-              <Button variant="primary" className="mt-4 gap-2">
+              <Button variant="primary" size="sm">
                 <Plus className="h-4 w-4" /> Create Subdomain
               </Button>
             </Link>
-          </CardContent>
-        </Card>
+          }
+        />
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {subdomains?.map((sub: Subdomain) => (
-            <Link key={sub.id} href={`/dashboard/subdomains/${sub.id}`}>
-              <Card className="transition-colors hover:border-gray-300 dark:hover:border-gray-700">
-                <CardContent className="flex items-center justify-between py-4">
+            <Link key={sub.id} href={`/dashboard/subdomains/${sub.id}`} className="block">
+              <Card hover>
+                <CardContent className="flex items-center justify-between gap-3 py-4">
                   <div className="min-w-0">
-                    <p className="truncate font-medium">
+                    <p className="truncate text-sm font-medium text-foreground">
                       {sub.name}.{sub.domain}
                     </p>
-                    <p className="mt-0.5 truncate text-sm text-muted-foreground">
+                    <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
                       {sub.dns_mode === "DELEGATED"
                         ? `${sub.nameservers?.length ?? 0} nameservers`
-                        : `${sub.target} \u00B7 ${sub.dns_records?.length ?? 0} records`}
+                        : `${sub.target} · ${sub.dns_records?.length ?? 0} records`}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     {sub.dns_mode === "DELEGATED" ? (
                       <Badge variant="info">Delegated</Badge>
                     ) : (
                       sub.proxied && <Badge variant="outline">Proxied</Badge>
                     )}
-                    <Badge
-                      variant={sub.status === "ACTIVE" ? "success" : "outline"}
-                    >
+                    <Badge variant={sub.status === "ACTIVE" ? "success" : "outline"}>
                       {sub.status}
                     </Badge>
                   </div>

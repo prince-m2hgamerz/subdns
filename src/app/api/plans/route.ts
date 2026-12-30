@@ -12,7 +12,15 @@ export async function GET() {
       .order("plan_id");
 
     const plans = Object.values(PLANS).map((defaultPlan) => {
-      const dbRow = rows?.find((r: any) => r.plan_id === defaultPlan.id);
+      const dbRow = (rows as Array<{
+        plan_id: string;
+        name?: string;
+        description?: string;
+        price?: number;
+        features?: string[];
+        max_subdomains?: number;
+        max_dns_records?: number;
+      }> | null)?.find((r) => r.plan_id === defaultPlan.id);
       return {
         ...defaultPlan,
         name: dbRow?.name ?? defaultPlan.name,
@@ -20,6 +28,8 @@ export async function GET() {
         price: dbRow?.price ?? defaultPlan.price,
         priceDisplay: `₹${dbRow?.price ?? defaultPlan.price}`,
         features: dbRow?.features ?? defaultPlan.features,
+        maxSubdomains: dbRow?.max_subdomains ?? defaultPlan.maxSubdomains,
+        maxDnsRecords: dbRow?.max_dns_records ?? defaultPlan.maxDnsRecords,
       };
     });
 

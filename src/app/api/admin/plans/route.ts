@@ -1,7 +1,17 @@
 import { NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { PLANS, type PlanId } from "@/lib/plans";
+import { PLANS } from "@/lib/plans";
 import { requireAdmin } from "@/lib/admin-auth-guard";
+
+interface PlanConfigRow {
+  id?: string;
+  plan_id: string;
+  name?: string;
+  description?: string;
+  price?: number;
+  features?: string[];
+  is_active?: boolean;
+}
 
 const VALID_PLANS = ["BRONZE", "SILVER", "GOLD"] as const;
 
@@ -15,7 +25,9 @@ export async function GET() {
     .order("plan_id");
 
   const merged = Object.values(PLANS).map((defaultPlan) => {
-    const dbRow = rows?.find((r: any) => r.plan_id === defaultPlan.id);
+    const dbRow = (rows as PlanConfigRow[] | null)?.find(
+      (r) => r.plan_id === defaultPlan.id,
+    );
     return {
       ...defaultPlan,
       name: dbRow?.name ?? defaultPlan.name,

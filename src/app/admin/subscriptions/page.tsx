@@ -6,9 +6,10 @@ import { redirect } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { LoadingState } from "@/components/ui/state";
 import { PLANS } from "@/lib/plans";
 import { Loader2, Search } from "lucide-react";
-import { Input } from "@/components/ui/input";
 
 type Subscription = {
   id: string;
@@ -31,11 +32,11 @@ function getExpiry(paidAt: string | null): string | null {
   return date.toISOString();
 }
 
-function isExpired(paidAt: string | null): boolean {
+function isExpired(paidAt: string | null, nowMs: number): boolean {
   if (!paidAt) return true;
   const expiry = new Date(paidAt);
   expiry.setDate(expiry.getDate() + 30);
-  return new Date() > expiry;
+  return nowMs > expiry.getTime();
 }
 
 const statusStyles: Record<string, "default" | "primary" | "success" | "warning" | "destructive" | "info" | "outline"> = {
@@ -55,9 +56,10 @@ export default function AdminSubscriptionsPage() {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [nowMs] = useState(() => Date.now());
   const limit = 50;
 
-  const fetchSubscriptions = useCallback(async () => {
+  const refreshSubscriptions = useCallback(async () => {
     try {
       const params = new URLSearchParams({ status: statusFilter, page: String(page), limit: String(limit) });
       const res = await fetch(`/api/admin/subscriptions?${params}`);
@@ -74,8 +76,28 @@ export default function AdminSubscriptionsPage() {
 
   useEffect(() => {
     if (status === "unauthenticated") redirect("/auth/login");
-    if (status === "authenticated") fetchSubscriptions();
-  }, [status, fetchSubscriptions]);
+    if (status !== "authenticated") return;
+    let active = true;
+    const params = new URLSearchParams({ status: statusFilter, page: String(page), limit: String(limit) });
+
+    fetch(`/api/admin/subscriptions?${params}`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed"))))
+      .then((data) => {
+        if (!active) return;
+        setSubscriptions(data.subscriptions ?? []);
+        setTotal(data.total ?? 0);
+      })
+      .catch(() => {
+        if (active) redirect("/auth/login");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [status, statusFilter, page]);
 
   const cancelSubscription = async (subscriptionId: string) => {
     if (!confirm("Cancel this subscription? The user will be reverted to the Bronze plan.")) return;
@@ -87,7 +109,7 @@ export default function AdminSubscriptionsPage() {
         body: JSON.stringify({ subscriptionId }),
       });
       if (!res.ok) throw new Error("Failed to cancel");
-      await fetchSubscriptions();
+      await refreshSubscriptions();
     } finally {
       setCancelling(null);
     }
@@ -107,32 +129,19 @@ export default function AdminSubscriptionsPage() {
   const totalPages = Math.ceil(total / limit);
 
   if (status === "loading" || loading) {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="h-10 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <LoadingState label="Loading subscriptions..." rows={5} />;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Subscriptions</h1>
-        <p className="text-sm text-neutral-500">{total} total subscriptions</p>
+        <h1 className="text-xl font-medium tracking-tight">Subscriptions</h1>
+        <p className="mt-1 text-sm text-muted-foreground tabular-nums">{total} total subscriptions</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder="Search by email, name, order, or plan..."
             className="max-w-xs pl-9"
@@ -141,9 +150,13 @@ export default function AdminSubscriptionsPage() {
           />
         </div>
         <select
-          className="rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm dark:border-neutral-800 dark:bg-neutral-950"
+          aria-label="Filter by status"
+          className="h-10 rounded-xl border border-border bg-card px-3 text-sm text-foreground"
           value={statusFilter}
-          onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
         >
           <option value="ALL">All Status</option>
           <option value="ACTIVE">Active</option>
@@ -154,59 +167,57 @@ export default function AdminSubscriptionsPage() {
         </select>
       </div>
 
-      <Card>
+      <Card className="overflow-hidden">
         <CardHeader>
-          <CardTitle>All Subscriptions</CardTitle>
+          <CardTitle className="text-base">All Subscriptions</CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-neutral-200 dark:border-neutral-800">
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">User</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Plan</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Amount</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Status</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Paid At</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Expires</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Order ID</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Actions</th>
+                <tr className="border-b border-border bg-surface-subtle/50 text-left text-xs uppercase text-muted-foreground">
+                  <th className="px-4 py-2.5 font-medium">User</th>
+                  <th className="px-4 py-2.5 font-medium">Plan</th>
+                  <th className="px-4 py-2.5 font-medium">Amount</th>
+                  <th className="px-4 py-2.5 font-medium">Status</th>
+                  <th className="px-4 py-2.5 font-medium">Paid At</th>
+                  <th className="px-4 py-2.5 font-medium">Expires</th>
+                  <th className="px-4 py-2.5 font-medium">Order ID</th>
+                  <th className="px-4 py-2.5 font-medium">Actions</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-border">
                 {filtered.map((s) => {
                   const planConfig = PLANS[s.plan as keyof typeof PLANS];
                   const expiry = getExpiry(s.paid_at);
-                  const expired = s.status === "ACTIVE" && isExpired(s.paid_at);
+                  const expired = s.status === "ACTIVE" && isExpired(s.paid_at, nowMs);
                   return (
-                    <tr key={s.id} className="border-b border-neutral-100 dark:border-neutral-900">
-                      <td className="px-3 py-3">
+                    <tr key={s.id} className="hover:bg-surface-subtle/50">
+                      <td className="px-4 py-3">
                         <div className="flex flex-col">
                           <span className="font-medium">{s.users?.name || "—"}</span>
-                          <span className="text-xs text-neutral-500">{s.users?.email}</span>
+                          <span className="text-xs text-muted-foreground">{s.users?.email}</span>
                         </div>
                       </td>
-                      <td className="px-3 py-3">
-                        <span className="font-medium">{planConfig?.name || s.plan}</span>
+                      <td className="px-4 py-3 font-medium">{planConfig?.name || s.plan}</td>
+                      <td className="px-4 py-3 font-mono text-xs tabular-nums">
+                        ₹{(s.paid_amount ?? s.order_amount).toFixed(2)}
                       </td>
-                      <td className="px-3 py-3">
-                        <span className="font-mono text-xs">₹{(s.paid_amount ?? s.order_amount).toFixed(2)}</span>
-                      </td>
-                      <td className="px-3 py-3">
+                      <td className="px-4 py-3">
                         <Badge variant={expired ? "destructive" : (statusStyles[s.status] ?? "outline")}>
                           {expired ? "EXPIRED" : s.status}
                         </Badge>
                       </td>
-                      <td className="px-3 py-3 text-xs text-neutral-500">
+                      <td className="px-4 py-3 text-xs text-muted-foreground">
                         {s.paid_at ? new Date(s.paid_at).toLocaleString() : "—"}
                       </td>
-                      <td className="px-3 py-3 text-xs text-neutral-500">
+                      <td className="px-4 py-3 text-xs text-muted-foreground">
                         {expiry ? new Date(expiry).toLocaleString() : "—"}
                       </td>
-                      <td className="max-w-[120px] truncate px-3 py-3 font-mono text-xs text-neutral-500">
+                      <td className="max-w-[120px] truncate px-4 py-3 font-mono text-xs text-muted-foreground">
                         {s.order_id}
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="px-4 py-3">
                         {s.status === "ACTIVE" && !expired && (
                           <Button
                             variant="destructive"
@@ -223,7 +234,7 @@ export default function AdminSubscriptionsPage() {
                 })}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-3 py-8 text-center text-sm text-neutral-500">
+                    <td colSpan={8} className="px-4 py-10 text-center text-sm text-muted-foreground">
                       No subscriptions match your filters
                     </td>
                   </tr>
@@ -239,7 +250,7 @@ export default function AdminSubscriptionsPage() {
           <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
             Previous
           </Button>
-          <span className="text-sm text-neutral-500">
+          <span className="text-xs text-muted-foreground tabular-nums">
             Page {page} of {totalPages}
           </span>
           <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>

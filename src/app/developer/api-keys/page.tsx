@@ -2,9 +2,11 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Loader2, Key, ExternalLink } from "lucide-react";
+import { LoadingState, EmptyState } from "@/components/ui/state";
+import { Key, ExternalLink } from "lucide-react";
 import { formatRelativeTime } from "@/lib/utils";
 
 interface ApiKeySummary {
@@ -19,28 +21,25 @@ export default function DeveloperApiKeys() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const fetchApiKeys = async () => {
+      const res = await fetch("/api/api-keys");
+      if (res.ok) {
+        const data = await res.json();
+        setApiKeys(Array.isArray(data) ? data : (data.keys ?? []));
+      }
+    };
     fetchApiKeys().finally(() => setLoading(false));
   }, []);
 
-  const fetchApiKeys = async () => {
-    const res = await fetch("/api/api-keys");
-    if (res.ok) {
-      const data = await res.json();
-      setApiKeys(Array.isArray(data) ? data : (data.keys ?? []));
-    }
-  };
-
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">API Keys</h1>
-          <p className="text-sm text-muted-foreground">Summary of your API keys</p>
+          <h1 className="text-xl font-medium tracking-tight">API Keys</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Summary of your API keys.</p>
         </div>
-        <Link href="/dashboard/api-keys">
-          <Button variant="primary" size="sm" className="gap-2">
-            <ExternalLink className="h-4 w-4" /> Full Management
-          </Button>
+        <Link href="/dashboard/api-keys" className={buttonVariants({ variant: "primary", size: "sm" })}>
+          <ExternalLink className="h-4 w-4" /> Full Management
         </Link>
       </div>
 
@@ -51,28 +50,32 @@ export default function DeveloperApiKeys() {
         </CardHeader>
         <CardContent>
           {loading ? (
-            <div className="flex justify-center py-8">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-            </div>
+            <LoadingState label="Loading API keys..." rows={3} />
           ) : apiKeys.length === 0 ? (
-            <div className="py-8 text-center">
-              <Key className="mx-auto h-8 w-8 text-muted-foreground mb-2" />
-              <p className="text-sm text-muted-foreground">No API keys yet.</p>
-              <Link href="/dashboard/api-keys">
-                <Button variant="primary" size="sm" className="mt-3">Create Your First Key</Button>
-              </Link>
-            </div>
+            <EmptyState
+              icon={Key}
+              title="No API keys yet"
+              description="Create an API key to authenticate SDK and REST API requests."
+              action={
+                <Link href="/dashboard/api-keys" className={buttonVariants({ variant: "primary", size: "sm" })}>
+                  Create Your First Key
+                </Link>
+              }
+            />
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {apiKeys.map((key) => (
-                <div key={key.id} className="flex items-center justify-between rounded-lg border px-4 py-3">
-                  <div>
-                    <p className="text-sm font-medium">{key.name}</p>
+                <div
+                  key={key.id}
+                  className="flex items-center justify-between gap-4 rounded-xl border border-border bg-surface-subtle/40 px-4 py-3"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{key.name}</p>
                     <p className="text-xs text-muted-foreground">
                       {key.last_used_at ? `Last used ${formatRelativeTime(key.last_used_at)}` : "Never used"}
                     </p>
                   </div>
-                  <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold">Active</span>
+                  <Badge variant="success">Active</Badge>
                 </div>
               ))}
             </div>

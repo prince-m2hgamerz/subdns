@@ -4,7 +4,9 @@ import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { EmptyState, LoadingState } from "@/components/ui/state";
 import { Bug } from "lucide-react";
 
 interface Report {
@@ -18,31 +20,45 @@ interface Report {
   user?: { name: string | null; email: string } | null;
 }
 
-const priorityColors: Record<string, string> = {
-  LOW: "text-neutral-400",
-  MEDIUM: "text-yellow-500",
-  HIGH: "text-orange-500",
-  CRITICAL: "text-red-500",
+const priorityVariants: Record<string, "outline" | "warning" | "destructive"> = {
+  LOW: "outline",
+  MEDIUM: "warning",
+  HIGH: "warning",
+  CRITICAL: "destructive",
 };
 
-const statusColors: Record<string, string> = {
-  OPEN: "text-blue-500",
-  IN_PROGRESS: "text-yellow-500",
-  RESOLVED: "text-green-500",
-  CLOSED: "text-neutral-400",
+const statusVariants: Record<string, "info" | "warning" | "success" | "outline"> = {
+  OPEN: "info",
+  IN_PROGRESS: "warning",
+  RESOLVED: "success",
+  CLOSED: "outline",
 };
 
 export default function AdminReportsPage() {
-  const { data: session, status: authStatus } = useSession();
+  const { status: authStatus } = useSession();
   const [reports, setReports] = useState<Report[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("");
 
   useEffect(() => {
-    if (authStatus === "authenticated") fetchReports();
+    if (authStatus !== "authenticated") return;
+    let active = true;
+    const url = filter ? `/api/report?status=${filter}` : "/api/report";
+    fetch(url)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed"))))
+      .then((data) => {
+        if (active) setReports(data.reports);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [authStatus, filter]);
 
-  async function fetchReports() {
+  async function refreshReports() {
     setLoading(true);
     try {
       const url = filter ? `/api/report?status=${filter}` : "/api/report";
@@ -62,99 +78,63 @@ export default function AdminReportsPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(updates),
     });
-    if (res.ok) fetchReports();
+    if (res.ok) await refreshReports();
   }
 
   if (authStatus === "unauthenticated") redirect("/auth/login");
 
   if (authStatus === "loading") {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="h-12 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <LoadingState label="Loading reports..." rows={4} />;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Reports</h1>
-        <p className="text-sm text-neutral-500">
-          User-submitted bug reports and feature requests
-        </p>
+        <h1 className="text-xl font-medium tracking-tight">Reports</h1>
+        <p className="mt-1 text-sm text-muted-foreground">User-submitted bug reports and feature requests</p>
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {["", "OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"].map((s) => (
-          <Button
-            key={s}
-            variant={filter === s ? "primary" : "outline"}
-            size="sm"
-            onClick={() => setFilter(s)}
-          >
-            {s || "All"}
+          <Button key={s} variant={filter === s ? "primary" : "outline"} size="sm" onClick={() => setFilter(s)}>
+            {s ? s.replace("_", " ") : "All"}
           </Button>
         ))}
       </div>
 
       {loading ? (
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="h-12 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+        <LoadingState label="Fetching reports..." rows={4} />
       ) : reports.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center gap-2 py-12">
-            <Bug className="h-8 w-8 text-neutral-400" />
-            <p className="text-sm text-neutral-500">No reports found</p>
-          </CardContent>
-        </Card>
+        <EmptyState icon={Bug} title="No reports found" description="No reports match the selected status filter." />
       ) : (
         <div className="space-y-3">
           {reports.map((r) => (
             <Card key={r.id}>
               <CardHeader className="pb-2">
-                <div className="flex items-start justify-between">
+                <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="space-y-1">
                     <CardTitle className="text-base">{r.subject}</CardTitle>
-                    <div className="flex items-center gap-2 text-xs text-neutral-500">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <span>{(r.type ?? "").replace("_", " ")}</span>
                       <span>by {r.user?.name || r.user?.email || "unknown"}</span>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className={`text-xs font-medium uppercase ${priorityColors[r.priority] || ""}`}>
-                      {r.priority}
-                    </span>
-                    <span className={`text-xs font-medium uppercase ${statusColors[r.status] || ""}`}>
-                        {(r.status ?? "").replace("_", " ")}
-                    </span>
+                    <Badge variant={priorityVariants[r.priority] ?? "outline"}>{r.priority}</Badge>
+                    <Badge variant={statusVariants[r.status] ?? "outline"}>
+                      {(r.status ?? "").replace("_", " ")}
+                    </Badge>
                   </div>
                 </div>
               </CardHeader>
               <CardContent>
-                <p className="whitespace-pre-wrap text-sm text-neutral-600 dark:text-neutral-400">
-                  {r.description}
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-neutral-400">
+                <p className="whitespace-pre-wrap text-sm text-muted-foreground">{r.description}</p>
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-subtle-foreground">
                   <span>{new Date(r.createdAt).toLocaleString()}</span>
 
                   <select
-                    className="ml-auto rounded border border-input bg-background px-2 py-1 text-xs"
+                    aria-label="Report status"
+                    className="ml-auto h-8 rounded-xl border border-border bg-card px-2.5 text-xs text-foreground"
                     value={r.status ?? ""}
                     onChange={(e) => updateReport(r.id, { status: e.target.value })}
                   >
@@ -165,7 +145,8 @@ export default function AdminReportsPage() {
                   </select>
 
                   <select
-                    className="rounded border border-input bg-background px-2 py-1 text-xs"
+                    aria-label="Report priority"
+                    className="h-8 rounded-xl border border-border bg-card px-2.5 text-xs text-foreground"
                     value={r.priority ?? ""}
                     onChange={(e) => updateReport(r.id, { priority: e.target.value })}
                   >

@@ -1,15 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { useSession } from "next-auth/react";
 import Link from "next/link";
+import { Navbar } from "@/components/landing/navbar";
+import { Footer } from "@/components/landing/footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Send, CheckCircle, Terminal, Mail, BookOpen, MessageSquare, Clock } from "lucide-react";
+import { Label } from "@/components/ui/label";
+import { Send, CheckCircle, Mail, BookOpen, Clock } from "lucide-react";
 
 export function ContactPage() {
-  const { data: session } = useSession();
   const [form, setForm] = useState({ name: "", email: "", subject: "", message: "" });
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
@@ -33,128 +33,134 @@ export function ContactPage() {
       }
 
       setDone(true);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to send message");
     } finally {
       setSubmitting(false);
     }
   }
 
-  if (done) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-neutral-50 dark:bg-neutral-950">
-        <Card className="w-full max-w-md text-center">
-          <CardContent className="pt-10 pb-8">
-            <CheckCircle className="mx-auto mb-4 h-12 w-12 text-green-500" />
-            <h2 className="text-xl font-semibold">Message Sent!</h2>
-            <p className="mt-2 text-sm text-neutral-500">
-              We&apos;ll get back to you as soon as possible.
-            </p>
-            <Link href="/" className="mt-6 inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
-              Back to Home
-            </Link>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="flex h-14 items-center border-b border-border px-6">
-        <Link href="/" className="flex items-center gap-2 text-sm font-semibold">
-          <Terminal className="h-5 w-5" />
-          SubDNS
-        </Link>
-      </header>
+    <div className="flex min-h-screen flex-col bg-background text-foreground">
+      <Navbar />
+      <main className="flex-1 pt-14">
+        <section className="section-pad">
+          <div className="container-marketing">
+            {done ? (
+              <div className="mx-auto max-w-md rounded-3xl border border-border bg-surface p-8 text-center">
+                <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-success-muted text-success">
+                  <CheckCircle className="h-6 w-6" />
+                </div>
+                <h1 className="text-2xl font-medium tracking-tight text-foreground">Message sent</h1>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  We&apos;ll get back to you as soon as possible.
+                </p>
+                <div className="mt-6">
+                  <Link href="/">
+                    <Button variant="primary" size="lg">Back to Home</Button>
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <div className="mx-auto max-w-2xl">
+                <div className="text-center">
+                  <h1 className="display-xl text-foreground">Get in touch</h1>
+                  <p className="mt-4 text-base leading-relaxed text-muted-foreground sm:text-lg">
+                    Need help configuring DNS records, reporting abuse, or evaluating Enterprise? We respond within one business day.
+                  </p>
+                </div>
 
-      <main className="flex flex-1 flex-col items-center justify-center p-6">
-        <div className="mb-8 text-center">
-          <h1 className="text-2xl font-bold">Get in Touch</h1>
-          <p className="mt-2 max-w-lg text-sm text-muted-foreground">
-            Whether you need help configuring DNS records, have questions about your subdomain, want to report abuse, or are evaluating our Enterprise plan — we respond to every inquiry within one business day.
-          </p>
-          <div className="mt-6 grid gap-3 sm:grid-cols-3">
-            <div className="flex flex-col items-center rounded-lg border border-border bg-card p-4 text-center">
-              <Mail className="mb-2 h-5 w-5 text-muted-foreground" />
-              <span className="text-xs font-medium text-muted-foreground">Email Support</span>
-              <span className="mt-1 text-sm text-foreground">subdns@m2hio.in</span>
-            </div>
-            <div className="flex flex-col items-center rounded-lg border border-border bg-card p-4 text-center">
-              <BookOpen className="mb-2 h-5 w-5 text-muted-foreground" />
-              <span className="text-xs font-medium text-muted-foreground">Documentation</span>
-              <span className="mt-1 text-sm text-foreground">docs.subdns.m2hio.in</span>
-            </div>
-            <div className="flex flex-col items-center rounded-lg border border-border bg-card p-4 text-center">
-              <Clock className="mb-2 h-5 w-5 text-muted-foreground" />
-              <span className="text-xs font-medium text-muted-foreground">Response Time</span>
-              <span className="mt-1 text-sm text-foreground">&lt; 24 hours</span>
-            </div>
+                <div className="mt-10 grid gap-4 sm:grid-cols-3">
+                  <div className="rounded-2xl border border-border bg-surface p-5 text-center">
+                    <Mail className="mx-auto mb-2 h-5 w-5 text-muted-foreground" />
+                    <span className="text-xs font-medium text-subtle-foreground">Email Support</span>
+                    <p className="mt-1 text-sm font-medium text-foreground">subdns@m2hio.in</p>
+                  </div>
+                  <div className="rounded-2xl border border-border bg-surface p-5 text-center">
+                    <BookOpen className="mx-auto mb-2 h-5 w-5 text-muted-foreground" />
+                    <span className="text-xs font-medium text-subtle-foreground">Documentation</span>
+                    <p className="mt-1 text-sm font-medium text-foreground">subdns.m2hio.in/docs</p>
+                  </div>
+                  <div className="rounded-2xl border border-border bg-surface p-5 text-center">
+                    <Clock className="mx-auto mb-2 h-5 w-5 text-muted-foreground" />
+                    <span className="text-xs font-medium text-subtle-foreground">Response Time</span>
+                    <p className="mt-1 text-sm font-medium text-foreground">&lt; 24 hours</p>
+                  </div>
+                </div>
+
+                <div className="mt-8 rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-sm">
+                  <h2 className="text-xl font-medium text-foreground">Send us a message</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Fill out the form below and our team will reply to your email.
+                  </p>
+
+                  <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label htmlFor="contact-name">Name</Label>
+                        <Input
+                          id="contact-name"
+                          required
+                          placeholder="Your name"
+                          value={form.name}
+                          onChange={(e) => setForm({ ...form, name: e.target.value })}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="contact-email">Email</Label>
+                        <Input
+                          id="contact-email"
+                          required
+                          type="email"
+                          placeholder="you@example.com"
+                          value={form.email}
+                          onChange={(e) => setForm({ ...form, email: e.target.value })}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="contact-subject">Subject</Label>
+                      <Input
+                        id="contact-subject"
+                        required
+                        placeholder="How can we help?"
+                        value={form.subject}
+                        onChange={(e) => setForm({ ...form, subject: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="contact-message">Message</Label>
+                      <textarea
+                        id="contact-message"
+                        required
+                        rows={5}
+                        placeholder="Describe your question or issue..."
+                        className="flex w-full rounded-xl border border-border-strong bg-input px-3.5 py-2.5 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
+                        value={form.message}
+                        onChange={(e) => setForm({ ...form, message: e.target.value })}
+                      />
+                    </div>
+
+                    {error && (
+                      <p className="rounded-xl bg-danger-muted px-3.5 py-2 text-sm text-danger">
+                        {error}
+                      </p>
+                    )}
+
+                    <Button type="submit" variant="primary" size="lg" className="w-full" disabled={submitting}>
+                      <Send className="h-4 w-4" />
+                      {submitting ? "Sending..." : "Send message"}
+                    </Button>
+                  </form>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-        <Card className="w-full max-w-lg">
-          <CardHeader>
-            <CardTitle>Contact Us</CardTitle>
-            <CardDescription>
-              Have a question about subdomains, need help with DNS configuration, or
-              interested in our Enterprise plan? Use the form below and we will get
-              back to you within 1 business day.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Name</label>
-                <Input
-                  required
-                  placeholder="Your name"
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Email</label>
-                <Input
-                  required
-                  type="email"
-                  placeholder="you@example.com"
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Subject</label>
-                <Input
-                  required
-                  placeholder="How can we help?"
-                  value={form.subject}
-                  onChange={(e) => setForm({ ...form, subject: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Message</label>
-                <textarea
-                  required
-                  rows={5}
-                  placeholder="Describe your question or issue..."
-                  className="flex w-full rounded-lg border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                  value={form.message}
-                  onChange={(e) => setForm({ ...form, message: e.target.value })}
-                />
-              </div>
-
-              {error && (
-                <p className="text-sm text-red-500">{error}</p>
-              )}
-
-              <Button type="submit" className="w-full" disabled={submitting}>
-                <Send className="mr-2 h-4 w-4" />
-                {submitting ? "Sending..." : "Send Message"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+        </section>
       </main>
+      <Footer />
     </div>
   );
 }

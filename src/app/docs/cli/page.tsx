@@ -1,287 +1,207 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
-import { Badge } from "@/components/ui/badge";
+import { useState } from "react";
+import Link from "next/link";
+import { Terminal } from "lucide-react";
+import { CodeBlock } from "@/components/docs/code-block";
+import { cn } from "@/lib/utils";
 
-const osOptions = [
-  { id: "npm", label: "npm" },
-  { id: "macos", label: "macOS" },
-  { id: "linux", label: "Linux" },
-  { id: "windows", label: "Windows" },
-] as const;
+type PkgManager = "npm" | "pnpm" | "yarn" | "npx";
 
-const installCommands: Record<string, { title: string; code: string }[]> = {
-  npm: [
-    { title: "npm", code: "npm install -g @subdns/cli" },
-    { title: "pnpm", code: "pnpm add -g @subdns/cli" },
-    { title: "yarn", code: "yarn global add @subdns/cli" },
-  ],
-  macos: [
-    { title: "npm (recommended)", code: "npm install -g @subdns/cli" },
-  ],
-  linux: [
-    { title: "npm (recommended)", code: "npm install -g @subdns/cli" },
-  ],
-  windows: [
-    { title: "npm (recommended)", code: "npm install -g @subdns/cli" },
-  ],
+const INSTALL_SNIPPETS: Record<PkgManager, string> = {
+  npx: "npx subdns login",
+  npm: "npm install -g @subdns/cli",
+  pnpm: "pnpm add -g @subdns/cli",
+  yarn: "yarn global add @subdns/cli",
 };
 
-const commands = [
+const COMMAND_EXAMPLES = [
   {
-    cmd: "subdns login",
-    desc: "Authenticate and connect your CLI",
-    example: "subdns login",
-    group: "auth",
+    id: "auth",
+    title: "Authentication",
+    desc: "Authenticate interactively in your browser or supply a scoped API key in CI/CD environments.",
+    code: `# Interactive browser login
+subdns login
+
+# Non-interactive CI/CD auth via env var
+export SUBDNS_API_KEY="subdns_your_api_key"
+subdns whoami`,
   },
   {
-    cmd: "subdns claim <name>",
-    desc: "Claim a free subdomain instantly",
-    example: "subdns claim my-project",
-    group: "subdomains",
+    id: "subdomains",
+    title: "Claim & Inspect Subdomains",
+    desc: "Create new subdomains on m2hio.in, check active status, or remove unused names.",
+    code: `# Claim my-app.m2hio.in
+subdns create my-app
+
+# List your claimed subdomains as JSON
+subdns list --json
+
+# Inspect full subdomain details
+subdns info my-app`,
   },
   {
-    cmd: "subdns list",
-    desc: "List all your claimed subdomains",
-    example: "subdns list",
-    group: "subdomains",
+    id: "dns-records",
+    title: "Manage DNS Records",
+    desc: "Add, update, or remove A, AAAA, CNAME, MX, and TXT records directly from the terminal.",
+    code: `# Point apex to your server IP with Cloudflare proxy enabled
+subdns dns add my-app --type A --name @ --value 192.0.2.42 --proxied
+
+# Add a CNAME for www
+subdns dns add my-app --type CNAME --name www --value cname.vercel-dns.com
+
+# Add verification TXT record
+subdns dns add my-app --type TXT --name _verify --value "subdns-check=ok"
+
+# List all records for a subdomain
+subdns dns list my-app`,
   },
   {
-    cmd: "subdns info <domain>",
-    desc: "View subdomain and DNS record details",
-    example: "subdns info my-project.m2hio.in",
-    group: "subdomains",
-  },
-  {
-    cmd: "subdns release <domain>",
-    desc: "Release a subdomain (irreversible)",
-    example: "subdns release my-project.m2hio.in",
-    group: "subdomains",
-  },
-  {
-    cmd: "subdns dns add <domain>",
-    desc: "Add a DNS record to a subdomain",
-    example: "subdns dns add my-project.m2hio.in --type A --content 76.76.21.21",
-    group: "dns",
-  },
-  {
-    cmd: "subdns dns rm <record-id>",
-    desc: "Remove a DNS record",
-    example: "subdns dns rm clx...",
-    group: "dns",
-  },
-  {
-    cmd: "subdns logs",
-    desc: "View activity log for your account",
-    example: "subdns logs --limit 20",
-    group: "other",
+    id: "ci-cd",
+    title: "GitHub Actions Example",
+    desc: "Automatically provision preview subdomains or update staging DNS records on push.",
+    code: `- name: Update staging DNS
+  env:
+    SUBDNS_API_KEY: \${{ secrets.SUBDNS_API_KEY }}
+  run: |
+    npx subdns dns add staging \\
+      --type CNAME \\
+      --name @ \\
+      --value \${{ steps.deploy.outputs.url }}`,
   },
 ];
 
-const groups = [
-  { key: "auth", label: "Authentication" },
-  { key: "subdomains", label: "Subdomains" },
-  { key: "dns", label: "DNS Records" },
-  { key: "other", label: "Other" },
+const CLI_FLAGS = [
+  { flag: "--type, -t", desc: "DNS record type (A, AAAA, CNAME, MX, TXT, NS, SRV, CAA)" },
+  { flag: "--name, -n", desc: "Record host label (@ for apex, or subdomain prefix like www)" },
+  { flag: "--value, -v", desc: "Target IP, hostname, or TXT payload" },
+  { flag: "--ttl", desc: "TTL in seconds (use 1 for automatic Cloudflare TTL)" },
+  { flag: "--proxied", desc: "Enable Cloudflare orange-cloud proxy (A, AAAA, CNAME)" },
+  { flag: "--priority", desc: "Priority value for MX and SRV records" },
+  { flag: "--json", desc: "Emit machine-readable JSON output for scripts" },
 ];
-
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      onClick={() => {
-        navigator.clipboard.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      }}
-      className="absolute right-3 top-3 cursor-pointer rounded-md border border-border bg-muted px-2 py-1 text-xs text-muted-foreground opacity-0 transition-all duration-200 group-hover:opacity-100 hover:bg-card hover:text-foreground"
-    >
-      {copied ? "Copied!" : "Copy"}
-    </button>
-  );
-}
-
-function CodeBlock({ code }: { code: string }) {
-  return (
-    <div className="group relative rounded-xl border border-border bg-card p-4">
-      <pre className="overflow-x-auto text-sm leading-relaxed text-foreground">
-        <code>{code}</code>
-      </pre>
-      <CopyButton text={code} />
-    </div>
-  );
-}
-
-function InlineCode({ children }: { children: React.ReactNode }) {
-  return (
-    <code className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-sm text-foreground">
-      {children}
-    </code>
-  );
-}
 
 export default function CliDocsPage() {
-  const [os, setOs] = useState("npm");
-  const [query, setQuery] = useState("");
-
-  const filtered = useMemo(() => {
-    if (!query.trim()) return commands;
-    const q = query.toLowerCase();
-    return commands.filter(
-      (c) =>
-        c.cmd.toLowerCase().includes(q) ||
-        c.desc.toLowerCase().includes(q) ||
-        c.group.toLowerCase().includes(q)
-    );
-  }, [query]);
-
-  useEffect(() => {
-    document.title = "CLI Reference — SubDNS";
-  }, []);
+  const [pkg, setPkg] = useState<PkgManager>("npx");
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-16 sm:px-6 lg:px-8">
-      <div className="space-y-4">
-        <h1 className="display-lg">CLI Reference</h1>
-        <p className="text-lg text-muted-foreground">
-          The SubDNS CLI puts the full power of your free corner of the internet in your terminal. Claim subdomains, add DNS records, check logs — all without leaving your keyboard.
+    <article className="space-y-10">
+      <header className="space-y-4">
+        <span className="inline-flex items-center gap-2 rounded-full bg-[#bbe2ff]/55 px-3 py-1 font-mono text-xs font-medium text-[#1b4999]">
+          <Terminal className="h-3.5 w-3.5" />
+          @subdns/cli
+        </span>
+        <h1 className="text-3xl font-medium tracking-[-0.03em] text-foreground sm:text-5xl">
+          SubDNS CLI
+        </h1>
+        <p className="max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
+          Manage your subdomains and DNS records without leaving your terminal
+          or CI/CD pipeline.
         </p>
-      </div>
+      </header>
 
-      <section className="section-pad">
-        <h2 className="display-sm">Installation</h2>
-        <p className="mt-4 text-muted-foreground">
-          Choose your platform:
-        </p>
-
-        <div className="mt-3 flex flex-wrap gap-2">
-          {osOptions.map((opt) => (
-            <button
-              key={opt.id}
-              onClick={() => setOs(opt.id)}
-              className={`cursor-pointer rounded-lg border px-4 py-2 text-sm font-medium transition-all duration-200 ${
-                os === opt.id
-                  ? "border-primary bg-primary-muted text-primary shadow-sm"
-                  : "border-border bg-card text-muted-foreground hover:border-gray-300 hover:text-foreground"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="mt-4 space-y-3">
-          {installCommands[os].map((m) => (
-            <div key={m.title}>
-              {m.title && (
-                <p className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  {m.title}
-                </p>
-              )}
-              <CodeBlock code={m.code} />
-            </div>
-          ))}
-        </div>
-
-        <p className="mt-3 text-sm text-muted-foreground">
-          Requires <span className="text-foreground">Node.js 18</span> or later.
-        </p>
-      </section>
-
-      <section className="section-pad">
-        <h2 className="display-sm">Authentication</h2>
-        <p className="mt-4 text-muted-foreground">
-          Generate an API key from your <a href="/dashboard/api-keys" className="text-primary underline underline-offset-2">dashboard</a>, then authenticate your CLI:
-        </p>
-        <CodeBlock code="subdns login subdns_xxxxxxxxxxxx" />
-        <p className="mt-2 text-muted-foreground">
-          The key is stored locally in <InlineCode>~/.config/subdns/config.json</InlineCode>. Run <InlineCode>subdns logout</InlineCode> to remove it.
-        </p>
-      </section>
-
-      <section className="section-pad">
-        <div className="flex items-center justify-between">
-          <h2 className="display-sm">Commands</h2>
-          <Badge variant="primary">{commands.length} total</Badge>
-        </div>
-
-        <div className="mt-4">
-          <input
-            type="text"
-            placeholder="Search commands..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="w-full rounded-xl border border-border bg-card px-4 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-          />
-        </div>
-
-        {filtered.length === 0 ? (
-          <p className="mt-8 text-center text-muted-foreground">
-            No commands match <InlineCode>{query}</InlineCode>
-          </p>
-        ) : (
-          <div className="mt-6 space-y-8">
-            {groups.map((group) => {
-              const groupCommands = filtered.filter((c) => c.group === group.key);
-              if (groupCommands.length === 0) return null;
-              return (
-                <div key={group.key} className="space-y-3">
-                  <h3 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-                    {group.label}
-                  </h3>
-                  <div className="space-y-3">
-                    {groupCommands.map((c) => (
-                      <div
-                        key={c.cmd}
-                        className="rounded-xl border border-border bg-card p-4 transition-all duration-200 hover:border-gray-250 hover:shadow-sm"
-                      >
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-                          <code className="shrink-0 font-mono text-sm font-semibold text-primary">
-                            {c.cmd}
-                          </code>
-                          <span className="text-sm text-muted-foreground">{c.desc}</span>
-                        </div>
-                        <div className="group relative mt-2">
-                          <pre className="overflow-x-auto rounded-lg bg-card p-3 text-xs leading-relaxed text-foreground">
-                            <code>{`$ ${c.example}`}</code>
-                          </pre>
-                          <CopyButton text={`$ ${c.example}`} />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
+      <section aria-labelledby="install" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2
+            id="install"
+            className="text-xl font-medium tracking-tight text-foreground sm:text-2xl"
+          >
+            Installation
+          </h2>
+          <div className="inline-flex rounded-full border border-border bg-surface p-1">
+            {(["npx", "npm", "pnpm", "yarn"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setPkg(m)}
+                className={cn(
+                  "rounded-full px-3 py-1 font-mono text-xs font-medium transition-colors",
+                  pkg === m
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {m}
+              </button>
+            ))}
           </div>
-        )}
+        </div>
+        <CodeBlock
+          code={INSTALL_SNIPPETS[pkg]}
+          language="bash"
+          filename={`Install via ${pkg}`}
+        />
       </section>
 
-      <section className="section-pad">
-        <h2 className="display-sm">Global Flags</h2>
-        <div className="mt-4 overflow-x-auto rounded-xl border border-border">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border bg-card">
-                <th className="px-5 py-3.5 text-left font-semibold text-foreground">Flag</th>
-                <th className="px-5 py-3.5 text-left font-semibold text-foreground">Description</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                { flag: "--json", desc: "Output results as JSON" },
-                { flag: "--api-url", desc: "Custom API endpoint" },
-                { flag: "--help", desc: "Display help information" },
-              ].map((f) => (
-                <tr key={f.flag} className="border-b border-border last:border-0">
-                  <td className="px-5 py-3.5 font-mono text-foreground">{f.flag}</td>
-                  <td className="px-5 py-3.5 text-muted-foreground">{f.desc}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <section aria-labelledby="commands" className="space-y-6">
+        <h2
+          id="commands"
+          className="text-xl font-medium tracking-tight text-foreground sm:text-2xl"
+        >
+          Command Workflows
+        </h2>
+
+        {COMMAND_EXAMPLES.map((cmd) => (
+          <div
+            key={cmd.id}
+            className="agy-frosted-card rounded-2xl p-5 sm:p-6"
+          >
+            <h3
+              id={cmd.id}
+              className="text-lg font-medium tracking-tight text-foreground"
+            >
+              {cmd.title}
+            </h3>
+            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+              {cmd.desc}
+            </p>
+            <CodeBlock code={cmd.code} language="bash" filename={cmd.title} />
+          </div>
+        ))}
       </section>
-    </div>
+
+      <section aria-labelledby="flags" className="space-y-3">
+        <h2
+          id="flags"
+          className="text-xl font-medium tracking-tight text-foreground sm:text-2xl"
+        >
+          Common Flags &amp; Environment Variables
+        </h2>
+        <div className="overflow-hidden rounded-2xl border border-border">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[460px] text-left text-sm">
+              <thead className="border-b border-border bg-surface text-xs uppercase text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-3 font-medium">Flag</th>
+                  <th className="px-4 py-3 font-medium">Description</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/80">
+                {CLI_FLAGS.map((row) => (
+                  <tr key={row.flag} className="hover:bg-surface/60">
+                    <td className="px-4 py-3 font-mono text-xs font-medium text-[#3186ff]">
+                      {row.flag}
+                    </td>
+                    <td className="px-4 py-3 text-muted-foreground">
+                      {row.desc}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <p className="pt-2 text-sm text-muted-foreground">
+          Looking for the full tutorial walkthrough? Read the{" "}
+          <Link
+            href="/docs/tutorials/cli-guide"
+            className="font-medium text-[#3186ff] hover:underline"
+          >
+            CLI Workflows Guide
+          </Link>
+          .
+        </p>
+      </section>
+    </article>
   );
 }

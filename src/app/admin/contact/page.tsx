@@ -4,7 +4,9 @@ import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { EmptyState, LoadingState } from "@/components/ui/state";
 import { CheckCircle, MessageSquare } from "lucide-react";
 
 interface ContactMessage {
@@ -19,16 +21,30 @@ interface ContactMessage {
 }
 
 export default function AdminContactPage() {
-  const { data: session, status: authStatus } = useSession();
+  const { status: authStatus } = useSession();
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("");
 
   useEffect(() => {
-    if (authStatus === "authenticated") fetchMessages();
+    if (authStatus !== "authenticated") return;
+    let active = true;
+    const url = filter ? `/api/contact?status=${filter}` : "/api/contact";
+    fetch(url)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed"))))
+      .then((data) => {
+        if (active) setMessages(data.messages);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [authStatus, filter]);
 
-  async function fetchMessages() {
+  async function refreshMessages() {
     setLoading(true);
     try {
       const url = filter ? `/api/contact?status=${filter}` : "/api/contact";
@@ -48,108 +64,76 @@ export default function AdminContactPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
     });
-    if (res.ok) fetchMessages();
+    if (res.ok) await refreshMessages();
   }
 
   if (authStatus === "unauthenticated") redirect("/auth/login");
 
   if (authStatus === "loading") {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="h-12 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <LoadingState label="Loading messages..." rows={4} />;
   }
 
   const unreadCount = messages.filter((m) => m.status === "UNREAD").length;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Contact Messages</h1>
-          <p className="text-sm text-neutral-500">
-            {unreadCount > 0
-              ? `${unreadCount} unread message${unreadCount !== 1 ? "s" : ""}`
-              : "All messages read"}
-          </p>
-        </div>
+      <div>
+        <h1 className="text-xl font-medium tracking-tight">Contact Messages</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {unreadCount > 0 ? `${unreadCount} unread message${unreadCount !== 1 ? "s" : ""}` : "All messages read"}
+        </p>
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {["", "UNREAD", "READ", "RESOLVED"].map((s) => (
-          <Button
-            key={s}
-            variant={filter === s ? "primary" : "outline"}
-            size="sm"
-            onClick={() => setFilter(s)}
-          >
+          <Button key={s} variant={filter === s ? "primary" : "outline"} size="sm" onClick={() => setFilter(s)}>
             {s || "All"}
           </Button>
         ))}
       </div>
 
       {loading ? (
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="h-12 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+        <LoadingState label="Fetching messages..." rows={4} />
       ) : messages.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center gap-2 py-12">
-            <MessageSquare className="h-8 w-8 text-neutral-400" />
-            <p className="text-sm text-neutral-500">No messages found</p>
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={MessageSquare}
+          title="No messages found"
+          description="Contact form submissions will appear here."
+        />
       ) : (
         <div className="space-y-3">
           {messages.map((msg) => (
-            <Card key={msg.id} className={msg.status === "UNREAD" ? "border-l-2 border-l-blue-500" : ""}>
+            <Card key={msg.id} className={msg.status === "UNREAD" ? "border-l-2 border-l-info" : ""}>
               <CardHeader className="pb-2">
-                <div className="flex items-start justify-between">
+                <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <CardTitle className="text-base">{msg.subject}</CardTitle>
-                    <p className="text-xs text-neutral-500">
+                    <p className="mt-0.5 text-xs text-muted-foreground">
                       {msg.name} &lt;{msg.email}&gt;
                       {msg.user ? ` (user: ${msg.user.name || msg.user.email})` : " (guest)"}
                     </p>
                   </div>
-                  <span className={`text-xs font-medium uppercase ${
-                    msg.status === "UNREAD" ? "text-blue-500" :
-                    msg.status === "RESOLVED" ? "text-green-500" : "text-neutral-400"
-                  }`}>
+                  <Badge
+                    variant={
+                      msg.status === "UNREAD" ? "info" : msg.status === "RESOLVED" ? "success" : "outline"
+                    }
+                  >
                     {msg.status}
-                  </span>
+                  </Badge>
                 </div>
               </CardHeader>
               <CardContent>
-                <p className="whitespace-pre-wrap text-sm text-neutral-600 dark:text-neutral-400">
-                  {msg.message}
-                </p>
-                <div className="mt-3 flex items-center gap-2 text-xs text-neutral-400">
+                <p className="whitespace-pre-wrap text-sm text-muted-foreground">{msg.message}</p>
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-subtle-foreground">
                   <span>{new Date(msg.createdAt).toLocaleString()}</span>
                   {msg.status !== "RESOLVED" && (
                     <Button
-                      variant="ghost"
+                      variant="outline"
                       size="sm"
                       className="h-7 text-xs"
                       onClick={() => updateStatus(msg.id, msg.status === "UNREAD" ? "READ" : "RESOLVED")}
                     >
-                      <CheckCircle className="mr-1 h-3 w-3" />
+                      <CheckCircle className="h-3 w-3" />
                       {msg.status === "UNREAD" ? "Mark Read" : "Mark Resolved"}
                     </Button>
                   )}

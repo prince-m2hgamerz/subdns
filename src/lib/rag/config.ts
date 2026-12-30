@@ -1,6 +1,7 @@
 export const NVIDIA_API_URL = "https://integrate.api.nvidia.com/v1";
-export const CHAT_MODEL = "meta/llama-3.2-3b-instruct";
-export const EMBEDDING_MODEL = "nvidia/nv-embedqa-e5-v5";
+export const CHAT_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning";
+export const FALLBACK_CHAT_MODEL = "qwen/qwen4-35b-a3b";
+export const EMBEDDING_MODEL = "nvidia/nemotron-3.5-embed-1b";
 
 export const KNOWLEDGE_TABLE = "knowledge_chunks";
 export const EMBEDDING_DIMENSIONS = 1024;

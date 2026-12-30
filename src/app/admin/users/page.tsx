@@ -1,21 +1,16 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useMemo, Fragment } from "react";
 import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LoadingState } from "@/components/ui/state";
 import { PLANS } from "@/lib/plans";
-import {
-  Search,
-  ChevronDown,
-  ChevronUp,
-  CheckSquare,
-  Square,
-} from "lucide-react";
-import Link from "next/link";
+import { Search, ChevronDown, ChevronUp, CheckSquare, Square } from "lucide-react";
 
 type PlanId = "BRONZE" | "SILVER" | "GOLD";
 
@@ -46,29 +41,37 @@ export default function AdminUsersPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const fetchUsers = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/users");
-      if (!res.ok) throw new Error("Failed to fetch");
-      const data = await res.json();
-      setUsers(data);
-    } catch {
-      redirect("/auth/login");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
     if (status === "unauthenticated") redirect("/auth/login");
-    if (status === "authenticated") fetchUsers();
-  }, [status, fetchUsers]);
+    if (status !== "authenticated") return;
+    let active = true;
+
+    fetch("/api/admin/users")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed"))))
+      .then((data) => {
+        if (active) setUsers(data);
+      })
+      .catch(() => {
+        if (active) redirect("/auth/login");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [status]);
+
+  const refreshUsers = async () => {
+    const res = await fetch("/api/admin/users");
+    if (res.ok) setUsers(await res.json());
+  };
 
   const filtered = useMemo(() => {
     return users.filter((u) => {
       const q = search.toLowerCase();
-      if (q && !u.email.toLowerCase().includes(q) && !(u.name || "").toLowerCase().includes(q))
-        return false;
+      if (q && !u.email.toLowerCase().includes(q) && !(u.name || "").toLowerCase().includes(q)) return false;
       if (roleFilter !== "ALL" && u.role !== roleFilter) return false;
       if (statusFilter === "BANNED" && !u.isBanned) return false;
       if (statusFilter === "ACTIVE" && u.isBanned) return false;
@@ -117,12 +120,16 @@ export default function AdminUsersPage() {
     const ids = Array.from(selected);
     setActionLoading("batch");
     try {
-      await Promise.all(ids.map((id) => fetch(`/api/admin/users/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      })));
-      await fetchUsers();
+      await Promise.all(
+        ids.map((id) =>
+          fetch(`/api/admin/users/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+        ),
+      );
+      await refreshUsers();
       setSelected(new Set());
     } finally {
       setActionLoading(null);
@@ -130,32 +137,19 @@ export default function AdminUsersPage() {
   };
 
   if (status === "loading" || loading) {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-32 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        <Card>
-          <CardContent className="p-6">
-            <div className="space-y-3">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="h-10 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <LoadingState label="Loading users..." rows={5} />;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Users</h1>
-        <p className="text-sm text-neutral-500">{users.length} total users</p>
+        <h1 className="text-xl font-medium tracking-tight">Users</h1>
+        <p className="mt-1 text-sm text-muted-foreground tabular-nums">{users.length} total users</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder="Search by name or email..."
             className="max-w-xs pl-9"
@@ -164,7 +158,8 @@ export default function AdminUsersPage() {
           />
         </div>
         <select
-          className="rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm dark:border-neutral-800 dark:bg-neutral-950"
+          aria-label="Filter by role"
+          className="h-10 rounded-xl border border-border bg-card px-3 text-sm text-foreground"
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value)}
         >
@@ -174,7 +169,8 @@ export default function AdminUsersPage() {
           <option value="SUPER_ADMIN">Super Admin</option>
         </select>
         <select
-          className="rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm dark:border-neutral-800 dark:bg-neutral-950"
+          aria-label="Filter by status"
+          className="h-10 rounded-xl border border-border bg-card px-3 text-sm text-foreground"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
@@ -184,7 +180,7 @@ export default function AdminUsersPage() {
         </select>
         {selected.size > 0 && (
           <div className="flex items-center gap-2">
-            <span className="text-xs text-neutral-500">{selected.size} selected</span>
+            <span className="text-xs text-muted-foreground tabular-nums">{selected.size} selected</span>
             <Button
               variant="outline"
               size="sm"
@@ -201,161 +197,163 @@ export default function AdminUsersPage() {
             >
               Unban All
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setSelected(new Set())}
-            >
+            <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
               Clear
             </Button>
           </div>
         )}
       </div>
 
-      <Card>
+      <Card className="overflow-hidden">
         <CardHeader>
-          <CardTitle>All Users</CardTitle>
+          <CardTitle className="text-base">All Users</CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-neutral-200 dark:border-neutral-800">
-                  <th className="w-10 px-3 py-2">
-                    <button onClick={toggleSelectAll} className="text-neutral-500 hover:text-neutral-900 cursor-pointer">
+                <tr className="border-b border-border bg-surface-subtle/50 text-left text-xs uppercase text-muted-foreground">
+                  <th className="w-10 px-3 py-2.5">
+                    <button
+                      type="button"
+                      aria-label="Select all users"
+                      onClick={toggleSelectAll}
+                      className="cursor-pointer text-muted-foreground hover:text-foreground"
+                    >
                       {selectAll ? <CheckSquare size={16} /> : <Square size={16} />}
                     </button>
                   </th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Name</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Email</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Role</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Plan</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Status</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Subdomains</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Joined</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">Actions</th>
+                  <th className="px-3 py-2.5 font-medium">Name</th>
+                  <th className="px-3 py-2.5 font-medium">Email</th>
+                  <th className="px-3 py-2.5 font-medium">Role</th>
+                  <th className="px-3 py-2.5 font-medium">Plan</th>
+                  <th className="px-3 py-2.5 font-medium">Status</th>
+                  <th className="px-3 py-2.5 font-medium">Subdomains</th>
+                  <th className="px-3 py-2.5 font-medium">Joined</th>
+                  <th className="px-3 py-2.5 font-medium">Actions</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-border">
                 {filtered.map((u) => (
-                  <tr key={u.id} className="border-b border-neutral-100 dark:border-neutral-900">
-                    <td className="px-3 py-3">
-                      <button
-                        onClick={() => toggleSelect(u.id)}
-                        className="text-neutral-500 hover:text-neutral-900 cursor-pointer"
-                      >
-                        {selected.has(u.id) ? <CheckSquare size={16} /> : <Square size={16} />}
-                      </button>
-                    </td>
-                    <td className="px-3 py-3">
-                      <div className="flex items-center gap-2">
-                        {u.name || "—"}
+                  <Fragment key={u.id}>
+                    <tr className="hover:bg-surface-subtle/50">
+                      <td className="px-3 py-3">
                         <button
-                          onClick={() => setExpanded(expanded === u.id ? null : u.id)}
-                          className="text-neutral-400 hover:text-neutral-700 cursor-pointer"
+                          type="button"
+                          aria-label={`Select ${u.email}`}
+                          onClick={() => toggleSelect(u.id)}
+                          className="cursor-pointer text-muted-foreground hover:text-foreground"
                         >
-                          {expanded === u.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                          {selected.has(u.id) ? <CheckSquare size={16} /> : <Square size={16} />}
                         </button>
-                      </div>
-                    </td>
-                    <td className="max-w-[200px] truncate px-3 py-3 font-mono text-xs">
-                      {u.email}
-                    </td>
-                    <td className="px-3 py-3">
-                      <Badge variant={u.role === "ADMIN" || u.role === "SUPER_ADMIN" ? "default" : "outline"}>
-                        {u.role}
-                      </Badge>
-                    </td>
-                    <td className="px-3 py-3">
-                      <select
-                        className="rounded border border-neutral-200 bg-white px-2 py-1 text-xs dark:border-neutral-800 dark:bg-neutral-950"
-                        value={u.plan}
-                        disabled={actionLoading === u.id}
-                        onChange={(e) => changePlan(u.id, e.target.value as PlanId)}
-                      >
-                        {Object.values(PLANS).map((p) => (
-                          <option key={p.id} value={p.id}>{p.name}</option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="px-3 py-3">
-                      {u.isBanned ? (
-                        <Badge variant="destructive">Banned</Badge>
-                      ) : (
-                        <Badge variant="success">Active</Badge>
-                      )}
-                    </td>
-                    <td className="px-3 py-3">{u._count.subdomains}</td>
-                    <td className="px-3 py-3 text-neutral-500">
-                      {new Date(u.createdAt).toLocaleDateString()}
-                    </td>
-                    <td className="px-3 py-3">
-                      <div className="flex items-center gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="min-h-11 min-w-11"
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-2">
+                          <span>{u.name || "—"}</span>
+                          <button
+                            type="button"
+                            aria-label="Toggle user details"
+                            onClick={() => setExpanded(expanded === u.id ? null : u.id)}
+                            className="cursor-pointer text-muted-foreground hover:text-foreground"
+                          >
+                            {expanded === u.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                          </button>
+                        </div>
+                      </td>
+                      <td className="max-w-[200px] truncate px-3 py-3 font-mono text-xs">{u.email}</td>
+                      <td className="px-3 py-3">
+                        <Badge variant={u.role === "ADMIN" || u.role === "SUPER_ADMIN" ? "default" : "outline"}>
+                          {u.role}
+                        </Badge>
+                      </td>
+                      <td className="px-3 py-3">
+                        <select
+                          aria-label={`Plan for ${u.email}`}
+                          className="h-8 rounded-lg border border-border bg-card px-2 text-xs text-foreground"
+                          value={u.plan}
                           disabled={actionLoading === u.id}
-                          onClick={() =>
-                            updateUser(u.id, {
-                              role: roleCycle[u.role] ?? "USER",
-                            })
-                          }
+                          onChange={(e) => changePlan(u.id, e.target.value as PlanId)}
                         >
-                          {u.role === "ADMIN" || u.role === "SUPER_ADMIN" ? "Demote" : "Promote"}
-                        </Button>
-                        <Button
-                          variant={u.isBanned ? "outline" : "destructive"}
-                          size="sm"
-                          className="min-h-11 min-w-11"
-                          disabled={actionLoading === u.id}
-                          onClick={() => updateUser(u.id, { banned: !u.isBanned })}
-                        >
-                          {u.isBanned ? "Unban" : "Ban"}
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {expanded && (() => {
-                  const u = users.find((x) => x.id === expanded);
-                  if (!u) return null;
-                  return (
-                    <tr key={`${u.id}-expanded`} className="bg-neutral-50 dark:bg-neutral-900">
-                      <td colSpan={8} className="px-6 py-4">
-                        <div className="grid grid-cols-2 gap-4 text-sm">
-                          <div>
-                            <span className="text-xs font-medium text-neutral-500">User ID</span>
-                            <p className="font-mono text-xs">{u.id}</p>
-                          </div>
-                          <div>
-                            <span className="text-xs font-medium text-neutral-500">Email Verified</span>
-                            <p className="text-xs">{u.createdAt ? "Yes (registered)" : "—"}</p>
-                          </div>
-                          <div>
-                            <span className="text-xs font-medium text-neutral-500">Plan</span>
-                            <p className="text-xs">{PLANS[u.plan]?.name || u.plan}</p>
-                          </div>
-                          <div>
-                            <span className="text-xs font-medium text-neutral-500">Subdomains</span>
-                            <p className="text-xs">
-                              <Link href={`/admin/subdomains?userId=${u.id}`} className="text-blue-600 hover:underline dark:text-blue-400">
-                                View {u._count.subdomains} subdomains &rarr;
-                              </Link>
-                            </p>
-                          </div>
-                          <div>
-                            <span className="text-xs font-medium text-neutral-500">Registered</span>
-                            <p className="text-xs">{new Date(u.createdAt).toLocaleString()}</p>
-                          </div>
+                          {Object.values(PLANS).map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-3 py-3">
+                        {u.isBanned ? (
+                          <Badge variant="destructive">Banned</Badge>
+                        ) : (
+                          <Badge variant="success">Active</Badge>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 tabular-nums">{u._count.subdomains}</td>
+                      <td className="px-3 py-3 text-xs text-muted-foreground">
+                        {new Date(u.createdAt).toLocaleDateString()}
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={actionLoading === u.id}
+                            onClick={() =>
+                              updateUser(u.id, {
+                                role: roleCycle[u.role] ?? "USER",
+                              })
+                            }
+                          >
+                            {u.role === "ADMIN" || u.role === "SUPER_ADMIN" ? "Demote" : "Promote"}
+                          </Button>
+                          <Button
+                            variant={u.isBanned ? "outline" : "destructive"}
+                            size="sm"
+                            disabled={actionLoading === u.id}
+                            onClick={() => updateUser(u.id, { banned: !u.isBanned })}
+                          >
+                            {u.isBanned ? "Unban" : "Ban"}
+                          </Button>
                         </div>
                       </td>
                     </tr>
-                  );
-                })()}
+                    {expanded === u.id && (
+                      <tr className="bg-surface-subtle/50">
+                        <td colSpan={9} className="px-6 py-4">
+                          <div className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-5">
+                            <div>
+                              <span className="text-xs font-medium text-muted-foreground">User ID</span>
+                              <p className="font-mono text-xs">{u.id}</p>
+                            </div>
+                            <div>
+                              <span className="text-xs font-medium text-muted-foreground">Email Verified</span>
+                              <p className="text-xs">{u.createdAt ? "Yes (registered)" : "—"}</p>
+                            </div>
+                            <div>
+                              <span className="text-xs font-medium text-muted-foreground">Plan</span>
+                              <p className="text-xs">{PLANS[u.plan]?.name || u.plan}</p>
+                            </div>
+                            <div>
+                              <span className="text-xs font-medium text-muted-foreground">Subdomains</span>
+                              <p className="text-xs">
+                                <Link href={`/admin/subdomains?userId=${u.id}`} className="text-accent hover:underline">
+                                  View {u._count.subdomains} subdomains →
+                                </Link>
+                              </p>
+                            </div>
+                            <div>
+                              <span className="text-xs font-medium text-muted-foreground">Registered</span>
+                              <p className="text-xs">{new Date(u.createdAt).toLocaleString()}</p>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-3 py-8 text-center text-sm text-neutral-500">
+                    <td colSpan={9} className="px-4 py-10 text-center text-sm text-muted-foreground">
                       No users match your filters
                     </td>
                   </tr>

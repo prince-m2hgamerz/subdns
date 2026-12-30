@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
+import Link from "next/link";
 import { Copy, Check, Globe } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,6 +12,7 @@ import {
   CardDescription,
 } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { EmptyState, LoadingState } from "@/components/ui/state";
 
 interface Subdomain {
   id: string;
@@ -33,30 +35,28 @@ export default function DdnsPage() {
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState<string | null>(null);
 
-  const fetchData = useCallback(async () => {
-    try {
-      const [subRes, keyRes] = await Promise.all([
-        fetch("/api/subdomains"),
-        fetch("/api/api-keys"),
-      ]);
-      if (subRes.ok) {
-        const data = await subRes.json();
-        setSubdomains(data.subdomains || []);
-      }
-      if (keyRes.ok) {
-        const data = await keyRes.json();
-        setKeys(data.keys || []);
-      }
-    } catch {
-      // ignore
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    let active = true;
+    Promise.all([fetch("/api/subdomains"), fetch("/api/api-keys")])
+      .then(async ([subRes, keyRes]) => {
+        if (!active) return;
+        if (subRes.ok) {
+          const data = await subRes.json();
+          if (active) setSubdomains(data.subdomains || []);
+        }
+        if (keyRes.ok) {
+          const data = await keyRes.json();
+          if (active) setKeys(data.keys || []);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const copyToClipboard = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
@@ -67,30 +67,26 @@ export default function DdnsPage() {
   const aRecords = subdomains.filter((s) => s.type === "A" || s.type === "AAAA");
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <p className="text-sm text-muted-foreground">Loading...</p>
-      </div>
-    );
+    return <LoadingState label="Loading Dynamic DNS..." rows={4} />;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Dynamic DNS</h1>
-        <p className="text-sm text-muted-foreground">
+        <h1 className="text-xl font-medium tracking-tight text-foreground">Dynamic DNS</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
           Auto-update A / AAAA records from your devices
         </p>
       </div>
 
       {keys.length === 0 && (
-        <Card className="border-yellow-500">
+        <Card className="border-warning/40 bg-warning-muted/40">
           <CardContent className="py-4">
-            <p className="text-sm text-yellow-600 dark:text-yellow-400">
+            <p className="text-sm text-warning">
               You need at least one API key to use DDNS.{" "}
-              <a href="/dashboard/api-keys" className="underline">
+              <Link href="/dashboard/api-keys" className="font-medium underline underline-offset-2">
                 Create one here
-              </a>
+              </Link>
               .
             </p>
           </CardContent>
@@ -98,14 +94,16 @@ export default function DdnsPage() {
       )}
 
       {aRecords.length === 0 ? (
-        <Card>
-          <CardContent className="py-10 text-center">
-            <Globe className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">
-              No A or AAAA records found. Create a subdomain with type A or AAAA first.
-            </p>
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={Globe}
+          title="No A or AAAA records found"
+          description="Create a subdomain with an A or AAAA record first to configure Dynamic DNS."
+          action={
+            <Link href="/dashboard/subdomains/new">
+              <Button variant="primary" size="sm">Create Subdomain</Button>
+            </Link>
+          }
+        />
       ) : (
         <div className="space-y-4">
           {aRecords.map((sub) => (
@@ -131,29 +129,28 @@ export default function DdnsPage() {
 
                   <TabsContent value="curl" className="mt-3">
                     {keys.length > 0 && (
-                      <div className="space-y-2">
+                      <div className="space-y-2.5">
                         <p className="text-xs text-muted-foreground">
-                          Replace <code className="rounded bg-muted px-1 py-0.5">YOUR_API_KEY</code> with your key.
+                          Replace <code className="rounded bg-surface-subtle px-1 py-0.5 font-mono">YOUR_API_KEY</code> with your key.
                         </p>
-                        <pre className="overflow-x-auto rounded-lg bg-muted p-3 text-xs">
+                        <pre className="overflow-x-auto rounded-xl border border-border bg-surface p-3.5 font-mono text-xs text-foreground">
                           {`curl -s "https://subdns.m2hio.in/api/ddns/update?hostname=${sub.fullDomain}&myip=AUTO" \\
   -H "Authorization: Bearer ${keys[0].key}"`}
                         </pre>
                         <Button
-                          variant="outline"
+                          variant="secondary"
                           size="sm"
-                          className="gap-2"
                           onClick={() =>
                             copyToClipboard(
                               `curl -s "https://subdns.m2hio.in/api/ddns/update?hostname=${sub.fullDomain}&myip=AUTO" -H "Authorization: Bearer ${keys[0].key}"`,
-                              `curl-${sub.id}`
+                              `curl-${sub.id}`,
                             )
                           }
                         >
                           {copied === `curl-${sub.id}` ? (
-                            <Check className="h-3 w-3 text-green-500" />
+                            <Check className="h-3.5 w-3.5 text-success" />
                           ) : (
-                            <Copy className="h-3 w-3" />
+                            <Copy className="h-3.5 w-3.5" />
                           )}
                           Copy
                         </Button>
@@ -163,11 +160,11 @@ export default function DdnsPage() {
 
                   <TabsContent value="ddclient" className="mt-3">
                     {keys.length > 0 && (
-                      <div className="space-y-2">
+                      <div className="space-y-2.5">
                         <p className="text-xs text-muted-foreground">
-                          Add to <code className="rounded bg-muted px-1 py-0.5">/etc/ddclient/ddclient.conf</code>:
+                          Add to <code className="rounded bg-surface-subtle px-1 py-0.5 font-mono">/etc/ddclient/ddclient.conf</code>:
                         </p>
-                        <pre className="overflow-x-auto rounded-lg bg-muted p-3 text-xs">
+                        <pre className="overflow-x-auto rounded-xl border border-border bg-surface p-3.5 font-mono text-xs text-foreground">
 {`daemon=300
 ssl=yes
 protocol=dyndns2
@@ -178,20 +175,19 @@ password=${keys[0].key}
 ${sub.fullDomain}`}
                         </pre>
                         <Button
-                          variant="outline"
+                          variant="secondary"
                           size="sm"
-                          className="gap-2"
                           onClick={() =>
                             copyToClipboard(
                               `daemon=300\nssl=yes\nprotocol=dyndns2\nuse=web, web=checkip.amazonaws.com/\nserver=subdns.m2hio.in\nlogin=${keys[0].key}\npassword=${keys[0].key}\n${sub.fullDomain}`,
-                              `ddclient-${sub.id}`
+                              `ddclient-${sub.id}`,
                             )
                           }
                         >
                           {copied === `ddclient-${sub.id}` ? (
-                            <Check className="h-3 w-3 text-green-500" />
+                            <Check className="h-3.5 w-3.5 text-success" />
                           ) : (
-                            <Copy className="h-3 w-3" />
+                            <Copy className="h-3.5 w-3.5" />
                           )}
                           Copy
                         </Button>
@@ -201,11 +197,11 @@ ${sub.fullDomain}`}
 
                   <TabsContent value="inadyn" className="mt-3">
                     {keys.length > 0 && (
-                      <div className="space-y-2">
+                      <div className="space-y-2.5">
                         <p className="text-xs text-muted-foreground">
-                          Add to <code className="rounded bg-muted px-1 py-0.5">/etc/inadyn.conf</code>:
+                          Add to <code className="rounded bg-surface-subtle px-1 py-0.5 font-mono">/etc/inadyn.conf</code>:
                         </p>
-                        <pre className="overflow-x-auto rounded-lg bg-muted p-3 text-xs">
+                        <pre className="overflow-x-auto rounded-xl border border-border bg-surface p-3.5 font-mono text-xs text-foreground">
 {`period = 300
 provider default {
   ssl = true
@@ -218,20 +214,19 @@ provider default {
 }`}
                         </pre>
                         <Button
-                          variant="outline"
+                          variant="secondary"
                           size="sm"
-                          className="gap-2"
                           onClick={() =>
                             copyToClipboard(
                               `period = 300\nprovider default {\n  ssl = true\n  protocol = dyndns2\n  ddns-server = subdns.m2hio.in\n  ddns-path = /api/ddns/update\n  username = ${keys[0].key}\n  password = ${keys[0].key}\n  hostname = ${sub.fullDomain}\n}`,
-                              `inadyn-${sub.id}`
+                              `inadyn-${sub.id}`,
                             )
                           }
                         >
                           {copied === `inadyn-${sub.id}` ? (
-                            <Check className="h-3 w-3 text-green-500" />
+                            <Check className="h-3.5 w-3.5 text-success" />
                           ) : (
-                            <Copy className="h-3 w-3" />
+                            <Copy className="h-3.5 w-3.5" />
                           )}
                           Copy
                         </Button>
@@ -247,15 +242,13 @@ provider default {
 
       <Card>
         <CardHeader>
-          <CardTitle>REST API</CardTitle>
-          <CardDescription>
-            JSON endpoint for programmatic updates
-          </CardDescription>
+          <CardTitle className="text-base">REST API</CardTitle>
+          <CardDescription>JSON endpoint for programmatic updates</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-4">
           <div>
-            <p className="mb-1 text-xs text-muted-foreground">POST /api/ddns/update</p>
-            <pre className="overflow-x-auto rounded-lg bg-muted p-3 text-xs">
+            <p className="mb-1.5 font-mono text-xs text-muted-foreground">POST /api/ddns/update</p>
+            <pre className="overflow-x-auto rounded-xl border border-border bg-surface p-3.5 font-mono text-xs text-foreground">
 {`curl -X POST "https://subdns.m2hio.in/api/ddns/update" \\
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Content-Type: application/json" \\
@@ -263,34 +256,33 @@ provider default {
             </pre>
           </div>
 
-          <div className="rounded-lg border border-border p-3">
-            <p className="mb-1 text-xs font-medium">Response codes (plain text)</p>
-            <table className="w-full text-xs text-muted-foreground">
-              <tbody>
-                <tr><td className="pr-4 font-mono">good &lt;ip&gt;</td><td>Record updated</td></tr>
-                <tr><td className="pr-4 font-mono">nochg &lt;ip&gt;</td><td>No change needed</td></tr>
-                <tr><td className="pr-4 font-mono">badauth</td><td>Invalid API key</td></tr>
-                <tr><td className="pr-4 font-mono">nohost</td><td>Hostname not found</td></tr>
-                <tr><td className="pr-4 font-mono">notfqdn</td><td>Invalid hostname</td></tr>
+          <div className="overflow-x-auto rounded-xl border border-border">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-border bg-surface">
+                  <th className="px-4 py-2.5 text-left font-medium text-foreground">Code</th>
+                  <th className="px-4 py-2.5 text-left font-medium text-foreground">Meaning</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border text-muted-foreground">
+                <tr><td className="px-4 py-2 font-mono text-foreground">good &lt;ip&gt;</td><td className="px-4 py-2">Record updated</td></tr>
+                <tr><td className="px-4 py-2 font-mono text-foreground">nochg &lt;ip&gt;</td><td className="px-4 py-2">No change needed</td></tr>
+                <tr><td className="px-4 py-2 font-mono text-foreground">badauth</td><td className="px-4 py-2">Invalid API key</td></tr>
+                <tr><td className="px-4 py-2 font-mono text-foreground">nohost</td><td className="px-4 py-2">Hostname not found</td></tr>
+                <tr><td className="px-4 py-2 font-mono text-foreground">notfqdn</td><td className="px-4 py-2">Invalid hostname</td></tr>
               </tbody>
             </table>
           </div>
 
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
-            className="gap-2"
-            onClick={() =>
-              copyToClipboard(
-                `https://subdns.m2hio.in/api/ddns/update`,
-                "endpoint"
-              )
-            }
+            onClick={() => copyToClipboard("https://subdns.m2hio.in/api/ddns/update", "endpoint")}
           >
             {copied === "endpoint" ? (
-              <Check className="h-3 w-3 text-green-500" />
+              <Check className="h-3.5 w-3.5 text-success" />
             ) : (
-              <Copy className="h-3 w-3" />
+              <Copy className="h-3.5 w-3.5" />
             )}
             Copy Endpoint URL
           </Button>

@@ -1,73 +1,18 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Navbar } from "@/components/landing/navbar";
 import { Features } from "@/components/landing/features";
 import { Footer } from "@/components/landing/footer";
+import { Button } from "@/components/ui/button";
+import { Reveal } from "@/components/motion/reveal";
+import { safeJsonLd } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "Everything SubDNS — SubDNS",
-  description: "Free subdomains on m2hio.in with full DNS control, Cloudflare global edge, CLI & API access, and developer-first tools.",
+  description:
+    "Free subdomains on m2hio.in with full DNS control, Cloudflare global edge, CLI & API access, and developer-first tools.",
   alternates: { canonical: "https://subdns.m2hio.in/features" },
 };
-
-export default function FeaturesPage() {
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "WebPage",
-    name: "Everything SubDNS — Features",
-    description: "Free subdomains on m2hio.in with full DNS control, Cloudflare global edge, CLI & API access, and developer-first tools.",
-    url: "https://subdns.m2hio.in/features",
-    about: {
-      "@type": "Thing",
-      name: "SubDNS Features",
-      description: "Free subdomain service with DNS management, Cloudflare proxy, CLI, API, and security tools.",
-    },
-  };
-  return (
-    <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <Navbar />
-      <main className="pt-16">
-        <div className="section-pad">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <div className="mx-auto max-w-2xl text-center">
-              <h1 className="display-lg">Everything SubDNS</h1>
-              <p className="mt-4 text-base text-muted-foreground sm:text-lg">
-                Your free corner of the internet comes with enterprise-grade DNS — CLI, API, global edge proxy, and full record control. No credit card, no catch.
-              </p>
-            </div>
-          </div>
-        </div>
-        <section className="section-pad border-t border-border">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <div className="mx-auto max-w-3xl">
-              <h2 className="display-sm text-center">Three Ways to Use SubDNS</h2>
-              <div className="mt-8 grid gap-6 sm:grid-cols-3">
-                <div className="rounded-md border border-border bg-card p-5">
-                  <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Web UI</div>
-                  <h3 className="font-semibold text-foreground">Dashboard-first</h3>
-                  <p className="mt-1 text-sm text-muted-foreground">Claim subdomains, manage DNS records, and monitor activity — all from your browser. No installation needed.</p>
-                </div>
-                <div className="rounded-md border border-border bg-card p-5">
-                  <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">CLI</div>
-                  <h3 className="font-semibold text-foreground">Terminal-native</h3>
-                  <p className="mt-1 text-sm text-muted-foreground">Manage everything from your command line. Ideal for developers who live in the terminal and want to script DNS operations.</p>
-                </div>
-                <div className="rounded-md border border-border bg-card p-5">
-                  <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">API</div>
-                  <h3 className="font-semibold text-foreground">Automation-ready</h3>
-                  <p className="mt-1 text-sm text-muted-foreground">Integrate DNS into your CI/CD pipeline, deployment scripts, or infrastructure-as-code workflows with our REST API and SDKs.</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-        <Features />
-        <FeatureDetail />
-      </main>
-      <Footer />
-    </>
-  );
-}
 
 const details = [
   {
@@ -116,26 +61,99 @@ const details = [
   },
 ];
 
-function FeatureDetail() {
+export default function FeaturesPage() {
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    name: "Everything SubDNS — Features",
+    description:
+      "Free subdomains on m2hio.in with full DNS control, Cloudflare global edge, CLI & API access, and developer-first tools.",
+    url: "https://subdns.m2hio.in/features",
+    about: {
+      "@type": "Thing",
+      name: "SubDNS Features",
+      description: "Free subdomain service with DNS management, Cloudflare proxy, CLI, API, and security tools.",
+    },
+  };
+
   return (
-    <section className="section-pad border-t border-border">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="grid gap-8 md:grid-cols-2">
-          {details.map((group) => (
-            <div key={group.title} className="rounded-md border border-border bg-card p-6">
-              <h3 className="text-lg font-semibold text-foreground">{group.title}</h3>
-              <ul className="mt-4 space-y-2">
-                {group.items.map((item) => (
-                  <li key={item} className="flex items-start gap-2 text-sm text-muted-foreground">
-                    <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-foreground/40" />
-                    {item}
-                  </li>
-                ))}
-              </ul>
+    <div className="min-h-screen bg-background text-foreground">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
+      <Navbar />
+      <main className="pt-14">
+        <section className="section-pad">
+          <div className="container-marketing">
+            <Reveal className="mx-auto max-w-3xl text-center">
+              <h1 className="display-xl text-foreground">Everything SubDNS</h1>
+              <p className="mt-5 text-base leading-relaxed text-muted-foreground sm:text-lg">
+                Your free corner of the internet comes with enterprise-grade DNS — CLI, API, global edge proxy, and full record control. No credit card, no catch.
+              </p>
+              <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+                <Link href="/auth/register">
+                  <Button variant="primary" size="lg">Claim your subdomain</Button>
+                </Link>
+                <Link href="/docs">
+                  <Button variant="secondary" size="lg">Read the docs</Button>
+                </Link>
+              </div>
+            </Reveal>
+          </div>
+        </section>
+
+        <section className="section-pad border-t border-border">
+          <div className="container-marketing">
+            <div className="mx-auto max-w-4xl">
+              <h2 className="display-md text-center text-foreground">Three ways to use SubDNS</h2>
+              <div className="mt-10 grid gap-6 sm:grid-cols-3">
+                <div className="agy-frosted-card rounded-3xl p-6">
+                  <div className="text-xs font-medium uppercase tracking-wider text-subtle-foreground">Web UI</div>
+                  <h3 className="mt-2 text-lg font-medium text-foreground">Dashboard-first</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                    Claim subdomains, manage DNS records, and monitor activity — all from your browser. No installation needed.
+                  </p>
+                </div>
+                <div className="agy-frosted-card rounded-3xl p-6">
+                  <div className="text-xs font-medium uppercase tracking-wider text-subtle-foreground">CLI</div>
+                  <h3 className="mt-2 text-lg font-medium text-foreground">Terminal-native</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                    Manage everything from your command line. Ideal for developers who live in the terminal and want to script DNS operations.
+                  </p>
+                </div>
+                <div className="agy-frosted-card rounded-3xl p-6">
+                  <div className="text-xs font-medium uppercase tracking-wider text-subtle-foreground">API</div>
+                  <h3 className="mt-2 text-lg font-medium text-foreground">Automation-ready</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                    Integrate DNS into your CI/CD pipeline, deployment scripts, or infrastructure-as-code workflows with our REST API and SDKs.
+                  </p>
+                </div>
+              </div>
             </div>
-          ))}
-        </div>
-      </div>
-    </section>
+          </div>
+        </section>
+
+        <Features />
+
+        <section className="section-pad border-t border-border">
+          <div className="container-marketing">
+            <div className="grid gap-6 md:grid-cols-2">
+              {details.map((group) => (
+                <div key={group.title} className="rounded-3xl border border-border bg-surface p-7">
+                  <h3 className="text-xl font-medium tracking-tight text-foreground">{group.title}</h3>
+                  <ul className="mt-4 space-y-2.5">
+                    {group.items.map((item) => (
+                      <li key={item} className="flex items-start gap-2.5 text-sm leading-relaxed text-muted-foreground">
+                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-foreground/40" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      </main>
+      <Footer />
+    </div>
   );
 }

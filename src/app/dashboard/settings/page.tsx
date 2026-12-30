@@ -1,13 +1,15 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useSession } from "next-auth/react";
-import { Button } from "@/components/ui/button";
+import { useSession, signOut } from "next-auth/react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { LoadingState } from "@/components/ui/state";
 import { PLANS, type PlanId } from "@/lib/plans";
-import { Bell, Webhook, Check, Loader2, Trash2 } from "lucide-react";
+import { Bell, Webhook, Check, Trash2, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import {
   AlertDialog,
@@ -20,44 +22,41 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
-import { signOut } from "next-auth/react";
 
 export default function SettingsPage() {
-  const { data: session, status, update } = useSession();
-  const [name, setName] = useState(session?.user?.name || "");
-  const [email, setEmail] = useState(session?.user?.email || "");
-  const [phone, setPhone] = useState(session?.user?.phone || "");
+  const { data: session, update } = useSession();
+  const [nameInput, setNameInput] = useState<string | null>(null);
+  const [emailInput, setEmailInput] = useState<string | null>(null);
+  const [phoneInput, setPhoneInput] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [emailSaved, setEmailSaved] = useState(false);
   const [error, setError] = useState("");
-  const [phoneSaved, setPhoneSaved] = useState(false);
   const [currentPlanId, setCurrentPlanId] = useState<PlanId | null>(null);
   const [planLoading, setPlanLoading] = useState(true);
   const [kycStatus, setKycStatus] = useState<string | null>(null);
   const [kycLoading, setKycLoading] = useState(true);
 
   const isPhoneUser = !!session?.user?.phone;
-
-  useEffect(() => {
-    if (status === "authenticated" && session) {
-      setName(session?.user?.name || "");
-      setEmail(session?.user?.email || "");
-      setPhone(session?.user?.phone || "");
-    }
-  }, [status, session]);
+  const name = nameInput ?? session?.user?.name ?? "";
+  const email = emailInput ?? session?.user?.email ?? "";
+  const phone = phoneInput ?? session?.user?.phone ?? "";
 
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => r.json())
-      .then((d) => { if (d.plan) setCurrentPlanId(d.plan); })
+      .then((d) => {
+        if (d.plan) setCurrentPlanId(d.plan);
+      })
       .finally(() => setPlanLoading(false));
   }, []);
 
   useEffect(() => {
     fetch("/api/user/kyc")
       .then((r) => r.json())
-      .then((d) => { if (d.verification) setKycStatus(d.verification.verification_status); })
+      .then((d) => {
+        if (d.verification) setKycStatus(d.verification.verification_status);
+      })
       .finally(() => setKycLoading(false));
   }, []);
 
@@ -82,13 +81,12 @@ export default function SettingsPage() {
 
       if (res.ok) {
         update();
-        setName(name);
-        setEmail(email);
-        setPhone(phone);
         setSaved(true);
         setEmailSaved(true);
-        setPhoneSaved(!!phone);
-        setTimeout(() => { setSaved(false); setEmailSaved(false); setPhoneSaved(false); }, 3000);
+        setTimeout(() => {
+          setSaved(false);
+          setEmailSaved(false);
+        }, 3000);
       } else {
         const data = await res.json().catch(() => ({}));
         setError(data.error || "Something went wrong");
@@ -103,64 +101,66 @@ export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Settings</h1>
-        <p className="text-sm text-muted-foreground">Manage your account settings</p>
+        <h1 className="text-xl font-medium tracking-tight">Settings</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Manage your account settings, notifications, and plan.</p>
       </div>
 
-      <div className="flex gap-1 rounded-lg border border-border p-1 text-sm">
+      <nav aria-label="Settings sections" className="inline-flex flex-wrap gap-1 rounded-full bg-surface-subtle p-1 text-sm">
         <Link
           href="/dashboard/settings"
-          className="flex items-center gap-2 rounded-md px-3 py-1.5 font-medium"
+          className="flex items-center gap-2 rounded-full bg-card px-4 py-1.5 font-medium text-foreground shadow-xs"
         >
           Profile
         </Link>
         <Link
           href="/dashboard/settings/notifications"
-          className="flex items-center gap-2 rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+          className="flex items-center gap-2 rounded-full px-4 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
         >
           <Bell className="h-4 w-4" />
           Notifications
         </Link>
         <Link
           href="/dashboard/settings/webhooks"
-          className="flex items-center gap-2 rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+          className="flex items-center gap-2 rounded-full px-4 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
         >
           <Webhook className="h-4 w-4" />
           Webhooks
         </Link>
-      </div>
+      </nav>
 
       <Card>
         <CardHeader>
           <CardTitle>Profile</CardTitle>
+          <CardDescription>Update your display name and contact details.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleUpdateProfile} className="space-y-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Name</label>
+            <div className="space-y-1.5">
+              <Label htmlFor="settings-name">Name</Label>
               <Input
+                id="settings-name"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => setNameInput(e.target.value)}
               />
             </div>
 
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Phone Number</label>
+            <div className="space-y-1.5">
+              <Label htmlFor="settings-phone">Phone Number</Label>
               <Input
+                id="settings-phone"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => setPhoneInput(e.target.value)}
                 placeholder="+1234567890"
               />
-              <p className="text-xs text-muted-foreground">
-                Used for SMS notifications
-              </p>
+              <p className="text-xs text-muted-foreground">Used for SMS notifications</p>
             </div>
 
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Email</label>
+            <div className="space-y-1.5">
+              <Label htmlFor="settings-email">Email</Label>
               <Input
+                id="settings-email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => setEmailInput(e.target.value)}
                 disabled={!isPhoneUser}
                 className={!isPhoneUser ? "cursor-not-allowed opacity-60" : ""}
               />
@@ -169,15 +169,11 @@ export default function SettingsPage() {
                   {emailSaved ? "Email updated!" : "Set your email address to enable email notifications"}
                 </p>
               ) : (
-                <p className="text-xs text-muted-foreground">
-                  Email cannot be changed
-                </p>
+                <p className="text-xs text-muted-foreground">Email cannot be changed</p>
               )}
             </div>
 
-            {error && (
-              <p className="text-sm text-destructive">{error}</p>
-            )}
+            {error && <p className="text-sm text-danger">{error}</p>}
 
             <Button type="submit" variant="primary" disabled={saving}>
               {saving ? "Saving..." : saved ? "Saved!" : "Update Profile"}
@@ -192,23 +188,25 @@ export default function SettingsPage() {
         </CardHeader>
         <CardContent>
           {kycLoading ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" /> Loading...
-            </div>
+            <LoadingState label="Checking verification status..." rows={1} />
           ) : kycStatus === "verified" ? (
-            <div className="flex items-center gap-2 text-sm text-green-600">
-              <Check className="h-4 w-4" /> Identity verified
+            <div className="flex items-center gap-2">
+              <Badge variant="success" className="gap-1.5">
+                <Check className="h-3.5 w-3.5" /> Identity verified
+              </Badge>
             </div>
           ) : kycStatus === "pending" ? (
             <div className="space-y-2">
-              <Badge variant="outline" className="bg-yellow-50 text-yellow-700 border-yellow-300">Pending Review</Badge>
-              <p className="text-sm text-muted-foreground">Your KYC is under review. We&apos;ll notify you once it&apos;s approved.</p>
+              <Badge variant="warning">Pending Review</Badge>
+              <p className="text-sm text-muted-foreground">
+                Your KYC is under review. We&apos;ll notify you once it&apos;s approved.
+              </p>
             </div>
           ) : (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">Complete identity verification to enable full access.</p>
-              <Link href="/dashboard/subdomains/new">
-                <Button size="sm">Complete KYC</Button>
+              <Link href="/dashboard/subdomains/new" className={buttonVariants({ size: "sm" })}>
+                Complete KYC
               </Link>
             </div>
           )}
@@ -221,14 +219,12 @@ export default function SettingsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           {planLoading ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" /> Loading plan...
-            </div>
+            <LoadingState label="Loading plan details..." rows={2} />
           ) : currentPlan ? (
             <>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-lg font-bold">{currentPlan.name}</p>
+                  <p className="text-lg font-medium tracking-tight">{currentPlan.name}</p>
                   <p className="text-sm text-muted-foreground">{currentPlan.priceDisplay}/month</p>
                 </div>
                 <Badge variant="outline">{currentPlan.description}</Badge>
@@ -236,35 +232,32 @@ export default function SettingsPage() {
               <ul className="space-y-1.5">
                 {currentPlan.features.map((f) => (
                   <li key={f} className="flex items-start gap-2 text-sm">
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-green-500" />
-                    {f}
+                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+                    <span>{f}</span>
                   </li>
                 ))}
               </ul>
-              <div className="grid grid-cols-2 gap-3 rounded-lg border border-neutral-200 p-3 text-sm dark:border-neutral-800">
+              <div className="grid grid-cols-2 gap-3 rounded-xl bg-surface-subtle p-3.5 text-sm">
                 <div>
                   <span className="text-xs text-muted-foreground">Subdomains</span>
-                  <p className="font-medium">{currentPlan.maxSubdomains}</p>
+                  <p className="font-medium tabular-nums">{currentPlan.maxSubdomains}</p>
                 </div>
                 <div>
                   <span className="text-xs text-muted-foreground">DNS Records</span>
-                  <p className="font-medium">{currentPlan.maxDnsRecords}</p>
+                  <p className="font-medium tabular-nums">{currentPlan.maxDnsRecords}</p>
                 </div>
                 <div>
                   <span className="text-xs text-muted-foreground">API Keys</span>
-                  <p className="font-medium">{currentPlan.maxApiKeys}</p>
+                  <p className="font-medium tabular-nums">{currentPlan.maxApiKeys}</p>
                 </div>
                 <div>
                   <span className="text-xs text-muted-foreground">Log Retention</span>
-                  <p className="font-medium">{currentPlan.activityRetentionDays} days</p>
+                  <p className="font-medium tabular-nums">{currentPlan.activityRetentionDays} days</p>
                 </div>
               </div>
               <div className="flex gap-2">
-                <Link
-                  href="/dashboard/upgrade"
-                  className="inline-flex items-center justify-center rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
-                >
-                  Upgrade Plan
+                <Link href="/dashboard/upgrade" className={buttonVariants({ variant: "primary", size: "sm" })}>
+                  Upgrade Plan <ArrowUpRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
             </>
@@ -274,9 +267,9 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
-      <Card className="border-destructive/20">
+      <Card className="border-danger/30">
         <CardHeader>
-          <CardTitle className="text-destructive">Delete Account</CardTitle>
+          <CardTitle className="text-danger">Delete Account</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm text-muted-foreground">
@@ -300,7 +293,7 @@ export default function SettingsPage() {
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
                 <AlertDialogAction
-                  className="bg-destructive text-destructive-foreground hover:brightness-110"
+                  className="bg-danger text-primary-foreground hover:opacity-90"
                   onClick={async () => {
                     const res = await fetch("/api/user/account", { method: "DELETE" });
                     if (res.ok) {

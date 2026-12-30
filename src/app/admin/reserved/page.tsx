@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { EmptyState, LoadingState } from "@/components/ui/state";
 import { Trash2, Plus, ShieldBan } from "lucide-react";
 
 const HARDCODED_RESERVED = [
@@ -27,22 +28,27 @@ export default function AdminReservedPage() {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchReserved = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/reserved");
-      if (!res.ok) throw new Error("Failed to fetch");
-      setDbEntries(await res.json());
-    } catch {
-      redirect("/auth/login");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
     if (status === "unauthenticated") redirect("/auth/login");
-    if (status === "authenticated") fetchReserved();
-  }, [status, fetchReserved]);
+    if (status !== "authenticated") return;
+    let active = true;
+
+    fetch("/api/admin/reserved")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed"))))
+      .then((data) => {
+        if (active) setDbEntries(data);
+      })
+      .catch(() => {
+        if (active) redirect("/auth/login");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [status]);
 
   const addName = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,7 +82,6 @@ export default function AdminReservedPage() {
   };
 
   const dbNames = new Set(dbEntries.map((r) => r.name.toLowerCase()));
-
   const hardcodedNames = HARDCODED_RESERVED.filter((n) => !dbNames.has(n));
 
   const mergedReserved = [
@@ -85,47 +90,32 @@ export default function AdminReservedPage() {
   ].sort((a, b) => a.name.localeCompare(b.name));
 
   if (status === "loading" || loading) {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-40 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex flex-wrap gap-2">
-              {Array.from({ length: 12 }).map((_, i) => (
-                <div key={i} className="h-6 w-16 animate-pulse rounded-full bg-neutral-100 dark:bg-neutral-900" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <LoadingState label="Loading reserved names..." rows={3} />;
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Reserved Names</h1>
-          <p className="text-sm text-neutral-500">
-            {mergedReserved.length} names blocked from registration
-          </p>
-        </div>
+      <div>
+        <h1 className="text-xl font-medium tracking-tight">Reserved Names</h1>
+        <p className="mt-1 text-sm text-muted-foreground tabular-nums">
+          {mergedReserved.length} names blocked from registration
+        </p>
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>Add Reserved Name</CardTitle>
+          <CardTitle className="text-base">Add Reserved Name</CardTitle>
         </CardHeader>
         <CardContent>
-          <form onSubmit={addName} className="flex gap-2">
+          <form onSubmit={addName} className="flex flex-wrap gap-2">
             <Input
               placeholder="Enter a name to reserve..."
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               className="max-w-xs"
             />
-            <Button type="submit" disabled={saving}>
-              <Plus size={14} className="mr-1" />
+            <Button type="submit" variant="primary" size="sm" disabled={saving}>
+              <Plus size={14} />
               {saving ? "Adding..." : "Add"}
             </Button>
           </form>
@@ -133,34 +123,31 @@ export default function AdminReservedPage() {
       </Card>
 
       {mergedReserved.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center">
-            <ShieldBan className="mx-auto mb-2 h-8 w-8 text-neutral-300" />
-            <p className="text-sm text-neutral-500">No reserved names configured.</p>
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={ShieldBan}
+          title="No reserved names configured"
+          description="Add reserved subdomain labels above."
+        />
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>Reserved Subdomain Names</CardTitle>
+            <CardTitle className="text-base">Reserved Subdomain Names</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="flex flex-wrap gap-2">
               {mergedReserved.map((r) => {
                 const dbEntry = dbEntries.find((e) => e.name === r.name);
                 return (
-                  <Badge
-                    key={r.name}
-                    variant="outline"
-                    className="group relative pr-2 font-mono text-xs"
-                  >
+                  <Badge key={r.name} variant="outline" className="group relative pr-2 font-mono text-xs">
                     {r.name}
                     {dbEntry && (
                       <button
+                        type="button"
                         onClick={() => deleteName(dbEntry.id)}
                         disabled={deleting === dbEntry.id}
-                        className="ml-1.5 inline md:invisible md:group-hover:visible text-neutral-400 hover:text-red-500 cursor-pointer"
+                        className="ml-1.5 inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-foreground/70 transition-colors hover:bg-danger-muted hover:text-danger"
                         title="Remove"
+                        aria-label={`Remove ${r.name}`}
                       >
                         <Trash2 size={10} />
                       </button>

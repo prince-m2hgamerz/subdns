@@ -2,16 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { logActivity } from "@/lib/activity";
 import { requireAdmin } from "@/lib/admin-auth-guard";
+import { sanitizeSearchTerm } from "@/lib/utils";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.allowed) return auth.response;
 
   const { searchParams } = new URL(req.url);
-  const page = parseInt(searchParams.get("page") ?? "1");
-  const limit = parseInt(searchParams.get("limit") ?? "20");
+  const rawPage = parseInt(searchParams.get("page") ?? "1", 10);
+  const rawLimit = parseInt(searchParams.get("limit") ?? "20", 10);
+  const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 20;
   const status = searchParams.get("status") ?? "pending";
-  const search = searchParams.get("search") ?? "";
+  const search = sanitizeSearchTerm(searchParams.get("search") ?? "");
 
   let query = supabase
     .from("abuse_flags")

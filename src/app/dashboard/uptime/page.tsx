@@ -7,8 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { LoadingState, EmptyState } from "@/components/ui/state";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { HeartPulse, Plus, Trash2, Play, Pause, ExternalLink, RefreshCw, Clock, Activity, Pencil } from "lucide-react";
+import { HeartPulse, Plus, Trash2, Play, Pause, RefreshCw, Clock, Activity, Pencil } from "lucide-react";
 
 interface Subdomain {
   id: string;
@@ -44,11 +45,14 @@ export default function UptimePage() {
   const [editingMonitor, setEditingMonitor] = useState<Monitor | null>(null);
   const [editForm, setEditForm] = useState({ label: "", url: "", checkInterval: 5, timeout: 30, isActive: true });
   const [saving, setSaving] = useState(false);
+  const [now] = useState(() => Date.now());
 
   const fetchMonitors = useCallback(() => {
     fetch("/api/uptime")
       .then((r) => r.json())
-      .then((res) => { if (res.success) setMonitors(res.data); })
+      .then((res) => {
+        if (res.success) setMonitors(res.data);
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -56,7 +60,9 @@ export default function UptimePage() {
     fetchMonitors();
     fetch("/api/subdomains")
       .then((r) => r.json())
-      .then((res) => { if (res.subdomains) setSubdomains(res.subdomains); })
+      .then((res) => {
+        if (res.subdomains) setSubdomains(res.subdomains);
+      })
       .catch(() => {});
   }, [fetchMonitors]);
 
@@ -135,31 +141,33 @@ export default function UptimePage() {
   };
 
   const daysAgo = (d: string) => {
-    const diff = Date.now() - new Date(d).getTime();
-    return Math.floor(diff / 86400000);
+    const diff = now - new Date(d).getTime();
+    return Math.max(0, Math.floor(diff / 86400000));
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Uptime Monitoring</h1>
-          <p className="text-sm text-muted-foreground mt-1">Monitor your subdomains and get notified on downtime</p>
+          <h1 className="text-xl font-medium tracking-tight">Uptime Monitoring</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Monitor your subdomains and get notified on downtime.</p>
         </div>
-        <Button onClick={() => setShowForm(!showForm)}>
-          <Plus className="h-4 w-4 mr-2" />
+        <Button size="sm" onClick={() => setShowForm(!showForm)}>
+          <Plus className="h-4 w-4" />
           Add Monitor
         </Button>
       </div>
 
       {showForm && (
-        <Card className="p-5 space-y-4">
-          <h3 className="text-sm font-medium">New Monitor</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-2">
+        <Card className="space-y-4 p-5">
+          <h2 className="text-sm font-medium">New Monitor</h2>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="space-y-1.5">
               <Label>Subdomain</Label>
               <Select value={form.subdomainId} onValueChange={(v) => updateField("subdomainId", v)}>
-                <SelectTrigger className={formErrors.subdomainId ? "border-danger" : ""}><SelectValue placeholder="Select subdomain" /></SelectTrigger>
+                <SelectTrigger className={formErrors.subdomainId ? "border-danger" : ""}>
+                  <SelectValue placeholder="Select subdomain" />
+                </SelectTrigger>
                 <SelectContent>
                   {subdomains.length === 0 ? (
                     <div className="p-2 text-sm text-muted-foreground">No subdomains found</div>
@@ -172,42 +180,74 @@ export default function UptimePage() {
               </Select>
               {formErrors.subdomainId && <p className="text-xs text-danger">{formErrors.subdomainId}</p>}
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Label</Label>
-              <Input value={form.label} onChange={(e) => updateField("label", e.target.value)} placeholder="e.g. API Server" className={formErrors.label ? "border-danger" : ""} />
+              <Input
+                value={form.label}
+                onChange={(e) => updateField("label", e.target.value)}
+                placeholder="e.g. API Server"
+                className={formErrors.label ? "border-danger" : ""}
+              />
               {formErrors.label && <p className="text-xs text-danger">{formErrors.label}</p>}
             </div>
-            <div className="space-y-2 md:col-span-2">
+            <div className="space-y-1.5 md:col-span-2">
               <Label>URL to Monitor</Label>
-              <Input value={form.url} onChange={(e) => updateField("url", e.target.value)} placeholder="https://your-subdomain.example.com" className={formErrors.url ? "border-danger" : ""} />
+              <Input
+                value={form.url}
+                onChange={(e) => updateField("url", e.target.value)}
+                placeholder="https://your-subdomain.example.com"
+                className={formErrors.url ? "border-danger" : ""}
+              />
               {formErrors.url && <p className="text-xs text-danger">{formErrors.url}</p>}
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Check Interval (minutes)</Label>
-              <Input type="number" value={form.checkInterval} onChange={(e) => updateField("checkInterval", Number(e.target.value))} min={1} />
+              <Input
+                type="number"
+                value={form.checkInterval}
+                onChange={(e) => updateField("checkInterval", Number(e.target.value))}
+                min={1}
+              />
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Timeout (seconds)</Label>
-              <Input type="number" value={form.timeout} onChange={(e) => updateField("timeout", Number(e.target.value))} min={5} max={120} />
+              <Input
+                type="number"
+                value={form.timeout}
+                onChange={(e) => updateField("timeout", Number(e.target.value))}
+                min={5}
+                max={120}
+              />
             </div>
           </div>
           {createError && <p className="text-sm text-danger">{createError}</p>}
           <div className="flex gap-2 pt-2">
-            <Button onClick={handleCreate} disabled={creating}>
+            <Button size="sm" onClick={handleCreate} disabled={creating}>
               {creating ? "Creating..." : "Create Monitor"}
             </Button>
-            <Button variant="ghost" onClick={() => { setShowForm(false); setFormErrors({}); setCreateError(""); }}>Cancel</Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setShowForm(false);
+                setFormErrors({});
+                setCreateError("");
+              }}
+            >
+              Cancel
+            </Button>
           </div>
         </Card>
       )}
 
       {loading ? (
-        <div className="text-center py-12 text-sm text-muted-foreground">Loading monitors...</div>
+        <LoadingState label="Loading monitors..." rows={3} />
       ) : monitors.length === 0 ? (
-        <Card className="p-12 text-center">
-          <HeartPulse className="h-8 w-8 mx-auto mb-3 text-muted-foreground/50" />
-          <p className="text-sm text-muted-foreground">No monitors yet. Add one to start tracking uptime.</p>
-        </Card>
+        <EmptyState
+          icon={HeartPulse}
+          title="No monitors yet"
+          description="Add a monitor to start tracking endpoint uptime and response health."
+        />
       ) : (
         <div className="space-y-3">
           {monitors.map((m) => {
@@ -216,41 +256,71 @@ export default function UptimePage() {
             const isRunning = checkingId === m.id;
             return (
               <Card key={m.id} className="p-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className={`h-2 w-2 rounded-full flex-shrink-0 ${isUp ? "bg-green-500" : isDown ? "bg-red-500" : "bg-gray-400"}`} />
-                      <h3 className="font-medium truncate">{m.label}</h3>
-                      <Badge variant={isUp ? "success" : isDown ? "destructive" : "outline"} className="text-[10px] h-4 px-1.5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-1 flex items-center gap-2">
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          isUp ? "bg-success" : isDown ? "bg-danger" : "bg-muted-foreground/50"
+                        }`}
+                      />
+                      <h3 className="truncate font-medium">{m.label}</h3>
+                      <Badge variant={isUp ? "success" : isDown ? "destructive" : "outline"} className="text-[11px]">
                         {m.lastStatus || "UNKNOWN"}
                       </Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground truncate">{m.url}</p>
-                    <div className="flex items-center gap-4 mt-2 text-xs text-muted-foreground">
+                    <p className="truncate font-mono text-xs text-muted-foreground">{m.url}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
                       {m.subdomainName && <span>{m.subdomainName}</span>}
-                      <span className="flex items-center gap-1">
+                      <span className="flex items-center gap-1 tabular-nums">
                         <Activity className="h-3 w-3" />
                         {m.uptimePercentage}% uptime
                       </span>
                       {m.lastCheckedAt && (
-                        <span className="flex items-center gap-1">
+                        <span className="flex items-center gap-1 tabular-nums">
                           <Clock className="h-3 w-3" />
                           {daysAgo(m.lastCheckedAt)}d ago
                         </span>
                       )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 flex-shrink-0">
-                    <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleRunCheck(m.id)} disabled={isRunning} title="Run check">
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      size="icon-sm"
+                      variant="outline"
+                      onClick={() => handleRunCheck(m.id)}
+                      disabled={isRunning}
+                      title="Run check"
+                      aria-label="Run check"
+                    >
                       <RefreshCw className={`h-4 w-4 ${isRunning ? "animate-spin" : ""}`} />
                     </Button>
-                    <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleEditOpen(m)} title="Edit">
+                    <Button
+                      size="icon-sm"
+                      variant="outline"
+                      onClick={() => handleEditOpen(m)}
+                      title="Edit"
+                      aria-label="Edit monitor"
+                    >
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleToggle(m.id)} title={m.isActive ? "Pause" : "Resume"}>
+                    <Button
+                      size="icon-sm"
+                      variant="outline"
+                      onClick={() => handleToggle(m.id)}
+                      title={m.isActive ? "Pause" : "Resume"}
+                      aria-label={m.isActive ? "Pause monitor" : "Resume monitor"}
+                    >
                       {m.isActive ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                     </Button>
-                    <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive hover:text-destructive" onClick={() => handleDelete(m.id)} title="Delete">
+                    <Button
+                      size="icon-sm"
+                      variant="outline"
+                      className="border-danger/30 text-danger hover:bg-danger-muted hover:text-danger"
+                      onClick={() => handleDelete(m.id)}
+                      title="Delete"
+                      aria-label="Delete monitor"
+                    >
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </div>
@@ -260,6 +330,7 @@ export default function UptimePage() {
           })}
         </div>
       )}
+
       <Dialog open={!!editingMonitor} onOpenChange={(o) => { if (!o) setEditingMonitor(null); }}>
         <DialogContent>
           <DialogHeader>
@@ -267,22 +338,33 @@ export default function UptimePage() {
             <DialogDescription>Update the monitor configuration</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Label</Label>
               <Input value={editForm.label} onChange={(e) => setEditForm({ ...editForm, label: e.target.value })} />
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>URL</Label>
               <Input value={editForm.url} onChange={(e) => setEditForm({ ...editForm, url: e.target.value })} />
             </div>
             <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <Label>Check Interval (min)</Label>
-                <Input type="number" value={editForm.checkInterval} onChange={(e) => setEditForm({ ...editForm, checkInterval: Number(e.target.value) })} min={1} />
+                <Input
+                  type="number"
+                  value={editForm.checkInterval}
+                  onChange={(e) => setEditForm({ ...editForm, checkInterval: Number(e.target.value) })}
+                  min={1}
+                />
               </div>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <Label>Timeout (sec)</Label>
-                <Input type="number" value={editForm.timeout} onChange={(e) => setEditForm({ ...editForm, timeout: Number(e.target.value) })} min={5} max={120} />
+                <Input
+                  type="number"
+                  value={editForm.timeout}
+                  onChange={(e) => setEditForm({ ...editForm, timeout: Number(e.target.value) })}
+                  min={5}
+                  max={120}
+                />
               </div>
             </div>
           </div>

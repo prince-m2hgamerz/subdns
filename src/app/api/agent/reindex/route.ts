@@ -1,24 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getUserId } from "@/lib/get-user-id";
-import { supabase } from "@/lib/supabase";
+import { NextResponse } from "next/server";
 import { crawlKnowledge, clearKnowledge } from "@/lib/rag/crawler";
+import { requireAdmin } from "@/lib/admin-auth-guard";
 
-export async function POST(req: NextRequest) {
+export async function POST() {
   try {
-    const userId = await getUserId(req);
-    if (!userId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const { data: user } = await supabase
-      .from("users")
-      .select("role")
-      .eq("id", userId)
-      .single();
-
-    if (!user || user.role !== "admin") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
+    const auth = await requireAdmin();
+    if (!auth.allowed) return auth.response;
 
     await clearKnowledge();
     const result = await crawlKnowledge();
@@ -26,7 +13,7 @@ export async function POST(req: NextRequest) {
     if (result.error) {
       return NextResponse.json(
         { error: result.error, count: result.count },
-        { status: 500 }
+        { status: 500 },
       );
     }
 
@@ -35,31 +22,19 @@ export async function POST(req: NextRequest) {
       message: `Knowledge base reindexed: ${result.count} chunks`,
       count: result.count,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("Reindex error:", err);
     return NextResponse.json(
-      { error: err.message || "Internal server error" },
-      { status: 500 }
+      { error: "Failed to reindex knowledge base" },
+      { status: 500 },
     );
   }
 }
 
-export async function DELETE(req: NextRequest) {
+export async function DELETE() {
   try {
-    const userId = await getUserId(req);
-    if (!userId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const { data: user } = await supabase
-      .from("users")
-      .select("role")
-      .eq("id", userId)
-      .single();
-
-    if (!user || user.role !== "admin") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
+    const auth = await requireAdmin();
+    if (!auth.allowed) return auth.response;
 
     await clearKnowledge();
 
@@ -67,11 +42,11 @@ export async function DELETE(req: NextRequest) {
       success: true,
       message: "Knowledge base cleared",
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("Clear error:", err);
     return NextResponse.json(
-      { error: err.message || "Internal server error" },
-      { status: 500 }
+      { error: "Failed to clear knowledge base" },
+      { status: 500 },
     );
   }
 }

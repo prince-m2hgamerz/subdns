@@ -37,6 +37,57 @@ export async function GET(
   return NextResponse.json({ conversation, messages });
 }
 
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const userId = await getUserId(req);
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { id } = await params;
+  const body = (await req.json().catch(() => null)) as
+    | { role?: unknown; content?: unknown }
+    | null;
+
+  const role = body?.role === "user" || body?.role === "assistant" ? body.role : null;
+  const content = typeof body?.content === "string" ? body.content.trim().slice(0, 16000) : "";
+
+  if (!role || !content) {
+    return NextResponse.json({ error: "role and content are required" }, { status: 400 });
+  }
+
+  const { data: conversation } = await supabase
+    .from("conversations")
+    .select("id")
+    .eq("id", id)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (!conversation) {
+    return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+  }
+
+  const { data: message, error: msgError } = await supabase
+    .from("messages")
+    .insert({ conversation_id: id, role, content })
+    .select("*")
+    .single();
+
+  if (msgError) {
+    return NextResponse.json({ error: "Failed to save message" }, { status: 500 });
+  }
+
+  await supabase
+    .from("conversations")
+    .update({ updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("user_id", userId);
+
+  return NextResponse.json({ message }, { status: 201 });
+}
+
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }

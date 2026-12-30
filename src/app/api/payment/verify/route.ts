@@ -32,7 +32,9 @@ export async function GET(req: NextRequest) {
     }
 
     const payment = await verifyPayment(orderId);
-    const isSuccess = payment.order_status === "SUCCESS";
+    const paidAmount = Number(payment.payment_amount ?? 0);
+    const isSuccess =
+      payment.order_status === "SUCCESS" && paidAmount >= Number(sub.order_amount ?? 0);
 
     if (isSuccess) {
       await supabase
@@ -54,10 +56,11 @@ export async function GET(req: NextRequest) {
       plan: sub.plan,
       status: isSuccess ? "ACTIVE" : "FAILED",
     });
-  } catch (error: any) {
-    console.error("Verify payment error:", error?.message || error);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Verification failed";
+    console.error("Verify payment error:", message);
     return NextResponse.json(
-      { error: error?.message || "Verification failed" },
+      { error: message },
       { status: 500 }
     );
   }

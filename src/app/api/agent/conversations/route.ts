@@ -9,8 +9,10 @@ export async function GET(req: NextRequest) {
   }
 
   const url = new URL(req.url);
-  const limit = Math.min(parseInt(url.searchParams.get("limit") ?? "50"), 100);
-  const offset = parseInt(url.searchParams.get("offset") ?? "0");
+  const rawLimit = parseInt(url.searchParams.get("limit") ?? "50", 10);
+  const rawOffset = parseInt(url.searchParams.get("offset") ?? "0", 10);
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 50;
+  const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
 
   const { data, error, count } = await supabase
     .from("conversations")

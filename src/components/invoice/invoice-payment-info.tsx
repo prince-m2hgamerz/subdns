@@ -29,7 +29,7 @@ export function InvoicePaymentInfo({
 }: InvoicePaymentInfoProps) {
   return (
     <div className="space-y-1.5">
-      <p className="text-xs font-semibold tracking-wider text-accent print:text-indigo-700">
+      <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground print:text-gray-600">
         PAYMENT DETAILS
       </p>
       <DetailRow label="Payment Method:" value={paymentMethod} />

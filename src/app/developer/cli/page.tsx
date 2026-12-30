@@ -15,8 +15,8 @@ export default function DeveloperCli() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">CLI Reference</h1>
-        <p className="text-sm text-muted-foreground">Command-line tool for SubDNS</p>
+        <h1 className="text-xl font-medium tracking-tight">CLI Reference</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Command-line tool for SubDNS.</p>
       </div>
 
       <Card>
@@ -24,7 +24,9 @@ export default function DeveloperCli() {
           <CardTitle>Installation</CardTitle>
         </CardHeader>
         <CardContent>
-          <pre className="rounded-lg bg-muted p-4 text-sm font-mono">npm install -g @subdns/cli</pre>
+          <pre className="overflow-x-auto rounded-xl bg-surface-subtle p-4 font-mono text-sm">
+            npm install -g @subdns/cli
+          </pre>
           <p className="mt-2 text-xs text-muted-foreground">Requires Node.js 18+.</p>
         </CardContent>
       </Card>
@@ -34,7 +36,7 @@ export default function DeveloperCli() {
           <CardTitle>Authentication</CardTitle>
         </CardHeader>
         <CardContent>
-          <pre className="rounded-lg bg-muted p-4 text-sm font-mono">subdns login</pre>
+          <pre className="overflow-x-auto rounded-xl bg-surface-subtle p-4 font-mono text-sm">subdns login</pre>
           <p className="mt-2 text-xs text-muted-foreground">
             You will be prompted to enter your API key. The key is stored securely in your system keychain.
           </p>
@@ -48,8 +50,8 @@ export default function DeveloperCli() {
         <CardContent>
           <div className="space-y-3">
             {cliCommands.map((c) => (
-              <div key={c.cmd} className="flex items-start gap-4">
-                <code className="shrink-0 rounded bg-muted px-2 py-0.5 text-xs font-mono">
+              <div key={c.cmd} className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-4">
+                <code className="shrink-0 rounded-lg bg-surface-subtle px-2.5 py-1 font-mono text-xs">
                   {c.cmd}
                 </code>
                 <span className="text-xs text-muted-foreground">{c.desc}</span>

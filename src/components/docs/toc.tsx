@@ -1,93 +1,158 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { ChevronDown, List } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-interface TocEntry {
+interface HeadingItem {
   id: string;
   text: string;
   level: number;
 }
 
-export function DocsToc() {
-  const [headings, setHeadings] = useState<TocEntry[]>([]);
+function useArticleHeadings() {
+  const pathname = usePathname();
+  const [headings, setHeadings] = useState<HeadingItem[]>([]);
   const [activeId, setActiveId] = useState<string>("");
-  const observerRef = useRef<IntersectionObserver | null>(null);
 
   useEffect(() => {
-    const content = document.querySelector("main");
-    if (!content) return;
+    const collect = () => {
+      const container = document.getElementById("docs-article-content");
+      if (!container) return;
+      const nodes = Array.from(
+        container.querySelectorAll("h2[id], h3[id]"),
+      ) as HTMLElement[];
 
-    const elements = content.querySelectorAll("h2[id], h3[id]");
-    const entries: TocEntry[] = [];
-    elements.forEach((el) => {
-      const id = el.getAttribute("id");
-      const text = el.textContent || "";
-      const level = el.tagName === "H3" ? 3 : 2;
-      if (id && text) {
-        entries.push({ id, text, level });
-      }
-    });
-    setHeadings(entries);
+      const list: HeadingItem[] = nodes.map((el) => ({
+        id: el.id,
+        text: (el.textContent || "")
+          .replace(/\s*#+\s*$/, "")
+          .replace(/^#+\s*/, "")
+          .trim(),
+        level: Number(el.tagName.replace("H", "")),
+      }));
+      setHeadings(list);
+      if (list.length > 0) setActiveId(list[0].id);
+    };
 
-    if (entries.length === 0) return;
+    const raf = requestAnimationFrame(collect);
 
-    observerRef.current = new IntersectionObserver(
-      (observed) => {
-        for (const entry of observed) {
-          if (entry.isIntersecting) {
-            setActiveId(entry.target.id);
-          }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.find((e) => e.isIntersecting);
+        if (visible?.target.id) {
+          setActiveId(visible.target.id);
         }
       },
-      { rootMargin: "-80px 0px -60% 0px", threshold: 0.1 }
+      { rootMargin: "-90px 0px -65% 0px", threshold: 0.1 },
     );
 
-    entries.forEach(({ id }) => {
-      const el = document.getElementById(id);
-      if (el) observerRef.current?.observe(el);
-    });
+    const timer = setTimeout(() => {
+      const container = document.getElementById("docs-article-content");
+      if (!container) return;
+      container
+        .querySelectorAll("h2[id], h3[id]")
+        .forEach((el) => observer.observe(el));
+    }, 80);
 
     return () => {
-      observerRef.current?.disconnect();
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+      observer.disconnect();
     };
-  }, []);
+  }, [pathname]);
+
+  return { headings, activeId, setActiveId };
+}
+
+export function DocsToc() {
+  const { headings, activeId, setActiveId } = useArticleHeadings();
 
   if (headings.length === 0) return null;
 
   return (
-    <aside className="sticky top-16 h-[calc(100vh-4rem)] w-56 shrink-0 overflow-y-auto border-l border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-      <div className="flex flex-col gap-4 px-4 py-8">
-        <h4 className="px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          On This Page
-        </h4>
-        <ul className="flex flex-col gap-1">
-          {headings.map((heading) => (
-            <li key={heading.id}>
+    <aside
+      aria-label="On this page"
+      className="hidden w-56 shrink-0 pl-4 xl:block"
+    >
+      <div className="sticky top-20 max-h-[calc(100dvh-6rem)] overflow-y-auto pb-8">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-subtle-foreground">
+          On this page
+        </p>
+        <ul className="mt-3 space-y-1.5 border-l border-border">
+          {headings.map((h) => {
+            const active = activeId === h.id;
+            return (
+              <li key={h.id}>
+                <a
+                  href={`#${h.id}`}
+                  onClick={() => setActiveId(h.id)}
+                  className={cn(
+                    "-ml-px block border-l-2 py-1 text-[13px] leading-snug transition-colors",
+                    h.level === 3 ? "pl-6" : "pl-3.5",
+                    active
+                      ? "border-[#3186ff] font-medium text-foreground"
+                      : "border-transparent text-muted-foreground hover:border-border-strong hover:text-foreground",
+                  )}
+                >
+                  {h.text}
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </aside>
+  );
+}
+
+export function DocsMobileToc() {
+  const { headings, setActiveId } = useArticleHeadings();
+  const [open, setOpen] = useState(false);
+
+  if (headings.length === 0) return null;
+
+  return (
+    <div className="mb-6 rounded-2xl border border-border bg-surface/80 xl:hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-foreground"
+      >
+        <span className="inline-flex items-center gap-2">
+          <List className="h-3.5 w-3.5 text-[#3186ff]" />
+          On this page ({headings.length})
+        </span>
+        <ChevronDown
+          className={cn(
+            "h-4 w-4 text-muted-foreground transition-transform duration-200",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+      {open && (
+        <ul className="space-y-1 border-t border-border/80 px-3 py-2.5">
+          {headings.map((h) => (
+            <li key={h.id}>
               <a
-                href={`#${heading.id}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  const el = document.getElementById(heading.id);
-                  if (el) {
-                    el.scrollIntoView({ behavior: "smooth", block: "start" });
-                    window.history.pushState(null, "", `#${heading.id}`);
-                  }
+                href={`#${h.id}`}
+                onClick={() => {
+                  setActiveId(h.id);
+                  setOpen(false);
                 }}
                 className={cn(
-                  "block truncate rounded px-3 py-1 text-sm transition-colors",
-                  heading.level === 3 ? "pl-6" : "pl-3",
-                  activeId === heading.id
-                    ? "bg-accent text-accent-foreground font-medium"
-                    : "text-muted-foreground hover:text-foreground hover:bg-accent/50"
+                  "block rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground",
+                  h.level === 3 && "pl-5",
                 )}
               >
-                {heading.text}
+                {h.text}
               </a>
             </li>
           ))}
         </ul>
-      </div>
-    </aside>
+      )}
+    </div>
   );
 }

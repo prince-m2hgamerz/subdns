@@ -36,6 +36,7 @@ yarn-error.log*
 .env.production
 .env.development
 .env.*.local
+client_secret_*.json
 
 # vercel
 .vercel
@@ -58,3 +59,4 @@ next-env.d.ts
 .vercel
 
 /SMSGateJSandTSAPIClient
+.env*

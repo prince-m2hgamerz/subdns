@@ -1,14 +1,14 @@
 import { NextRequest } from "next/server";
 import { getUserId } from "@/lib/get-user-id";
-import { NVIDIA_API_URL, CHAT_MODEL, SYSTEM_PROMPT_BASE } from "./config";
+import {
+  NVIDIA_API_URL,
+  CHAT_MODEL,
+  FALLBACK_CHAT_MODEL,
+  SYSTEM_PROMPT_BASE,
+} from "./config";
 import { searchKnowledge, formatKnowledgeContext } from "./search";
 import { TOOLS_PROMPT_BLOCK } from "./tools";
 import { executeTool } from "./executor";
-
-interface OrchestratorMessage {
-  role: "system" | "user" | "assistant";
-  content: string;
-}
 
 interface ToolCallResponse {
   tool: string | null;
@@ -16,9 +16,34 @@ interface ToolCallResponse {
   reason?: string;
 }
 
-async function detectToolCall(
-  userMessage: string
-): Promise<ToolCallResponse> {
+const ALLOWED_TOOLS = new Set([
+  "get_user_info",
+  "list_subdomains",
+  "get_dns_records",
+  "get_subscription",
+  "check_plan_access",
+]);
+
+interface SafeChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+function sanitizeMessages(rawMessages: unknown[]): SafeChatMessage[] {
+  const safe: SafeChatMessage[] = [];
+  for (const item of rawMessages) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as { role?: unknown; content?: unknown };
+    if (record.role !== "user" && record.role !== "assistant") continue;
+    if (typeof record.content !== "string") continue;
+    const trimmed = record.content.trim().slice(0, 4000);
+    if (!trimmed) continue;
+    safe.push({ role: record.role, content: trimmed });
+  }
+  return safe.slice(-16);
+}
+
+async function detectToolCall(userMessage: string): Promise<ToolCallResponse> {
   const apiKey = process.env.NVIDIA_API_KEY;
   if (!apiKey) return { tool: null, args: {} };
 
@@ -27,7 +52,7 @@ async function detectToolCall(
 Available tools:
 ${TOOLS_PROMPT_BLOCK.split("Available tools:")[1]?.trim() ?? ""}
 
-User question: "${userMessage}"
+User question: "${userMessage.slice(0, 1000)}"
 
 Respond with ONLY a JSON object on a single line:
 - If a tool is needed: {"tool": "tool_name", "args": { ... }}
@@ -45,7 +70,9 @@ Respond with ONLY a JSON object on a single line:
         messages: [{ role: "user", content: prompt }],
         temperature: 0.1,
         max_tokens: 256,
+        chat_template_kwargs: { enable_thinking: false },
       }),
+      signal: AbortSignal.timeout(10000),
     });
 
     if (!res.ok) return { tool: null, args: {} };
@@ -55,10 +82,14 @@ Respond with ONLY a JSON object on a single line:
 
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (jsonMatch) {
-      return JSON.parse(jsonMatch[0]);
+      const parsed = JSON.parse(jsonMatch[0]) as ToolCallResponse;
+      if (parsed.tool && !ALLOWED_TOOLS.has(parsed.tool)) {
+        return { tool: null, args: {} };
+      }
+      return parsed;
     }
   } catch {
-    // fall through
+    // Fall through cleanly without invoking any tool
   }
 
   return { tool: null, args: {} };
@@ -71,26 +102,58 @@ ${TOOLS_PROMPT_BLOCK}
 ${knowledgeContext}`;
 }
 
+async function requestChatStream(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  messages: SafeChatMessage[],
+) {
+  return fetch(`${NVIDIA_API_URL}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: "system", content: systemPrompt }, ...messages],
+      temperature: 0.5,
+      max_tokens: 1024,
+      stream: true,
+      chat_template_kwargs: { enable_thinking: false },
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+}
+
 export interface ChatStreamResult {
   stream: ReadableStream;
   toolUsed: string | null;
 }
 
 export async function handleChat(
-  req: NextRequest
+  req: NextRequest,
 ): Promise<ChatStreamResult | { error: string; status: number }> {
   const userId = await getUserId(req);
+  if (!userId) {
+    return { error: "Unauthorized", status: 401 };
+  }
 
   try {
-    const { messages } = await req.json();
-    if (!messages || !Array.isArray(messages)) {
+    const body = (await req.json().catch(() => null)) as
+      | { messages?: unknown }
+      | null;
+    if (!body || !Array.isArray(body.messages)) {
       return { error: "Messages array is required", status: 400 };
     }
 
+    const safeMessages = sanitizeMessages(body.messages);
+    if (safeMessages.length === 0) {
+      return { error: "At least one user message is required", status: 400 };
+    }
+
     const userMessage =
-      messages
-        .filter((m: any) => m.role === "user")
-        .pop()?.content ?? "";
+      safeMessages.filter((m) => m.role === "user").pop()?.content ?? "";
 
     const knowledgeResults = await searchKnowledge(userMessage);
     let knowledgeContext = formatKnowledgeContext(knowledgeResults);
@@ -104,12 +167,12 @@ export async function handleChat(
     let toolResultString = "";
     let toolUsed: string | null = null;
 
-    if (toolDecision.tool && userId) {
+    if (toolDecision.tool && ALLOWED_TOOLS.has(toolDecision.tool)) {
       toolUsed = toolDecision.tool;
       const result = await executeTool(
         userId,
         toolDecision.tool,
-        toolDecision.args
+        toolDecision.args ?? {},
       );
       toolResultString = `\n\nTOOL RESULT (${toolDecision.tool}):\n${JSON.stringify(result.data, null, 2)}`;
     }
@@ -118,37 +181,42 @@ export async function handleChat(
 
     const apiKey = process.env.NVIDIA_API_KEY;
     if (!apiKey) {
-      return { error: "NVIDIA API key not configured", status: 500 };
+      return { error: "AI service not configured", status: 503 };
     }
 
-    const streamResponse = await fetch(`${NVIDIA_API_URL}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: CHAT_MODEL,
-        messages: [
-          { role: "system", content: systemPrompt },
-          ...messages,
-        ],
-        temperature: 0.5,
-        max_tokens: 1024,
-        stream: true,
-      }),
-    });
+    let streamResponse = await requestChatStream(
+      apiKey,
+      CHAT_MODEL,
+      systemPrompt,
+      safeMessages,
+    );
 
-    if (!streamResponse.ok) {
-      const errText = await streamResponse.text();
+    if (
+      !streamResponse.ok &&
+      (streamResponse.status === 404 || streamResponse.status === 410)
+    ) {
+      streamResponse = await requestChatStream(
+        apiKey,
+        FALLBACK_CHAT_MODEL,
+        systemPrompt,
+        safeMessages,
+      );
+    }
+
+    if (!streamResponse.ok || !streamResponse.body) {
+      const errText = await streamResponse.text().catch(() => "");
       console.error("NVIDIA API error:", streamResponse.status, errText);
-      return { error: "AI service returned an error", status: streamResponse.status };
+      return {
+        error: "AI service temporarily unavailable",
+        status: 502,
+      };
     }
 
     const stream = new ReadableStream({
       async start(controller) {
         const reader = streamResponse.body!.getReader();
         const decoder = new TextDecoder();
+        const encoder = new TextEncoder();
         let buffer = "";
 
         try {
@@ -167,13 +235,15 @@ export async function handleChat(
               if (data === "[DONE]") continue;
 
               try {
-                const parsed = JSON.parse(data);
+                const parsed = JSON.parse(data) as {
+                  choices?: Array<{ delta?: { content?: string } }>;
+                };
                 const content = parsed.choices?.[0]?.delta?.content || "";
                 if (content) {
-                  controller.enqueue(new TextEncoder().encode(content));
+                  controller.enqueue(encoder.encode(content));
                 }
               } catch {
-                // skip malformed JSON
+                // Skip malformed SSE chunk
               }
             }
           }

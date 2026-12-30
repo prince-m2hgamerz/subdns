@@ -76,10 +76,11 @@ export async function POST(req: NextRequest) {
       amount: plan.price,
       mode,
     });
-  } catch (error: any) {
-    console.error("Create order error:", error?.message || error);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Failed to create order";
+    console.error("Create order error:", message);
     return NextResponse.json(
-      { error: error?.message || "Failed to create order" },
+      { error: message },
       { status: 500 }
     );
   }

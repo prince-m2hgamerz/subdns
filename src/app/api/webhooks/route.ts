@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
 import { getActiveSubscription } from "@/lib/subscription";
+import { assertSafePublicTarget } from "@/lib/url-safety";
 
 const WEBHOOK_LIMITS: Record<string, number> = {
   silver: 5,
@@ -35,8 +36,13 @@ export async function POST(req: NextRequest) {
 
   const { url, events, secret, max_retries } = await req.json();
 
-  if (!url || !url.startsWith("https://")) {
-    return NextResponse.json({ error: "URL must start with https://" }, { status: 400 });
+  if (!url || typeof url !== "string") {
+    return NextResponse.json({ error: "URL is required" }, { status: 400 });
+  }
+
+  const targetCheck = await assertSafePublicTarget(url, { requireHttps: true });
+  if (!targetCheck.ok) {
+    return NextResponse.json({ error: targetCheck.error }, { status: 400 });
   }
 
   if (!events || !Array.isArray(events) || events.length === 0) {

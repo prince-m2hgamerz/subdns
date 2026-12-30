@@ -1,11 +1,14 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Plus, Trash2, Send, AlertCircle, Pencil, History } from "lucide-react";
+import { LoadingState, EmptyState } from "@/components/ui/state";
+import { Loader2, Plus, Trash2, Send, AlertCircle, Pencil, History, ArrowLeft, Bell, Webhook as WebhookIcon } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 
@@ -61,18 +64,21 @@ export default function WebhookSettingsPage() {
   const [deliveryLogs, setDeliveryLogs] = useState<Record<string, Delivery[]>>({});
   const [loadingDeliveries, setLoadingDeliveries] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchWebhooks();
-  }, []);
-
   const fetchWebhooks = async () => {
     try {
       const res = await fetch("/api/webhooks");
-      if (res.ok) setWebhooks(await res.json());
+      if (res.ok) {
+        const data = await res.json();
+        setWebhooks(Array.isArray(data) ? data : (data.webhooks ?? []));
+      }
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    fetchWebhooks();
+  }, []);
 
   const toggleEvent = (event: string) => {
     setSelectedEvents((prev) =>
@@ -157,7 +163,11 @@ export default function WebhookSettingsPage() {
 
   const fetchDeliveries = async (webhookId: string) => {
     if (deliveryLogs[webhookId]) {
-      setDeliveryLogs((prev) => { const next = { ...prev }; delete next[webhookId]; return next; });
+      setDeliveryLogs((prev) => {
+        const next = { ...prev };
+        delete next[webhookId];
+        return next;
+      });
       return;
     }
     setLoadingDeliveries(webhookId);
@@ -165,7 +175,10 @@ export default function WebhookSettingsPage() {
       const res = await fetch(`/api/webhooks/deliveries?webhook_id=${webhookId}`);
       if (res.ok) {
         const data = await res.json();
-        setDeliveryLogs((prev) => ({ ...prev, [webhookId]: data }));
+        setDeliveryLogs((prev) => ({
+          ...prev,
+          [webhookId]: Array.isArray(data) ? data : (data.deliveries ?? []),
+        }));
       }
     } finally {
       setLoadingDeliveries(null);
@@ -178,7 +191,9 @@ export default function WebhookSettingsPage() {
     if (res.ok) {
       const result = await res.json();
       setWebhooks((prev) =>
-        prev.map((w) => (w.id === id ? { ...w, last_status: result.status, last_sent_at: new Date().toISOString() } : w)),
+        prev.map((w) =>
+          w.id === id ? { ...w, last_status: result.status, last_sent_at: new Date().toISOString() } : w,
+        ),
       );
     }
     setTestingId(null);
@@ -186,23 +201,55 @@ export default function WebhookSettingsPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      <div className="mx-auto max-w-2xl">
+        <LoadingState label="Loading webhooks..." rows={3} />
       </div>
     );
   }
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Webhooks</h1>
-          <p className="text-sm text-muted-foreground">Send real-time events to your endpoints</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Link
+            href="/dashboard/settings"
+            aria-label="Back to settings"
+            className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+          <div>
+            <h1 className="text-xl font-medium tracking-tight">Webhooks</h1>
+            <p className="mt-0.5 text-sm text-muted-foreground">Send real-time events to your endpoints.</p>
+          </div>
         </div>
-        <Button onClick={() => setShowForm(!showForm)} variant="primary">
-          <Plus className="mr-2 h-4 w-4" /> Add Webhook
+        <Button onClick={() => setShowForm(!showForm)} variant="primary" size="sm">
+          <Plus className="h-4 w-4" /> Add Webhook
         </Button>
       </div>
+
+      <nav aria-label="Settings sections" className="inline-flex flex-wrap gap-1 rounded-full bg-surface-subtle p-1 text-sm">
+        <Link
+          href="/dashboard/settings"
+          className="flex items-center gap-2 rounded-full px-4 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+        >
+          Profile
+        </Link>
+        <Link
+          href="/dashboard/settings/notifications"
+          className="flex items-center gap-2 rounded-full px-4 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <Bell className="h-4 w-4" />
+          Notifications
+        </Link>
+        <Link
+          href="/dashboard/settings/webhooks"
+          className="flex items-center gap-2 rounded-full bg-card px-4 py-1.5 font-medium text-foreground shadow-xs"
+        >
+          <WebhookIcon className="h-4 w-4" />
+          Webhooks
+        </Link>
+      </nav>
 
       {showForm && (
         <Card>
@@ -212,52 +259,57 @@ export default function WebhookSettingsPage() {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleCreate} className="space-y-4">
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Endpoint URL</label>
+              <div className="space-y-1.5">
+                <Label htmlFor="wh-url">Endpoint URL</Label>
                 <Input
+                  id="wh-url"
                   placeholder="https://example.com/webhook"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   required
                 />
               </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Secret (optional)</label>
+              <div className="space-y-1.5">
+                <Label htmlFor="wh-secret">Secret (optional)</Label>
                 <Input
+                  id="wh-secret"
                   placeholder="Used to sign webhook payloads"
                   value={secret}
                   onChange={(e) => setSecret(e.target.value)}
                 />
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium">Events</label>
+                <Label>Events</Label>
                 <div className="flex flex-wrap gap-2">
-                  {webhookEvents.map((ev) => (
-                    <button
-                      key={ev.value}
-                      type="button"
-                      onClick={() => toggleEvent(ev.value)}
-                      className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                        selectedEvents.includes(ev.value)
-                          ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
-                          : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-400"
-                      }`}
-                    >
-                      {ev.label}
-                    </button>
-                  ))}
+                  {webhookEvents.map((ev) => {
+                    const selected = selectedEvents.includes(ev.value);
+                    return (
+                      <button
+                        key={ev.value}
+                        type="button"
+                        onClick={() => toggleEvent(ev.value)}
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                          selected
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-surface-subtle text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {ev.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
               {error && (
-                <div className="flex items-center gap-2 text-sm text-red-600">
+                <div className="flex items-center gap-2 text-sm text-danger">
                   <AlertCircle className="h-4 w-4" /> {error}
                 </div>
               )}
               <div className="flex gap-2">
-                <Button type="submit" variant="primary" disabled={saving || selectedEvents.length === 0}>
+                <Button type="submit" variant="primary" size="sm" disabled={saving || selectedEvents.length === 0}>
                   {saving ? "Creating..." : "Create Webhook"}
                 </Button>
-                <Button type="button" variant="secondary" onClick={() => setShowForm(false)}>
+                <Button type="button" variant="secondary" size="sm" onClick={() => setShowForm(false)}>
                   Cancel
                 </Button>
               </div>
@@ -267,97 +319,108 @@ export default function WebhookSettingsPage() {
       )}
 
       {webhooks.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center text-sm text-muted-foreground">
-            No webhooks configured. Add one to receive event notifications.
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={WebhookIcon}
+          title="No webhooks configured"
+          description="Add a webhook endpoint to receive real-time event notifications."
+        />
       ) : (
-        webhooks.map((webhook) => (
-          <Card key={webhook.id}>
-            <CardHeader className="flex flex-row items-start justify-between">
-              <div className="space-y-1">
-                <CardTitle className="text-base break-all">{webhook.url}</CardTitle>
-                <CardDescription>
-                  {webhook.is_active ? (
-                    <Badge variant="outline" className="text-green-600 border-green-600">Active</Badge>
-                  ) : (
-                    <Badge variant="outline">Inactive</Badge>
-                  )}
-                  {webhook.last_status !== null && (
-                    <span className="ml-2 text-xs">
-                      Last: {webhook.last_status === 0 ? "Failed" : `${webhook.last_status}`}
-                    </span>
-                  )}
-                </CardDescription>
-              </div>
-              <div className="flex gap-1">
-                <Button variant="secondary" size="sm" onClick={() => startEdit(webhook)}>
-                  <Pencil className="h-3 w-3" />
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => fetchDeliveries(webhook.id)}
-                  disabled={loadingDeliveries === webhook.id}
-                >
-                  {loadingDeliveries === webhook.id ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <History className="h-3 w-3" />
-                  )}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => handleTest(webhook.id)}
-                  disabled={testingId === webhook.id}
-                >
-                  {testingId === webhook.id ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Send className="h-3 w-3" />
-                  )}
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => handleDelete(webhook.id)}>
-                  <Trash2 className="h-3 w-3" />
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="flex flex-wrap gap-1.5">
-                {webhook.events.map((ev) => (
-                  <Badge key={ev} variant="outline" className="text-xs">
-                    {ev}
-                  </Badge>
-                ))}
-              </div>
-
-              {deliveryLogs[webhook.id] && (
-                <div className="space-y-2 border-t pt-3">
-                  <p className="text-xs font-medium text-muted-foreground">Delivery Logs</p>
-                  {deliveryLogs[webhook.id].length === 0 ? (
-                    <p className="text-xs text-muted-foreground">No deliveries yet</p>
-                  ) : (
-                    <div className="max-h-48 space-y-1.5 overflow-y-auto">
-                      {deliveryLogs[webhook.id].map((d) => (
-                        <div key={d.id} className="flex items-center justify-between rounded bg-neutral-50 px-3 py-1.5 text-xs dark:bg-neutral-900">
-                          <div className="flex items-center gap-2">
-                            <span className={d.status >= 200 && d.status < 300 ? "text-green-600" : "text-red-600"}>
-                              {d.status || "Failed"}
-                            </span>
-                            <span className="text-muted-foreground">{d.event}</span>
-                          </div>
-                          <span className="text-muted-foreground">{new Date(d.created_at).toLocaleString()}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+        <div className="space-y-4">
+          {webhooks.map((webhook) => (
+            <Card key={webhook.id}>
+              <CardHeader className="flex flex-row items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1.5">
+                  <CardTitle className="break-all font-mono text-sm font-medium">{webhook.url}</CardTitle>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={webhook.is_active ? "success" : "outline"}>
+                      {webhook.is_active ? "Active" : "Inactive"}
+                    </Badge>
+                    {webhook.last_status !== null && (
+                      <span className="text-xs text-muted-foreground">
+                        Last: {webhook.last_status === 0 ? "Failed" : webhook.last_status}
+                      </span>
+                    )}
+                  </div>
                 </div>
-              )}
-            </CardContent>
-          </Card>
-        ))
+                <div className="flex shrink-0 gap-1">
+                  <Button variant="secondary" size="icon-sm" onClick={() => startEdit(webhook)} aria-label="Edit webhook">
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="icon-sm"
+                    onClick={() => fetchDeliveries(webhook.id)}
+                    disabled={loadingDeliveries === webhook.id}
+                    aria-label="Toggle delivery logs"
+                  >
+                    {loadingDeliveries === webhook.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <History className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="icon-sm"
+                    onClick={() => handleTest(webhook.id)}
+                    disabled={testingId === webhook.id}
+                    aria-label="Send test payload"
+                  >
+                    {testingId === webhook.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                  <Button variant="secondary" size="icon-sm" onClick={() => handleDelete(webhook.id)} aria-label="Delete webhook">
+                    <Trash2 className="h-3.5 w-3.5 text-danger" />
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {(Array.isArray(webhook.events) ? webhook.events : []).map((ev) => (
+                    <Badge key={ev} variant="outline" className="font-mono text-xs">
+                      {ev}
+                    </Badge>
+                  ))}
+                </div>
+
+                {deliveryLogs[webhook.id] && (
+                  <div className="space-y-2 border-t border-border pt-3">
+                    <p className="text-xs font-medium text-muted-foreground">Delivery Logs</p>
+                    {deliveryLogs[webhook.id].length === 0 ? (
+                      <p className="text-xs text-muted-foreground">No deliveries yet</p>
+                    ) : (
+                      <div className="max-h-48 space-y-1.5 overflow-y-auto">
+                        {deliveryLogs[webhook.id].map((d) => (
+                          <div
+                            key={d.id}
+                            className="flex items-center justify-between rounded-xl bg-surface-subtle px-3 py-2 text-xs"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={
+                                  d.status >= 200 && d.status < 300
+                                    ? "font-mono font-medium text-success"
+                                    : "font-mono font-medium text-danger"
+                                }
+                              >
+                                {d.status || "Failed"}
+                              </span>
+                              <span className="font-mono text-muted-foreground">{d.event}</span>
+                            </div>
+                            <span className="text-muted-foreground">{new Date(d.created_at).toLocaleString()}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          ))}
+        </div>
       )}
 
       <Dialog open={!!editingWebhook} onOpenChange={(open) => { if (!open) setEditingWebhook(null); }}>
@@ -367,47 +430,55 @@ export default function WebhookSettingsPage() {
             <DialogDescription>Update webhook endpoint settings</DialogDescription>
           </DialogHeader>
           <form onSubmit={handleEdit} className="space-y-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Endpoint URL</label>
-              <Input value={editUrl} onChange={(e) => setEditUrl(e.target.value)} required />
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-wh-url">Endpoint URL</Label>
+              <Input id="edit-wh-url" value={editUrl} onChange={(e) => setEditUrl(e.target.value)} required />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-wh-secret">Secret (optional)</Label>
+              <Input
+                id="edit-wh-secret"
+                value={editSecret}
+                onChange={(e) => setEditSecret(e.target.value)}
+                placeholder="Leave blank to keep current"
+              />
             </div>
             <div className="space-y-2">
-              <label className="text-sm font-medium">Secret (optional)</label>
-              <Input value={editSecret} onChange={(e) => setEditSecret(e.target.value)} placeholder="Leave blank to keep current" />
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Events</label>
+              <Label>Events</Label>
               <div className="flex flex-wrap gap-2">
-                {webhookEvents.map((ev) => (
-                  <button
-                    key={ev.value}
-                    type="button"
-                    onClick={() => toggleEditEvent(ev.value)}
-                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                      editEvents.includes(ev.value)
-                        ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
-                        : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-400"
-                    }`}
-                  >
-                    {ev.label}
-                  </button>
-                ))}
+                {webhookEvents.map((ev) => {
+                  const selected = editEvents.includes(ev.value);
+                  return (
+                    <button
+                      key={ev.value}
+                      type="button"
+                      onClick={() => toggleEditEvent(ev.value)}
+                      className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                        selected
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-surface-subtle text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {ev.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
             <div className="flex items-center gap-2">
               <Switch id="edit-active" checked={editIsActive} onCheckedChange={setEditIsActive} />
-              <label htmlFor="edit-active" className="text-sm">Active</label>
+              <Label htmlFor="edit-active" className="cursor-pointer">Active</Label>
             </div>
             {editError && (
-              <div className="flex items-center gap-2 text-sm text-red-600">
+              <div className="flex items-center gap-2 text-sm text-danger">
                 <AlertCircle className="h-4 w-4" /> {editError}
               </div>
             )}
             <div className="flex gap-2">
-              <Button type="submit" variant="primary" disabled={editSaving || editEvents.length === 0}>
+              <Button type="submit" variant="primary" size="sm" disabled={editSaving || editEvents.length === 0}>
                 {editSaving ? "Saving..." : "Save Changes"}
               </Button>
-              <Button type="button" variant="secondary" onClick={() => setEditingWebhook(null)}>
+              <Button type="button" variant="secondary" size="sm" onClick={() => setEditingWebhook(null)}>
                 Cancel
               </Button>
             </div>

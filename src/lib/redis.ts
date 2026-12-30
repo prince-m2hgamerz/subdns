@@ -15,8 +15,6 @@ if (!globalForCache.__inMemoryCache) {
 }
 const cache = globalForCache.__inMemoryCache;
 
-const MEMORY_TTL = 60_000;
-
 export async function getCached<T>(key: string): Promise<T | null> {
   if (redis) {
     try {
@@ -25,15 +23,9 @@ export async function getCached<T>(key: string): Promise<T | null> {
       return null;
     }
   }
-  console.log(`[cache GET] key=${key} cache.size=${cache.size} hasKey=${cache.has(key)}`);
   const item = cache.get(key);
   if (item && Date.now() < item.expiry) {
-    const parsed = JSON.parse(item.data) as T;
-    console.log(`[cache GET] FOUND key=${key} expiry=${item.expiry} now=${Date.now()} valid=true`);
-    return parsed;
-  }
-  if (item) {
-    console.log(`[cache GET] EXPIRED key=${key} expiry=${item.expiry} now=${Date.now()}`);
+    return JSON.parse(item.data) as T;
   }
   cache.delete(key);
   return null;
@@ -42,17 +34,16 @@ export async function getCached<T>(key: string): Promise<T | null> {
 export async function setCache<T>(
   key: string,
   data: T,
-  ttlSeconds = 300
+  ttlSeconds = 300,
 ): Promise<void> {
   if (redis) {
     try {
       await redis.setex(key, ttlSeconds, JSON.stringify(data));
       return;
     } catch {
-
+      // Fallback cleanly to in-memory cache below
     }
   }
-  console.log(`[cache SET] key=${key} cache.size=${cache.size}`);
   cache.set(key, {
     data: JSON.stringify(data),
     expiry: Date.now() + ttlSeconds * 1000,
@@ -65,7 +56,7 @@ export async function invalidateCache(key: string): Promise<void> {
       await redis.del(key);
       return;
     } catch {
-
+      // Fallback cleanly to in-memory cache below
     }
   }
   cache.delete(key);
@@ -80,7 +71,7 @@ export async function invalidateCachePattern(pattern: string): Promise<void> {
       }
       return;
     } catch {
-
+      // Fallback cleanly to in-memory cache below
     }
   }
   for (const key of cache.keys()) {

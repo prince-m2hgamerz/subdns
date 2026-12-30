@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { createDnsRecord, deleteDnsRecord } from "@/lib/cloudflare";
+import { createDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { isValidSubdomain, isReservedName } from "@/lib/utils";
 import { getUserId } from "@/lib/get-user-id";
@@ -273,7 +273,7 @@ export async function POST(req: NextRequest) {
     const isDelegated = dnsMode === "DELEGATED";
 
     let cfId = "";
-    let nsCloudflareIds: string[] = [];
+    const nsCloudflareIds: string[] = [];
 
     if (isDelegated) {
       for (const ns of nameservers) {

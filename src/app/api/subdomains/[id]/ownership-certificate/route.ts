@@ -9,6 +9,15 @@ import path from "path";
 // pdfkit + fs need the Node.js runtime (this route won't work on Edge)
 export const runtime = "nodejs";
 
+function getCertificateSigningKey(): string | null {
+  return (
+    process.env.CLOUDFLARE_API_TOKEN ||
+    process.env.NEXTAUTH_SECRET ||
+    process.env.SUPABASE_SERVICE_ROLE ||
+    null
+  );
+}
+
 // ---- formal certificate palette: navy ink + muted bronze accent on parchment ----
 const ink = "#1c2541";
 const inkSoft = "#5b6478";
@@ -84,7 +93,10 @@ export async function GET(
       issuer: "SubDNS",
     };
 
-    const signingKey = process.env.CLOUDFLARE_API_TOKEN || process.env.SECRET_KEY || "subdns-default-key";
+    const signingKey = getCertificateSigningKey();
+    if (!signingKey) {
+      return NextResponse.json({ error: "Certificate signing service misconfigured" }, { status: 500 });
+    }
     const encoder = new TextEncoder();
     const messageData = encoder.encode(JSON.stringify(payload));
     const cryptoKey = await crypto.subtle.importKey("raw", encoder.encode(signingKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);

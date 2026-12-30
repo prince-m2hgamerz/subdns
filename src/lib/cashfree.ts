@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "crypto";
 import "server-only";
 import { getSettings } from "./settings-store";
 
@@ -77,7 +78,7 @@ export async function verifyPayment(orderId: string): Promise<{
 }> {
   const config = await getConfig();
 
-  const res = await fetch(`${config.baseUrl}/orders/${orderId}/payments`, {
+  const res = await fetch(`${config.baseUrl}/orders/${encodeURIComponent(orderId)}/payments`, {
     headers: {
       "x-api-version": "2023-08-01",
       "x-client-id": config.appId,
@@ -114,20 +115,20 @@ export async function verifyWebhookSignature(
   body: string
 ): Promise<boolean> {
   const config = await getConfig();
+  if (!config.secretKey || !signature || !timestamp) {
+    return false;
+  }
+
   const payload = `${body}${timestamp}`;
+  const computedSignature = createHmac("sha256", config.secretKey)
+    .update(payload)
+    .digest("hex");
 
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(config.secretKey),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const sigBuffer = await crypto.subtle.sign("HMAC", key, encoder.encode(payload));
-  const computedSignature = Array.from(new Uint8Array(sigBuffer))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  const expectedBuf = Buffer.from(computedSignature, "utf-8");
+  const providedBuf = Buffer.from(signature, "utf-8");
+  if (expectedBuf.length !== providedBuf.length) {
+    return false;
+  }
 
-  return computedSignature === signature;
+  return timingSafeEqual(expectedBuf, providedBuf);
 }

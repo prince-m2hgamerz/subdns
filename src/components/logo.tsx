@@ -1,19 +1,48 @@
 import Link from "next/link";
+import { cn } from "@/lib/utils";
 
-export function Logo() {
-  return (
-    <Link href="/" className="group flex items-center gap-2.5 transition-all duration-200 hover:opacity-80">
-      <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-[rgba(255,255,255,0.08)] bg-white/[0.04] backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all duration-200 group-hover:border-[rgba(255,255,255,0.15)]">
+export function Logo({
+  className,
+  href = "/",
+}: {
+  className?: string;
+  href?: string | null;
+}) {
+  const content = (
+    <>
+      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
         <svg
           viewBox="0 0 24 24"
-          className="h-[18px] w-[18px] fill-current text-foreground"
+          className="h-4 w-4"
+          fill="none"
           xmlns="http://www.w3.org/2000/svg"
           aria-hidden="true"
         >
-          <path d="M12 2 L22 20 L2 20 Z" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinejoin="round" />
+          <path
+            d="M12 4L20 19H4L12 4Z"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <circle cx="12" cy="14" r="1.5" fill="currentColor" />
         </svg>
-      </div>
-      <span className="text-sm font-semibold tracking-tight">SubDNS</span>
+      </span>
+      <span className="text-[15px] font-medium tracking-tight">SubDNS</span>
+    </>
+  );
+
+  const classes = cn(
+    "inline-flex items-center gap-2 text-foreground transition-opacity duration-200 hover:opacity-80",
+    className,
+  );
+
+  if (href === null) {
+    return <span className={classes}>{content}</span>;
+  }
+
+  return (
+    <Link href={href} className={classes}>
+      {content}
     </Link>
   );
 }

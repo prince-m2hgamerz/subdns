@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Copy, Check, Trash2, Plus, Pencil } from "lucide-react";
+import { Copy, Check, Trash2, Plus, Pencil, Key } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { EmptyState, LoadingState } from "@/components/ui/state";
 
 const SCOPE_OPTIONS = [
   { value: "subdomains:read", label: "Subdomains (Read)" },
@@ -47,7 +49,7 @@ export default function ApiKeysPage() {
       const res = await fetch("/api/api-keys");
       if (!res.ok) throw new Error("Failed");
       const data = await res.json();
-      setKeys(data.keys);
+      setKeys(data.keys ?? []);
     } catch {
       // ignore
     } finally {
@@ -56,8 +58,20 @@ export default function ApiKeysPage() {
   }, []);
 
   useEffect(() => {
-    fetchKeys();
-  }, [fetchKeys]);
+    let active = true;
+    fetch("/api/api-keys")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed"))))
+      .then((data) => {
+        if (active) setKeys(data.keys ?? []);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,7 +98,7 @@ export default function ApiKeysPage() {
       setKeyScopes([]);
       setKeyExpiresAt("");
       setShowCreate(false);
-      fetchKeys();
+      void fetchKeys();
     } catch {
       // ignore
     }
@@ -98,7 +112,7 @@ export default function ApiKeysPage() {
         body: JSON.stringify({ name: editName, description: editDescription, scopes: editScopes }),
       });
       setEditingKey(null);
-      fetchKeys();
+      void fetchKeys();
     } catch {
       // ignore
     }
@@ -107,7 +121,7 @@ export default function ApiKeysPage() {
   const handleDelete = async (id: string) => {
     try {
       await fetch(`/api/api-keys/${id}`, { method: "DELETE" });
-      fetchKeys();
+      void fetchKeys();
     } catch {
       // ignore
     }
@@ -136,17 +150,14 @@ export default function ApiKeysPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">API Keys</h1>
-          <p className="text-sm text-muted-foreground">
-            Manage keys for programmatic access
-          </p>
+          <h1 className="text-xl font-medium tracking-tight text-foreground">API Keys</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Manage keys for programmatic access</p>
         </div>
         <Button
           variant="primary"
           size="sm"
-          className="gap-2"
           onClick={() => setShowCreate(!showCreate)}
         >
           <Plus className="h-4 w-4" /> Create Key
@@ -156,13 +167,14 @@ export default function ApiKeysPage() {
       {showCreate && (
         <Card>
           <CardHeader>
-            <CardTitle>New API Key</CardTitle>
+            <CardTitle className="text-base">New API Key</CardTitle>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleCreate} className="space-y-4">
               <div className="space-y-2">
-                <label className="text-sm font-medium">Key Name</label>
+                <Label htmlFor="key-name">Key Name</Label>
                 <Input
+                  id="key-name"
                   placeholder="e.g. Production CI/CD"
                   value={keyName}
                   onChange={(e) => setKeyName(e.target.value)}
@@ -170,27 +182,28 @@ export default function ApiKeysPage() {
                 />
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium">Description</label>
+                <Label htmlFor="key-desc">Description</Label>
                 <textarea
+                  id="key-desc"
                   placeholder="Optional description for this key"
                   value={keyDescription}
                   onChange={(e) => setKeyDescription(e.target.value)}
                   rows={2}
-                  className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  className="flex w-full rounded-xl border border-border-strong bg-input px-3.5 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium">Scopes</label>
+                <Label>Scopes</Label>
                 <div className="flex flex-wrap gap-2">
                   {SCOPE_OPTIONS.map((opt) => (
                     <button
                       key={opt.value}
                       type="button"
                       onClick={() => toggleScope(opt.value)}
-                      className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                         keyScopes.includes(opt.value)
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border text-muted-foreground hover:border-muted-foreground"
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-surface text-muted-foreground hover:text-foreground"
                       }`}
                     >
                       {opt.label}
@@ -198,28 +211,25 @@ export default function ApiKeysPage() {
                   ))}
                 </div>
                 {keyScopes.length === 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    No scopes = full access (current behavior)
+                  <p className="text-xs text-subtle-foreground">
+                    No scopes selected grants full access
                   </p>
                 )}
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium">Expires At (optional)</label>
+                <Label htmlFor="key-expires">Expires At (optional)</Label>
                 <Input
+                  id="key-expires"
                   type="datetime-local"
                   value={keyExpiresAt}
                   onChange={(e) => setKeyExpiresAt(e.target.value)}
                 />
               </div>
               <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowCreate(false)}
-                >
+                <Button type="button" variant="secondary" size="sm" onClick={() => setShowCreate(false)}>
                   Cancel
                 </Button>
-                <Button type="submit" variant="primary">
+                <Button type="submit" variant="primary" size="sm">
                   Generate
                 </Button>
               </div>
@@ -229,22 +239,18 @@ export default function ApiKeysPage() {
       )}
 
       {newKey && (
-        <Card className="border-yellow-500">
+        <Card className="border-warning/40 bg-warning-muted/40">
           <CardContent className="py-4">
-            <p className="mb-2 text-sm font-medium text-yellow-600 dark:text-yellow-400">
+            <p className="mb-2 text-sm font-medium text-warning">
               Copy this key now. It won&apos;t be shown again.
             </p>
             <div className="flex items-center gap-2">
-              <code className="flex-1 overflow-x-auto rounded bg-muted px-3 py-2 text-sm">
+              <code className="flex-1 overflow-x-auto rounded-xl border border-border bg-card px-3.5 py-2 font-mono text-sm text-foreground">
                 {newKey}
               </code>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => copyToClipboard(newKey, "new")}
-              >
+              <Button variant="secondary" size="sm" onClick={() => copyToClipboard(newKey, "new")}>
                 {copiedIndex === "new" ? (
-                  <Check className="h-4 w-4 text-green-500" />
+                  <Check className="h-4 w-4 text-success" />
                 ) : (
                   <Copy className="h-4 w-4" />
                 )}
@@ -254,137 +260,147 @@ export default function ApiKeysPage() {
         </Card>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Your Keys</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {loading ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">Loading...</p>
-          ) : keys.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              No API keys yet.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {keys.map((key) => (
-                <div
-                  key={key.id}
-                  className={`rounded-lg border px-4 py-3 ${
-                    isExpired(key.expiresAt) ? "border-red-300 bg-red-50 dark:bg-red-950/20" : "border-border"
-                  }`}
-                >
-                  {editingKey === key.id ? (
-                    <div className="space-y-3">
-                      <Input
-                        value={editName}
-                        onChange={(e) => setEditName(e.target.value)}
-                        placeholder="Key name"
-                      />
-                      <textarea
-                        value={editDescription}
-                        onChange={(e) => setEditDescription(e.target.value)}
-                        placeholder="Description"
-                        rows={2}
-                        className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                      />
-                      <div className="space-y-2">
-                        <label className="text-sm font-medium">Scopes</label>
-                        <div className="flex flex-wrap gap-2">
-                          {SCOPE_OPTIONS.map((opt) => (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              onClick={() => toggleEditScope(opt.value)}
-                              className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-                                editScopes.includes(opt.value)
-                                  ? "border-primary bg-primary/10 text-primary"
-                                  : "border-border text-muted-foreground hover:border-muted-foreground"
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
+      {loading ? (
+        <LoadingState label="Loading API keys..." rows={3} />
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Your Keys</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {keys.length === 0 ? (
+              <EmptyState
+                icon={Key}
+                title="No API keys yet"
+                description="Create an API key to authenticate the SubDNS CLI or REST API."
+                action={
+                  <Button variant="primary" size="sm" onClick={() => setShowCreate(true)}>
+                    <Plus className="h-4 w-4" /> Create Key
+                  </Button>
+                }
+              />
+            ) : (
+              <div className="space-y-3">
+                {keys.map((key) => (
+                  <div
+                    key={key.id}
+                    className={`rounded-xl border px-4 py-3.5 ${
+                      isExpired(key.expiresAt) ? "border-danger/30 bg-danger-muted/30" : "border-border"
+                    }`}
+                  >
+                    {editingKey === key.id ? (
+                      <div className="space-y-3">
+                        <Input
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          placeholder="Key name"
+                        />
+                        <textarea
+                          value={editDescription}
+                          onChange={(e) => setEditDescription(e.target.value)}
+                          placeholder="Description"
+                          rows={2}
+                          className="flex w-full rounded-xl border border-border-strong bg-input px-3.5 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                        <div className="space-y-2">
+                          <Label>Scopes</Label>
+                          <div className="flex flex-wrap gap-2">
+                            {SCOPE_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => toggleEditScope(opt.value)}
+                                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                                  editScopes.includes(opt.value)
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-border bg-surface text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button variant="secondary" size="sm" onClick={() => setEditingKey(null)}>
+                            Cancel
+                          </Button>
+                          <Button variant="primary" size="sm" onClick={() => handleUpdate(key.id)}>
+                            Save
+                          </Button>
                         </div>
                       </div>
-                      <div className="flex gap-2">
-                        <Button variant="outline" size="sm" onClick={() => setEditingKey(null)}>Cancel</Button>
-                        <Button variant="primary" size="sm" onClick={() => handleUpdate(key.id)}>Save</Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-start justify-between">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-medium">{key.name}</p>
+                    ) : (
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-medium text-foreground">{key.name}</p>
+                            {key.scopes.length > 0 && (
+                              <Badge variant="outline">
+                                {key.scopes.length} scope{key.scopes.length !== 1 ? "s" : ""}
+                              </Badge>
+                            )}
+                            {isExpired(key.expiresAt) && (
+                              <Badge variant="destructive">Expired</Badge>
+                            )}
+                          </div>
+                          {key.description && (
+                            <p className="mt-0.5 text-xs text-muted-foreground">{key.description}</p>
+                          )}
+                          <p className="mt-1 font-mono text-xs text-muted-foreground">{key.key}</p>
                           {key.scopes.length > 0 && (
-                            <Badge variant="outline" className="text-xs">
-                              {key.scopes.length} scope{key.scopes.length !== 1 ? "s" : ""}
-                            </Badge>
+                            <div className="mt-2 flex flex-wrap gap-1">
+                              {key.scopes.map((s) => (
+                                <Badge key={s} variant="info" className="font-mono text-[10px]">
+                                  {s}
+                                </Badge>
+                              ))}
+                            </div>
                           )}
-                          {isExpired(key.expiresAt) && (
-                            <Badge variant="outline" className="border-red-300 text-red-600 text-xs">
-                              Expired
-                            </Badge>
-                          )}
-                        </div>
-                        {key.description && (
-                          <p className="mt-0.5 text-xs text-muted-foreground">{key.description}</p>
-                        )}
-                        <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                          {key.key}
-                        </p>
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {key.scopes.map((s) => (
-                            <Badge key={s} variant="info" className="text-[10px]">
-                              {s}
-                            </Badge>
-                          ))}
-                        </div>
-                        <div className="mt-1 flex gap-3 text-xs text-muted-foreground">
-                          <span>
-                            {key.lastUsed
-                              ? `Last used: ${new Date(key.lastUsed).toLocaleDateString()}`
-                              : "Never used"}
-                          </span>
-                          {key.expiresAt && (
+                          <div className="mt-2 flex flex-wrap gap-3 text-xs text-subtle-foreground">
                             <span>
-                              Expires: {new Date(key.expiresAt).toLocaleDateString()}
+                              {key.lastUsed
+                                ? `Last used: ${new Date(key.lastUsed).toLocaleDateString()}`
+                                : "Never used"}
                             </span>
-                          )}
+                            {key.expiresAt && (
+                              <span>Expires: {new Date(key.expiresAt).toLocaleDateString()}</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="icon-sm"
+                            aria-label="Edit key"
+                            onClick={() => {
+                              setEditingKey(key.id);
+                              setEditName(key.name);
+                              setEditDescription(key.description);
+                              setEditScopes(key.scopes);
+                            }}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="icon-sm"
+                            className="border-danger/30 text-danger hover:bg-danger-muted hover:text-danger"
+                            aria-label="Delete key"
+                            onClick={() => handleDelete(key.id)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1 ml-3">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8"
-                          onClick={() => {
-                            setEditingKey(key.id);
-                            setEditName(key.name);
-                            setEditDescription(key.description);
-                            setEditScopes(key.scopes);
-                          }}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-red-500"
-                          onClick={() => handleDelete(key.id)}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

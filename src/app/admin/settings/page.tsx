@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { useToast } from "@/components/ui/use-toast";
 import Link from "next/link";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import { LoadingState } from "@/components/ui/state";
+import { useToast } from "@/components/ui/use-toast";
 
 type Settings = {
   siteName: string;
@@ -27,7 +30,7 @@ type Settings = {
 };
 
 export default function AdminSettingsPage() {
-  const { data: session, status: authStatus } = useSession();
+  const { status: authStatus } = useSession();
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<string | null>(null);
@@ -47,23 +50,27 @@ export default function AdminSettingsPage() {
     cashfreeAppIdTest: "",
   });
 
-  const fetchSettings = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/settings");
-      if (!res.ok) throw new Error("Failed to fetch");
-      const data = await res.json();
-      setSettings(data.settings);
-    } catch {
-      redirect("/auth/login");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
     if (authStatus === "unauthenticated") redirect("/auth/login");
-    if (authStatus === "authenticated") fetchSettings();
-  }, [authStatus, fetchSettings]);
+    if (authStatus !== "authenticated") return;
+    let active = true;
+
+    fetch("/api/admin/settings")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed"))))
+      .then((data) => {
+        if (active) setSettings(data.settings);
+      })
+      .catch(() => {
+        if (active) redirect("/auth/login");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authStatus]);
 
   const saveSetting = async (key: string, value: unknown) => {
     setSaving(key);
@@ -83,45 +90,33 @@ export default function AdminSettingsPage() {
   };
 
   if (authStatus === "loading" || loading) {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        {Array.from({ length: 3 }).map((_, i) => (
-          <Card key={i}>
-            <CardContent className="p-6">
-              <div className="space-y-3">
-                <div className="h-5 w-32 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-                <div className="h-10 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    );
+    return <LoadingState label="Loading application settings..." rows={4} />;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Settings</h1>
-        <p className="text-sm text-neutral-500">Manage application settings</p>
+        <h1 className="text-xl font-medium tracking-tight">Settings</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Manage application settings</p>
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>General Settings</CardTitle>
+          <CardTitle className="text-base">General Settings</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Site Name</label>
+          <div className="space-y-1.5">
+            <Label htmlFor="site-name">Site Name</Label>
             <Input
+              id="site-name"
               value={settings.siteName}
               onChange={(e) => setSettings((prev) => ({ ...prev, siteName: e.target.value }))}
             />
           </div>
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Site Description</label>
+          <div className="space-y-1.5">
+            <Label htmlFor="site-desc">Site Description</Label>
             <Input
+              id="site-desc"
               value={settings.siteDescription}
               onChange={(e) => setSettings((prev) => ({ ...prev, siteDescription: e.target.value }))}
             />
@@ -133,7 +128,7 @@ export default function AdminSettingsPage() {
               disabled={saving === "siteName"}
               onClick={() =>
                 saveSetting("siteName", settings.siteName).then(() =>
-                  saveSetting("siteDescription", settings.siteDescription)
+                  saveSetting("siteDescription", settings.siteDescription),
                 )
               }
             >
@@ -145,35 +140,26 @@ export default function AdminSettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Registration</CardTitle>
+          <CardTitle className="text-base">Registration</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">Registration Open</span>
-            <button
-              role="switch"
-              aria-checked={settings.registrationOpen}
-              onClick={() => {
-                const next = !settings.registrationOpen;
+            <Label htmlFor="reg-open" className="cursor-pointer">
+              Registration Open
+            </Label>
+            <Switch
+              id="reg-open"
+              checked={settings.registrationOpen}
+              onCheckedChange={(next) => {
                 setSettings((prev) => ({ ...prev, registrationOpen: next }));
-                saveSetting("registrationOpen", next);
+                void saveSetting("registrationOpen", next);
               }}
-              className={`relative -m-2 p-2 inline-flex h-6 w-11 cursor-pointer items-center rounded-full transition-colors ${
-                settings.registrationOpen
-                  ? "bg-green-500"
-                  : "bg-neutral-300 dark:bg-neutral-700"
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                  settings.registrationOpen ? "translate-x-6" : "translate-x-1"
-                }`}
-              />
-            </button>
+            />
           </div>
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Default Subdomain Limit</label>
+          <div className="space-y-1.5">
+            <Label htmlFor="default-limit">Default Subdomain Limit</Label>
             <Input
+              id="default-limit"
               type="number"
               value={settings.defaultSubdomainLimit}
               onChange={(e) =>
@@ -184,9 +170,10 @@ export default function AdminSettingsPage() {
               }
             />
           </div>
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Max Subdomain Length</label>
+          <div className="space-y-1.5">
+            <Label htmlFor="max-len">Max Subdomain Length</Label>
             <Input
+              id="max-len"
               type="number"
               value={settings.maxSubdomainLength}
               onChange={(e) =>
@@ -203,8 +190,8 @@ export default function AdminSettingsPage() {
               size="sm"
               disabled={saving === "registration"}
               onClick={() => {
-                saveSetting("defaultSubdomainLimit", settings.defaultSubdomainLimit);
-                saveSetting("maxSubdomainLength", settings.maxSubdomainLength);
+                void saveSetting("defaultSubdomainLimit", settings.defaultSubdomainLimit);
+                void saveSetting("maxSubdomainLength", settings.maxSubdomainLength);
               }}
             >
               {saving === "registration" ? "Saving..." : "Save"}
@@ -215,36 +202,24 @@ export default function AdminSettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Cloudflare</CardTitle>
+          <CardTitle className="text-base">Cloudflare</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Cloudflare Email</label>
+          <div className="space-y-1.5">
+            <Label>Cloudflare Email</Label>
             <div className="flex items-center gap-2">
-              <Input
-                value={settings.cloudflareEmail}
-                readOnly
-                className="opacity-60"
-              />
-              {settings.cloudflareConfigured && (
-                <Badge variant="success">Configured</Badge>
-              )}
+              <Input value={settings.cloudflareEmail} readOnly className="opacity-60" />
+              {settings.cloudflareConfigured && <Badge variant="success">Configured</Badge>}
             </div>
           </div>
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Zone ID</label>
+          <div className="space-y-1.5">
+            <Label>Zone ID</Label>
             <div className="flex items-center gap-2">
-              <Input
-                value={settings.cloudflareZoneId}
-                readOnly
-                className="opacity-60 font-mono"
-              />
-              {settings.cloudflareConfigured && (
-                <Badge variant="success">Configured</Badge>
-              )}
+              <Input value={settings.cloudflareZoneId} readOnly className="font-mono opacity-60" />
+              {settings.cloudflareConfigured && <Badge variant="success">Configured</Badge>}
             </div>
           </div>
-          <p className="text-xs text-neutral-500">
+          <p className="text-xs text-muted-foreground">
             Cloudflare credentials are managed via environment variables and cannot be changed here.
           </p>
         </CardContent>
@@ -252,47 +227,38 @@ export default function AdminSettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Cashfree Payments</CardTitle>
+          <CardTitle className="text-base">Cashfree Payments</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">Payment Mode</span>
-            <button
-              role="switch"
-              aria-checked={settings.payment_mode === "prod"}
-              onClick={() => {
-                const next = settings.payment_mode === "test" ? "prod" : "test";
+            <Label htmlFor="pay-mode" className="cursor-pointer">
+              Production Payment Mode
+            </Label>
+            <Switch
+              id="pay-mode"
+              checked={settings.payment_mode === "prod"}
+              onCheckedChange={(prod) => {
+                const next = prod ? "prod" : "test";
                 setSettings((prev) => ({ ...prev, payment_mode: next }));
-                saveSetting("payment_mode", next);
+                void saveSetting("payment_mode", next);
               }}
-              className={`relative -m-2 p-2 inline-flex h-6 w-11 cursor-pointer items-center rounded-full transition-colors ${
-                settings.payment_mode === "prod"
-                  ? "bg-green-500"
-                  : "bg-neutral-300 dark:bg-neutral-700"
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                  settings.payment_mode === "prod" ? "translate-x-6" : "translate-x-1"
-                }`}
-              />
-            </button>
+            />
           </div>
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Live App ID</label>
+          <div className="space-y-1.5">
+            <Label>Live App ID</Label>
             <div className="flex items-center gap-2">
-              <Input value={settings.cashfreeAppId} readOnly className="opacity-60 font-mono" />
+              <Input value={settings.cashfreeAppId} readOnly className="font-mono opacity-60" />
               {settings.cashfreeConfigured && <Badge variant="success">Configured</Badge>}
             </div>
           </div>
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Test App ID</label>
+          <div className="space-y-1.5">
+            <Label>Test App ID</Label>
             <div className="flex items-center gap-2">
-              <Input value={settings.cashfreeAppIdTest} readOnly className="opacity-60 font-mono" />
+              <Input value={settings.cashfreeAppIdTest} readOnly className="font-mono opacity-60" />
               {settings.cashfreeTestConfigured && <Badge variant="success">Configured</Badge>}
             </div>
           </div>
-          <p className="text-xs text-neutral-500">
+          <p className="text-xs text-muted-foreground">
             Payment mode switches between test and production. Cashfree API keys are managed via environment variables.
           </p>
         </CardContent>
@@ -300,16 +266,14 @@ export default function AdminSettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Reserved Names</CardTitle>
+          <CardTitle className="text-base">Reserved Names</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="mb-4 text-sm text-neutral-500">
+          <p className="mb-4 text-sm text-muted-foreground">
             Manage reserved subdomain names that cannot be registered by users.
           </p>
-          <Link href="/admin/reserved">
-            <Button variant="outline" size="sm">
-              Manage Reserved Names
-            </Button>
+          <Link href="/admin/reserved" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            Manage Reserved Names
           </Link>
         </CardContent>
       </Card>

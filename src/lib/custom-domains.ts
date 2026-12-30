@@ -65,6 +65,17 @@ export async function addCustomDomain(
   if (existing) {
     return { success: false, error: "This domain is already registered" };
   }
+  if (subdomainId) {
+    const { data: ownedSub } = await supabase
+      .from("subdomains")
+      .select("id")
+      .eq("id", subdomainId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (!ownedSub) {
+      return { success: false, error: "Referenced subdomain not found" };
+    }
+  }
   const token = generateVerificationToken();
   const { data, error } = await supabase
     .from("custom_domains")

@@ -3,6 +3,8 @@ import { supabase } from "@/lib/supabase";
 import { notify } from "@/lib/notifications";
 import { requireAdmin } from "@/lib/admin-auth-guard";
 
+const VALID_PLANS = new Set(["BRONZE", "SILVER", "GOLD"]);
+
 export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -13,10 +15,40 @@ export async function PATCH(
   const { id } = await params;
   const body = await req.json();
 
+  if (id === auth.userId) {
+    return NextResponse.json(
+      { error: "Cannot modify your own admin status or ban state" },
+      { status: 400 },
+    );
+  }
+
+  const { data: targetUser } = await supabase
+    .from("users")
+    .select("id, role")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (!targetUser) {
+    return NextResponse.json({ error: "User not found" }, { status: 404 });
+  }
+
+  if (targetUser.role === "SUPER_ADMIN" && auth.role !== "SUPER_ADMIN") {
+    return NextResponse.json(
+      { error: "Only a Super Admin can modify a Super Admin account" },
+      { status: 403 },
+    );
+  }
+
   const updateData: Record<string, unknown> = {};
   if (typeof body.banned === "boolean") updateData.is_banned = body.banned;
   if (body.role === "USER" || body.role === "ADMIN") updateData.role = body.role;
-  if (typeof body.plan === "string") updateData.plan = body.plan;
+  if (typeof body.plan === "string") {
+    const normalizedPlan = body.plan.toUpperCase();
+    if (!VALID_PLANS.has(normalizedPlan)) {
+      return NextResponse.json({ error: "Invalid plan" }, { status: 400 });
+    }
+    updateData.plan = normalizedPlan;
+  }
 
   if (Object.keys(updateData).length === 0) {
     return NextResponse.json({ error: "No valid fields to update" }, { status: 400 });

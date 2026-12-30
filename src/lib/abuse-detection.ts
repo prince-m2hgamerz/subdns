@@ -143,7 +143,6 @@ export function scoreSubdomainName(
     signals.push({ name: "malicious_target", points: 25, detail: `DNS target IP is known malicious: ${targetIp}` });
   }
 
-  const targetParts = targetDomain.toLowerCase().split(".");
   for (const tld of SUSPICIOUS_TLDS) {
     if (targetDomain.toLowerCase().endsWith(tld)) {
       signals.push({ name: "suspicious_tld", points: 10, detail: `Target domain uses suspicious TLD: ${tld}` });

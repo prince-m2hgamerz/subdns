@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
@@ -73,35 +74,37 @@ const releases: Release[] = [
   },
 ];
 
-const tagStyles: Record<string, string> = {
-  stable: "text-green-600 border-green-600",
-  beta: "text-amber-600 border-amber-600",
-  deprecated: "text-red-600 border-red-600",
+const tagVariants: Record<Release["tag"], "success" | "warning" | "destructive"> = {
+  stable: "success",
+  beta: "warning",
+  deprecated: "destructive",
 };
 
 const changeStyles: Record<string, string> = {
-  feature: "text-blue-600",
-  fix: "text-green-600",
-  breaking: "text-red-600",
-  improvement: "text-neutral-600 dark:text-neutral-400",
+  feature: "text-info",
+  fix: "text-success",
+  breaking: "text-danger",
+  improvement: "text-muted-foreground",
 };
 
 export default function ChangelogPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Changelog</h1>
-        <p className="text-muted-foreground">Track API changes, new features fixes, and platform improvements.</p>
+        <h1 className="text-xl font-medium tracking-tight">Changelog</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Track API changes, new features, fixes, and platform improvements.
+        </p>
       </div>
 
       <div className="space-y-4">
         {releases.map((release) => (
           <Card key={release.version}>
-            <CardHeader className="pb-2">
-              <div className="flex items-center justify-between">
+            <CardHeader className="pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <CardTitle className="text-base font-mono">{release.version}</CardTitle>
-                  <Badge variant="outline" className={tagStyles[release.tag]}>{release.tag}</Badge>
+                  <CardTitle className="font-mono text-base">{release.version}</CardTitle>
+                  <Badge variant={tagVariants[release.tag]}>{release.tag}</Badge>
                 </div>
                 <CardDescription>{release.date}</CardDescription>
               </div>
@@ -116,7 +119,7 @@ export default function ChangelogPage() {
                       {change.type === "breaking" && "⚠"}
                       {change.type === "improvement" && "→"}
                     </span>
-                    <span className={change.type === "breaking" ? "text-red-700 dark:text-red-400" : "text-muted-foreground"}>
+                    <span className={change.type === "breaking" ? "text-danger" : "text-muted-foreground"}>
                       {change.text}
                     </span>
                   </li>
@@ -127,8 +130,12 @@ export default function ChangelogPage() {
         ))}
       </div>
 
-      <p className="text-xs text-muted-foreground text-center">
-        Subscribe to the <a href="#" className="text-primary underline underline-offset-4">release RSS feed</a> to get notified of new versions.
+      <p className="text-center text-xs text-muted-foreground">
+        Follow full platform updates on the{" "}
+        <Link href="/changelog" className="text-accent underline underline-offset-4">
+          public changelog
+        </Link>
+        .
       </p>
     </div>
   );

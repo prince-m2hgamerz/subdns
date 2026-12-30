@@ -58,13 +58,13 @@ export default function DeveloperExamples() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Code Examples</h1>
-        <p className="text-sm text-muted-foreground">Quick-start code snippets in popular languages</p>
+        <h1 className="text-xl font-medium tracking-tight">Code Examples</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Quick-start code snippets in popular languages.</p>
       </div>
 
       {codeExamples.map((example) => (
         <Card key={example.lang}>
-          <CardHeader className="flex flex-row items-center justify-between">
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
             <CardTitle>{example.lang}</CardTitle>
             <Button
               variant="ghost"
@@ -73,7 +73,7 @@ export default function DeveloperExamples() {
               onClick={() => copyCode(example.lang, example.code)}
             >
               {copiedSnippet === example.lang ? (
-                <Check className="h-4 w-4 text-green-500" />
+                <Check className="h-4 w-4 text-success" />
               ) : (
                 <Copy className="h-4 w-4" />
               )}
@@ -81,7 +81,9 @@ export default function DeveloperExamples() {
             </Button>
           </CardHeader>
           <CardContent>
-            <pre className="overflow-x-auto rounded-lg bg-muted p-4 text-sm font-mono">{example.code}</pre>
+            <pre className="overflow-x-auto rounded-xl bg-surface-subtle p-4 font-mono text-xs leading-relaxed sm:text-sm">
+              {example.code}
+            </pre>
           </CardContent>
         </Card>
       ))}

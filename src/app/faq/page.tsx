@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Script from "next/script";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
+import { safeJsonLd } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "FAQ — SubDNS",
@@ -17,7 +18,7 @@ const faqs = [
   },
   {
     q: "Is SubDNS really free?",
-    a: "Yes. Subdomain registration and DNS management through our Cloudflare integration are completely free. There are no hidden charges or trial periods.",
+    a: "Yes. Subdomain registration and DNS management through our Cloudflare integration are completely free on Bronze. There are no hidden charges or trial periods.",
   },
   {
     q: "How do I create a subdomain?",
@@ -25,11 +26,11 @@ const faqs = [
   },
   {
     q: "What DNS record types do you support?",
-    a: "We support A, AAAA, CNAME, TXT, MX, NS, and SRV records — covering everything from basic web hosting to advanced email and service configurations.",
+    a: "We support A, AAAA, CNAME, TXT, MX, NS, SRV, and CAA records — covering everything from basic web hosting to advanced email and service configurations.",
   },
   {
     q: "Can I use my own domain instead of a subdomain?",
-    a: "SubDNS focuses on providing free subdomains under subdns.m2hio.in. If you need a custom domain, we recommend pairing our DNS management tools with your own registered domain.",
+    a: "SubDNS focuses on providing free subdomains under m2hio.in, and also supports verifying custom domains from your dashboard.",
   },
   {
     q: "How does SubDNS work with Cloudflare?",
@@ -53,7 +54,7 @@ const faqs = [
   },
   {
     q: "Can I transfer my subdomain to another DNS provider?",
-    a: "Subdomains under subdns.m2hio.in are managed exclusively through Cloudflare. If you need portability, we recommend registering your own domain.",
+    a: "Subdomains under m2hio.in are managed through SubDNS and Cloudflare, or delegated via NS records. If you need full registrar portability, we recommend registering your own domain.",
   },
   {
     q: "How do I delete my account?",
@@ -61,31 +62,31 @@ const faqs = [
   },
   {
     q: "How many subdomains can I create?",
-    a: "Free accounts can create up to 25 subdomains. If you need more for team projects or staging environments, reach out to us about our Enterprise plan which offers higher limits and dedicated support.",
+    a: "Free Bronze accounts include up to 10 subdomains. Silver includes 50, Gold includes 250, and Enterprise offers custom limits.",
   },
   {
     q: "How long does DNS propagation take?",
-    a: "Because SubDNS runs on Cloudflare's edge network, DNS changes typically propagate globally within 30 to 60 seconds. We recommend setting TTL values as low as 120 seconds during active development and raising them to 3600 seconds once your configuration is stable.",
+    a: "Because SubDNS runs on Cloudflare's edge network, DNS changes typically propagate globally within 30 to 60 seconds. We recommend setting TTL values as low as 60–300 seconds during active development.",
   },
   {
     q: "Does SubDNS support DNSSEC?",
-    a: "Yes. DNSSEC adds a cryptographic layer of trust to your DNS records, protecting against spoofing and cache poisoning. You can enable DNSSEC from your subdomain settings page. Once enabled, Cloudflare automatically signs your zone and publishes the DS records.",
+    a: "Yes. DNSSEC adds a cryptographic layer of trust to your DNS records, protecting against spoofing and cache poisoning.",
   },
   {
     q: "Can I share subdomains with my team?",
-    a: "Subdomains are tied to your account, but you can delegate DNS management to team members by sharing your API keys or by setting up delegation NS records that point to your own authoritative nameservers. Enterprise accounts get dedicated team management features.",
+    a: "You can delegate DNS management using NS records or upgrade to Gold / Enterprise for team workspaces and dedicated controls.",
   },
   {
     q: "Are there rate limits on the API?",
-    a: "The free API tier allows 60 requests per minute per API key. This is sufficient for most automation and CI/CD workflows. Response headers include your current rate limit status. If you need higher limits, contact us about an upgraded plan.",
+    a: "API requests are rate limited to 60 requests per minute per API key, with rate limit headers included in responses.",
   },
   {
     q: "Do you monitor subdomains for abuse?",
-    a: "Yes. We scan subdomains daily for phishing, malware, and policy violations. Suspicious activity triggers an automated review, and confirmed violations result in immediate suspension. Legitimate users are notified before any action is taken.",
+    a: "Yes. We scan subdomains continuously for phishing, malware, and policy violations to protect users and domain reputation.",
   },
   {
     q: "Can I migrate my existing DNS records to SubDNS?",
-    a: "Yes. Your dashboard includes a bulk import tool that accepts BIND zone files and common DNS provider exports. After importing, update your subdomain's nameservers to Cloudflare and the migration is complete. Our support team can assist with complex migrations.",
+    a: "Yes. You can import records in bulk via the dashboard or CLI using JSON or BIND-style record exports.",
   },
 ];
 
@@ -104,32 +105,40 @@ const faqSchema = {
 
 export default function FAQPage() {
   return (
-    <>
+    <div className="flex min-h-screen flex-col bg-background text-foreground">
       <Script
         id="faq-schema"
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(faqSchema) }}
       />
-      <div className="flex min-h-screen flex-col">
       <Navbar />
-      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-16 sm:px-6 lg:px-8">
-        <h1 className="text-3xl font-bold">Frequently Asked Questions</h1>
-      <p className="mt-2 text-sm text-neutral-500">
-        Everything you need to know about SubDNS.
-      </p>
-      <div className="mt-8 space-y-8">
-        {faqs.map((faq, i) => (
-          <section key={i}>
-            <h2 className="text-lg font-semibold text-foreground">{faq.q}</h2>
-            <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">
-              {faq.a}
-            </p>
-          </section>
-        ))}
-      </div>
+      <main className="flex-1 pt-14">
+        <section className="section-pad">
+          <div className="container-marketing">
+            <div className="mx-auto max-w-3xl">
+              <h1 className="display-lg text-foreground">Frequently asked questions</h1>
+              <p className="mt-4 text-base text-muted-foreground sm:text-lg">
+                Everything you need to know about SubDNS.
+              </p>
+
+              <div className="mt-12 space-y-4">
+                {faqs.map((faq) => (
+                  <section
+                    key={faq.q}
+                    className="rounded-2xl border border-border bg-surface p-6"
+                  >
+                    <h2 className="text-base font-medium text-foreground">{faq.q}</h2>
+                    <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                      {faq.a}
+                    </p>
+                  </section>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
       <Footer />
     </div>
-    </>
   );
 }

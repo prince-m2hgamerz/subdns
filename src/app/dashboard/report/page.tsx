@@ -5,7 +5,9 @@ import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { LoadingState } from "@/components/ui/state";
 import { Bug, CheckCircle } from "lucide-react";
 
 const reportTypes = [
@@ -16,7 +18,7 @@ const reportTypes = [
 ];
 
 export default function ReportPage() {
-  const { data: session, status: authStatus } = useSession();
+  const { status: authStatus } = useSession();
 
   const [form, setForm] = useState({ type: "ISSUE", subject: "", description: "" });
   const [submitting, setSubmitting] = useState(false);
@@ -26,16 +28,7 @@ export default function ReportPage() {
   if (authStatus === "unauthenticated") redirect("/auth/login");
 
   if (authStatus === "loading") {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-48 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-        <Card>
-          <CardContent className="p-6">
-            <div className="h-64 animate-pulse rounded bg-neutral-100 dark:bg-neutral-900" />
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <LoadingState label="Loading report form..." rows={4} />;
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -56,8 +49,8 @@ export default function ReportPage() {
       }
 
       setDone(true);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to submit report");
     } finally {
       setSubmitting(false);
     }
@@ -65,15 +58,24 @@ export default function ReportPage() {
 
   if (done) {
     return (
-      <Card className="text-center">
+      <Card className="mx-auto max-w-lg text-center">
         <CardContent className="pt-10 pb-8">
-          <CheckCircle className="mx-auto mb-4 h-12 w-12 text-green-500" />
-          <h2 className="text-xl font-semibold">Report Submitted</h2>
-          <p className="mt-2 text-sm text-neutral-500">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-success-muted text-success">
+            <CheckCircle className="h-6 w-6" />
+          </div>
+          <h2 className="text-xl font-medium text-foreground">Report submitted</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
             Thank you for your feedback. Our team will review it.
           </p>
-          <Button className="mt-6" onClick={() => { setDone(false); setForm({ type: "ISSUE", subject: "", description: "" }); }}>
-            Submit Another
+          <Button
+            variant="primary"
+            className="mt-6"
+            onClick={() => {
+              setDone(false);
+              setForm({ type: "ISSUE", subject: "", description: "" });
+            }}
+          >
+            Submit another
           </Button>
         </CardContent>
       </Card>
@@ -81,42 +83,44 @@ export default function ReportPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-2xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Report an Issue</h1>
-        <p className="text-sm text-neutral-500">
+        <h1 className="text-xl font-medium tracking-tight text-foreground">Report an Issue</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
           Found a bug or have a suggestion? Let us know.
         </p>
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Bug className="h-5 w-5" />
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Bug className="h-4 w-4" />
             New Report
           </CardTitle>
-          <CardDescription>
-            Describe the issue or feature request in detail.
-          </CardDescription>
+          <CardDescription>Describe the issue or feature request in detail.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
-              <label className="text-sm font-medium">Type</label>
+              <Label htmlFor="report-type">Type</Label>
               <select
-                className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                id="report-type"
+                className="flex h-10 w-full rounded-xl border border-border-strong bg-input px-3.5 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 value={form.type}
                 onChange={(e) => setForm({ ...form, type: e.target.value })}
               >
                 {reportTypes.map((t) => (
-                  <option key={t.value} value={t.value}>{t.label}</option>
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
                 ))}
               </select>
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium">Subject</label>
+              <Label htmlFor="report-subject">Subject</Label>
               <Input
+                id="report-subject"
                 required
                 placeholder="Brief summary of the issue"
                 value={form.subject}
@@ -125,22 +129,23 @@ export default function ReportPage() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium">Description</label>
+              <Label htmlFor="report-desc">Description</Label>
               <textarea
+                id="report-desc"
                 required
                 rows={6}
                 placeholder="Describe the issue in detail, including steps to reproduce if applicable..."
-                className="flex w-full rounded-lg border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex w-full rounded-xl border border-border-strong bg-input px-3.5 py-2.5 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
               />
             </div>
 
             {error && (
-              <p className="text-sm text-red-500">{error}</p>
+              <p className="rounded-xl bg-danger-muted px-3.5 py-2 text-sm text-danger">{error}</p>
             )}
 
-            <Button type="submit" disabled={submitting}>
+            <Button type="submit" variant="primary" disabled={submitting}>
               {submitting ? "Submitting..." : "Submit Report"}
             </Button>
           </form>

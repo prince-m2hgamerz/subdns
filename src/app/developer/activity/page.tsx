@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Loader2, Activity } from "lucide-react";
+import { LoadingState, EmptyState } from "@/components/ui/state";
+import { Activity } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 
 interface ActivityItem {
@@ -18,22 +19,21 @@ export default function DeveloperActivity() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const fetchActivity = async () => {
+      const res = await fetch("/api/activity?limit=50");
+      if (res.ok) {
+        const data = await res.json();
+        setActivities(data.activities ?? []);
+      }
+    };
     fetchActivity().finally(() => setLoading(false));
   }, []);
-
-  const fetchActivity = async () => {
-    const res = await fetch("/api/activity?limit=50");
-    if (res.ok) {
-      const data = await res.json();
-      setActivities(data.activities ?? []);
-    }
-  };
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Activity Logs</h1>
-        <p className="text-sm text-muted-foreground">Recent API requests and account activity</p>
+        <h1 className="text-xl font-medium tracking-tight">Activity Logs</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Recent API requests and account activity.</p>
       </div>
 
       <Card>
@@ -43,29 +43,27 @@ export default function DeveloperActivity() {
         </CardHeader>
         <CardContent>
           {loading ? (
-            <div className="flex justify-center py-12">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-            </div>
+            <LoadingState label="Loading activity..." rows={4} />
           ) : activities.length === 0 ? (
-            <div className="py-12 text-center">
-              <Activity className="mx-auto h-8 w-8 text-muted-foreground mb-2" />
-              <p className="text-sm text-muted-foreground">No activity recorded yet.</p>
-            </div>
+            <EmptyState
+              icon={Activity}
+              title="No activity recorded yet"
+              description="API and account events will appear here."
+            />
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {activities.map((a) => (
-                <div key={a.id} className="flex items-start justify-between rounded-lg border px-4 py-3">
+                <div
+                  key={a.id}
+                  className="flex items-start justify-between gap-4 rounded-xl border border-border bg-surface-subtle/40 px-4 py-3"
+                >
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium">{a.action}</p>
-                    {a.details && (
-                      <p className="text-xs text-muted-foreground truncate">{a.details}</p>
-                    )}
+                    {a.details && <p className="truncate text-xs text-muted-foreground">{a.details}</p>}
                   </div>
-                  <div className="shrink-0 text-right ml-4">
+                  <div className="shrink-0 text-right">
                     <p className="text-xs text-muted-foreground">{formatDate(a.createdAt)}</p>
-                    {a.ipAddress && (
-                      <p className="text-[10px] text-muted-foreground">{a.ipAddress}</p>
-                    )}
+                    {a.ipAddress && <p className="font-mono text-[11px] text-muted-foreground">{a.ipAddress}</p>}
                   </div>
                 </div>
               ))}

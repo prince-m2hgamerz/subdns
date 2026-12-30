@@ -2,9 +2,11 @@
 
 import { useState, useEffect } from "react";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Loader2, AlertCircle } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import type { InvoiceData } from "@/types/invoice";
+import { Button } from "@/components/ui/button";
+import { ErrorState, LoadingState } from "@/components/ui/state";
 import {
   InvoiceLayout,
   InvoiceHeader,
@@ -46,35 +48,37 @@ export default function InvoiceDetailPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      <div className="mx-auto max-w-4xl">
+        <LoadingState label="Loading invoice..." rows={5} />
       </div>
     );
   }
 
   if (error || !invoice) {
     return (
-      <div className="mx-auto max-w-lg space-y-4 py-16 text-center">
-        <AlertCircle className="mx-auto h-10 w-10 text-destructive" />
-        <h2 className="text-lg font-semibold">Invoice not found</h2>
-        <p className="text-sm text-muted-foreground">{error || "This invoice does not exist."}</p>
-        <Link
-          href="/dashboard/billing"
-          className="inline-flex items-center gap-1 text-sm text-primary hover:underline"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to billing
-        </Link>
+      <div className="mx-auto max-w-lg py-10">
+        <ErrorState
+          title="Invoice not found"
+          description={error || "This invoice does not exist."}
+          action={
+            <Link href="/dashboard/billing">
+              <Button variant="secondary" size="sm">
+                <ArrowLeft className="h-4 w-4" />
+                Back to billing
+              </Button>
+            </Link>
+          }
+        />
       </div>
     );
   }
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <div className="flex items-center justify-between print:hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
         <Link
           href="/dashboard/billing"
-          className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to billing
@@ -91,14 +95,8 @@ export default function InvoiceDetailPage() {
         />
 
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 print:gap-8">
-          <InvoiceCompanyInfo
-            name="M2H Web Solution"
-            email="support@m2hio.in"
-          />
-          <InvoiceBillingInfo
-            name={invoice.customer.name}
-            email={invoice.customer.email}
-          />
+          <InvoiceCompanyInfo name="M2H Web Solution" email="support@m2hio.in" />
+          <InvoiceBillingInfo name={invoice.customer.name} email={invoice.customer.email} />
         </div>
 
         <InvoiceTable items={invoice.items} />

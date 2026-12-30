@@ -53,12 +53,12 @@ export function TerminalDemo() {
   return (
     <section className="relative py-16 sm:py-24">
       <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
-        <div className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-          <div className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
+        <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+          <div className="flex items-center gap-2 border-b border-border bg-surface px-4 py-3">
             <div className="flex gap-1.5">
-              <div className="h-3 w-3 rounded-full bg-red-500/80" />
-              <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
-              <div className="h-3 w-3 rounded-full bg-green-500/80" />
+              <div className="h-3 w-3 rounded-full bg-danger/70" />
+              <div className="h-3 w-3 rounded-full bg-warning/70" />
+              <div className="h-3 w-3 rounded-full bg-success/70" />
             </div>
             <div className="ml-3 flex items-center gap-2 text-xs text-muted-foreground">
               <Terminal className="h-3.5 w-3.5" />

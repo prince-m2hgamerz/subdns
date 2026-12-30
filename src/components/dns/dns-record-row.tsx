@@ -12,15 +12,15 @@ import type { DnsRecord } from "./types";
 
 const PROXIABLE = ["A", "AAAA", "CNAME"];
 
-const typeColors: Record<string, string> = {
-  A: "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300",
-  AAAA: "bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300",
-  CNAME: "bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300",
-  TXT: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-  MX: "bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300",
-  SRV: "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
-  CAA: "bg-cyan-100 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300",
-  NS: "bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300",
+const typeBadgeClass: Record<string, string> = {
+  A: "bg-info-muted text-info",
+  AAAA: "bg-info-muted text-info",
+  CNAME: "bg-success-muted text-success",
+  TXT: "bg-warning-muted text-warning",
+  MX: "bg-secondary text-foreground",
+  SRV: "bg-danger-muted text-danger",
+  CAA: "bg-accent-muted text-accent",
+  NS: "bg-warning-muted text-warning",
 };
 
 export function DnsRecordRow({
@@ -113,22 +113,26 @@ export function DnsRecordRow({
 
   return (
     <TooltipProvider>
-      <div className="group flex flex-col gap-2 border-b border-border/50 px-6 py-4 transition-colors hover:bg-muted/30 last:border-0 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-3 sm:items-center sm:flex-1 sm:min-w-0">
+      <div className="group flex flex-col gap-2 border-b border-border px-5 py-3.5 transition-colors hover:bg-surface last:border-0 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3 sm:flex-1 sm:min-w-0 sm:items-center">
           <Checkbox
             checked={selected}
             onCheckedChange={() => onToggleSelect(record.id)}
             aria-label={`Select ${record.name || record.type} record`}
           />
-          <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2 sm:min-w-0">
-            <div className="flex items-center gap-2 shrink-0">
-              <Badge className={`font-mono text-[10px] px-2 py-0.5 ${typeColors[record.type] || ""}`} variant="default">
+          <div className="flex flex-col gap-1 sm:min-w-0 sm:flex-row sm:items-center sm:gap-2.5">
+            <div className="flex shrink-0 items-center gap-2">
+              <Badge className={`font-mono text-[11px] px-2 py-0.5 ${typeBadgeClass[record.type] || ""}`} variant="default">
                 {record.type}
               </Badge>
               {isProxiable && (
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Badge variant={record.proxied ? "default" : "outline"} className={`font-mono text-[10px] px-1.5 py-0 cursor-pointer ${record.proxied ? "" : "opacity-60"}`} onClick={handleProxyToggle}>
+                    <Badge
+                      variant={record.proxied ? "primary" : "outline"}
+                      className="cursor-pointer font-mono text-[11px] px-2 py-0.5"
+                      onClick={handleProxyToggle}
+                    >
                       {toggling ? "..." : record.proxied ? "Proxied" : "DNS only"}
                     </Badge>
                   </TooltipTrigger>
@@ -138,23 +142,23 @@ export function DnsRecordRow({
                 </Tooltip>
               )}
             </div>
-            <div className="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2 sm:min-w-0">
+            <div className="flex flex-col gap-0.5 sm:min-w-0 sm:flex-row sm:items-center sm:gap-2">
               {record.name && (
                 <span className="text-sm font-medium text-foreground">{record.name}</span>
               )}
-              <span className="hidden sm:inline text-muted-foreground shrink-0">→</span>
-              <span className="font-mono text-sm text-muted-foreground break-all">{displayValue}</span>
+              <span className="hidden shrink-0 text-subtle-foreground sm:inline">→</span>
+              <span className="break-all font-mono text-xs text-muted-foreground sm:text-sm">{displayValue}</span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0 self-end sm:self-auto">
-          <span className="mr-1 text-xs tabular-nums text-muted-foreground">{record.ttl || "Auto"}s</span>
+        <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-auto">
+          <span className="mr-1.5 text-xs tabular-nums text-subtle-foreground">{record.ttl || "Auto"}s</span>
 
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={doCopy}>
-                {copied ? <Check className="h-4 w-4 text-green-500" /> : <Copy className="h-4 w-4" />}
+              <Button variant="outline" size="icon-sm" onClick={doCopy} aria-label="Copy value">
+                {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">{copied ? "Copied!" : "Copy value"}</TooltipContent>
@@ -162,8 +166,8 @@ export function DnsRecordRow({
 
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={checkPropagation} disabled={propagating}>
-                <RefreshCw className={`h-4 w-4 ${propagating ? "animate-spin" : ""}`} />
+              <Button variant="outline" size="icon-sm" onClick={checkPropagation} disabled={propagating} aria-label="Check propagation">
+                <RefreshCw className={`h-3.5 w-3.5 ${propagating ? "animate-spin" : ""}`} />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">Check propagation</TooltipContent>
@@ -171,7 +175,7 @@ export function DnsRecordRow({
 
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 gap-1 px-2 text-xs" onClick={() => setEditing(true)}>
+              <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
                 Edit
               </Button>
             </TooltipTrigger>
@@ -180,8 +184,8 @@ export function DnsRecordRow({
 
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:bg-destructive/10" onClick={doDelete}>
-                <Trash2 className="h-4 w-4" />
+              <Button variant="outline" size="icon-sm" className="border-danger/30 text-danger hover:bg-danger-muted hover:text-danger" onClick={doDelete} aria-label="Delete record">
+                <Trash2 className="h-3.5 w-3.5" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">Delete record</TooltipContent>
@@ -190,23 +194,23 @@ export function DnsRecordRow({
       </div>
 
       {(propagating || propResult || propError) && (
-        <div className="flex items-center gap-2 border-b border-border/50 bg-muted/20 px-6 py-2">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-5 py-2">
           {propagating && <RefreshCw className="h-3 w-3 animate-spin text-muted-foreground" />}
           {propagating && <p className="text-xs text-muted-foreground">Checking propagation...</p>}
           {propResult && (
             <>
-              <span className={`text-xs font-medium ${propResult.resolved ? "text-green-500" : "text-amber-500"}`}>
+              <span className={`text-xs font-medium ${propResult.resolved ? "text-success" : "text-warning"}`}>
                 {propResult.resolved ? "Resolved" : "Not resolved"}
               </span>
               {propResult.ips.length > 0 && (
-                <span className="text-xs text-muted-foreground font-mono">{propResult.ips.join(", ")}</span>
+                <span className="font-mono text-xs text-muted-foreground">{propResult.ips.join(", ")}</span>
               )}
-              <span className="text-xs text-muted-foreground">
+              <span className="text-xs text-subtle-foreground">
                 {propResult.cloudflare ? "(via Cloudflare)" : "(direct)"}
               </span>
             </>
           )}
-          {propError && <p className="text-xs text-destructive">{propError}</p>}
+          {propError && <p className="text-xs text-danger">{propError}</p>}
         </div>
       )}
 

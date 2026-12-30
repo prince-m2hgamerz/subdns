@@ -28,8 +28,8 @@ export async function executeTool(
       default:
         return { success: false, data: null, error: `Unknown tool: ${toolName}` };
     }
-  } catch (err: any) {
-    return { success: false, data: null, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: null, error: err instanceof Error ? err.message : "Execution error" };
   }
 }
 

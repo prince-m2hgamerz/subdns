@@ -1,36 +1,36 @@
 "use client";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Logo } from "@/components/logo";
 import { Mail } from "lucide-react";
 import Link from "next/link";
-import { LiquidChrome } from "@/components/ui/liquid-chrome";
 
 export default function VerifyPage() {
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
-      <LiquidChrome baseColor={[0.05, 0.08, 0.12]} speed={0.5} amplitude={0.35} className="pointer-events-none absolute inset-0 opacity-30" />
-      <Card className="w-full max-w-md">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-surface px-4 py-12">
+      <div className="mb-6">
+        <Logo />
+      </div>
+      <Card className="w-full max-w-md rounded-3xl border border-border bg-card shadow-sm">
         <CardHeader className="text-center">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-900">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-surface text-foreground border border-border">
             <Mail className="h-6 w-6" />
           </div>
-          <CardTitle>Check your email</CardTitle>
+          <CardTitle className="text-2xl font-medium">Check your email</CardTitle>
           <CardDescription>
-            A verification link has been sent to your email address. Click the
-            link to activate your account.
+            A verification link has been sent to your email address. Click the link to activate your account.
           </CardDescription>
         </CardHeader>
-        <CardContent className="text-center">
-          <p className="mb-4 text-sm text-neutral-500">
-            Did not receive the email? Check your spam folder or try{" "}
-            <Link
-              href="/auth/login"
-              className="text-neutral-900 underline dark:text-white"
-            >
-              signing in
-            </Link>{" "}
-            again to resend.
+        <CardContent className="space-y-4 text-center">
+          <p className="text-sm text-muted-foreground">
+            Did not receive the email? Check your spam folder or try signing in again to resend.
           </p>
+          <Link href="/auth/login" className="block">
+            <Button variant="secondary" size="lg" className="w-full">
+              Back to sign in
+            </Button>
+          </Link>
         </CardContent>
       </Card>
     </div>

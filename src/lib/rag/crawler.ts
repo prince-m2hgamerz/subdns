@@ -139,8 +139,8 @@ export async function crawlKnowledge(): Promise<{ count: number; error?: string 
     }
 
     return { count: expandedChunks.length };
-  } catch (err: any) {
-    return { count: 0, error: err.message };
+  } catch (err: unknown) {
+    return { count: 0, error: err instanceof Error ? err.message : "Indexing error" };
   }
 }
 
