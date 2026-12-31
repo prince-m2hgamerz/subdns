@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Redis } from "@upstash/redis";
+import { applyRateLimit, getTrustedClientIp } from "@/lib/rate-limit";
 
 const RAW_ALLOWED_ORIGINS = [
   process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
@@ -25,6 +25,7 @@ const CSRF_EXEMPT_PREFIXES = [
   "/api/ddns/",
   "/api/nic/",
   "/api/payment/webhook",
+  "/api/cron/",
   "/api/auth/callback/",
   "/api/auth/signin",
   "/api/auth/signout",
@@ -54,20 +55,55 @@ function isValidOrigin(req: NextRequest): boolean {
   }
 }
 
+const isProd = process.env.NODE_ENV === "production";
+
 const CSP_DIRECTIVES = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-eval' 'unsafe-inline' https://sdk.cashfree.com https://*.cashfree.com https://pagead2.googlesyndication.com https://*.cloudflare.com https://challenges.cloudflare.com https://va.vercel-scripts.com https://vercel.live https://ep2.adtrafficquality.google https://*.google",
+  [
+    "script-src 'self' 'unsafe-inline'",
+    !isProd ? "'unsafe-eval'" : "",
+    "https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com",
+    "https://challenges.cloudflare.com https://static.cloudflareinsights.com",
+    "https://pagead2.googlesyndication.com https://ep2.adtrafficquality.google",
+    "https://va.vercel-scripts.com",
+    !isProd ? "https://vercel.live" : "",
+  ]
+    .filter(Boolean)
+    .join(" "),
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "img-src 'self' blob: data: https:",
   "font-src 'self' https://fonts.gstatic.com",
-  "connect-src 'self' https://*.upstash.io https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://*.cashfree.com https://*.cloudflare.com https://vercel.live wss://*.vercel.live https://*.google.com https://*.doubleclick.net https://ep2.adtrafficquality.google https://*.google https://*.g.doubleclick.net",
-  "frame-src https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://*.cashfree.com https://challenges.cloudflare.com https://vercel.live https://googleads.g.doubleclick.net https://*.google.com https://*.google",
-  "child-src 'self' https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://*.cashfree.com https://challenges.cloudflare.com https://vercel.live https://*.google.com",
+  [
+    "connect-src 'self'",
+    "https://*.upstash.io",
+    "https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com",
+    "https://challenges.cloudflare.com",
+    "https://ep2.adtrafficquality.google https://pagead2.googlesyndication.com",
+    !isProd ? "https://vercel.live wss://*.vercel.live" : "",
+  ]
+    .filter(Boolean)
+    .join(" "),
+  [
+    "frame-src",
+    "https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com",
+    "https://challenges.cloudflare.com https://googleads.g.doubleclick.net",
+    !isProd ? "https://vercel.live" : "",
+  ]
+    .filter(Boolean)
+    .join(" "),
+  [
+    "child-src 'self'",
+    "https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com",
+    "https://challenges.cloudflare.com",
+    !isProd ? "https://vercel.live" : "",
+  ]
+    .filter(Boolean)
+    .join(" "),
   "object-src 'none'",
   "frame-ancestors 'none'",
   "base-uri 'self'",
-  "form-action 'self' https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://*.cashfree.com",
-  ...(process.env.NODE_ENV === "production" ? ["upgrade-insecure-requests"] : []),
+  "form-action 'self' https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com",
+  ...(isProd ? ["upgrade-insecure-requests"] : []),
 ];
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -82,17 +118,6 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   "Content-Security-Policy": CSP_DIRECTIVES.join("; "),
 };
-
-const redisUrl = process.env.REDIS_URL;
-const redisToken = process.env.REDIS_TOKEN;
-
-function getClientIp(req: NextRequest): string {
-  return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    "127.0.0.1"
-  );
-}
 
 export async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
@@ -110,27 +135,23 @@ export async function proxy(req: NextRequest) {
     return NextResponse.json({ error: "CSRF validation failed" }, { status: 403 });
   }
 
-  if (redisUrl && redisToken) {
-    try {
-      const redis = new Redis({ url: redisUrl, token: redisToken });
-      const ip = getClientIp(req);
-      const isAuthWrite =
-        path.startsWith("/api/auth/") && STATE_CHANGING_METHODS.has(req.method);
-      const bucket = isAuthWrite ? `ratelimit:auth:${ip}` : `ratelimit:${ip}`;
-      const limit = isAuthWrite ? 20 : 60;
+  if (path.startsWith("/api/")) {
+    const ip = getTrustedClientIp(req.headers);
+    const isAuthWrite =
+      path.startsWith("/api/auth/") && STATE_CHANGING_METHODS.has(req.method);
+    const isWebhookOrCron =
+      path === "/api/payment/webhook" || path.startsWith("/api/cron/");
 
-      const count = await redis.incr(bucket);
-      if (count === 1) {
-        await redis.expire(bucket, 60);
-      }
-      if (count > limit) {
+    if (!isWebhookOrCron) {
+      const limit = isAuthWrite ? 20 : 60;
+      const scope = isAuthWrite ? "proxy-auth" : "proxy-api";
+      const rl = await applyRateLimit(req, scope, limit, 60, ip);
+      if (!rl.allowed) {
         return new NextResponse(JSON.stringify({ error: "Too Many Requests" }), {
           status: 429,
-          headers: { "Content-Type": "application/json", "Retry-After": "60" },
+          headers: { "Content-Type": "application/json", ...rl.headers },
         });
       }
-    } catch {
-      // Rate limiting unavailable if Redis unreachable
     }
   }
 

@@ -223,6 +223,15 @@ export async function activateSubscriptionOrder(
     .maybeSingle();
 
   if (!sub) return { activated: false, plan: "BRONZE" };
+  if (
+    paidAmount !== undefined &&
+    paidAmount !== null &&
+    Number.isFinite(Number(paidAmount)) &&
+    Number(sub.order_amount ?? 0) > 0 &&
+    Number(paidAmount) < Number(sub.order_amount)
+  ) {
+    return { activated: false, plan: "BRONZE", userId: sub.user_id };
+  }
   if (sub.status === "ACTIVE") {
     const existingExp = getSubscriptionExpiry(sub as Subscription);
     return {

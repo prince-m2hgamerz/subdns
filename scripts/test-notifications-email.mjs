@@ -361,7 +361,7 @@ async function main() {
 
     // 3e) Verify Cashfree CSP rules & Docs unique heading IDs & Unified Plan Pricing
     const proxySrc = fs.readFileSync(path.join(ROOT, "src", "proxy.ts"), "utf-8");
-    assert.ok(proxySrc.includes("frame-src https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com"));
+    assert.ok(proxySrc.includes('"frame-src"') && proxySrc.includes("https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com"));
     assert.ok(proxySrc.includes("form-action 'self' https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com"));
     assert.ok(fs.existsSync(path.join(ROOT, "public", "brand", "subdns-logo.png")));
 

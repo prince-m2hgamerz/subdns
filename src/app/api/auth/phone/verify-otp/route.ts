@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getCached, invalidateCache, setCache } from "@/lib/redis";
 import { supabase } from "@/lib/supabase";
+import { applyRateLimit } from "@/lib/rate-limit";
 
 const MAX_OTP_ATTEMPTS = 5;
 
@@ -14,6 +15,14 @@ function safeOtpMatch(expected: string, provided: string): boolean {
 
 export async function POST(request: Request) {
   try {
+    const ipLimit = await applyRateLimit(request, "phone-verify-otp-ip", 20, 600);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        { error: "Too many verification attempts. Try again later." },
+        { status: 429, headers: ipLimit.headers },
+      );
+    }
+
     const body = (await request.json().catch(() => null)) as
       | { phone?: unknown; otp?: unknown }
       | null;

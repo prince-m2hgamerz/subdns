@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isIP } from "node:net";
 import { supabase } from "@/lib/supabase";
 import {
   listDnsRecords,
@@ -6,14 +7,19 @@ import {
   createDnsRecord,
 } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
+import { applyRateLimit, getTrustedClientIp } from "@/lib/rate-limit";
 
 function detectIp(req: NextRequest, myip?: string): string | null {
-  if (myip && myip !== "AUTO") return myip;
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  const realIp = req.headers.get("x-real-ip");
-  if (realIp) return realIp;
-  return null;
+  if (myip && myip !== "AUTO") return myip.trim();
+  const trusted = getTrustedClientIp(req.headers);
+  return trusted || null;
+}
+
+function isValidIpForType(ip: string, type: string): boolean {
+  const family = isIP(ip);
+  if (type === "A") return family === 4;
+  if (type === "AAAA") return family === 6;
+  return false;
 }
 
 function parseBasicAuth(header: string): string | null {
@@ -99,6 +105,11 @@ export async function GET(req: NextRequest) {
     return ddnsResponse(error || "badauth", 401);
   }
 
+  const rl = await applyRateLimit(req, "ddns-update", 30, 60, userId);
+  if (!rl.allowed) {
+    return ddnsResponse("abuse", 429);
+  }
+
   const url = new URL(req.url);
   const hostname = url.searchParams.get("hostname") || "";
   const myip = url.searchParams.get("myip") || undefined;
@@ -139,8 +150,8 @@ export async function GET(req: NextRequest) {
   const zoneId = rootDomain?.zone_id || undefined;
 
   const ip = detectIp(req, myip);
-  if (!ip) {
-    return ddnsResponse("911", 500);
+  if (!ip || !isValidIpForType(ip, type)) {
+    return ddnsResponse(myip && myip !== "AUTO" ? "badparam" : "911", 400);
   }
 
   try {
@@ -217,6 +228,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: error || "badauth" }, { status: 401 });
   }
 
+  const rl = await applyRateLimit(req, "ddns-update", 30, 60, userId);
+  if (!rl.allowed) {
+    return NextResponse.json({ error: "abuse" }, { status: 429, headers: rl.headers });
+  }
+
   let body: { hostname?: string; myip?: string; type?: string };
   try {
     body = await req.json();
@@ -262,8 +278,8 @@ export async function POST(req: NextRequest) {
   const zoneId = rootDomain?.zone_id || undefined;
 
   const ip = detectIp(req, myip);
-  if (!ip) {
-    return NextResponse.json({ error: "could not detect IP" }, { status: 400 });
+  if (!ip || !isValidIpForType(ip, type)) {
+    return NextResponse.json({ error: `Invalid IP address for ${type} record` }, { status: 400 });
   }
 
   try {

@@ -27,9 +27,7 @@ export async function POST(
   }
 
   const isAdmin = actor?.role === "ADMIN" || actor?.role === "SUPER_ADMIN";
-  const isOwner =
-    ticket.user_id === userId ||
-    (Boolean(actor?.email) && ticket.contact_email === actor?.email);
+  const isOwner = Boolean(ticket.user_id && ticket.user_id === userId);
 
   if (!isAdmin && !isOwner) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });

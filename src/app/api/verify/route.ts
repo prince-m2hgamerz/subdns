@@ -71,8 +71,11 @@ export async function GET(req: NextRequest) {
       process.env.CLOUDFLARE_API_TOKEN,
       process.env.NEXTAUTH_SECRET,
       process.env.SUPABASE_SERVICE_ROLE,
-      "subdns-default-key",
     ].filter((k): k is string => Boolean(k));
+
+    if (candidateKeys.length === 0) {
+      return NextResponse.json({ error: "Verification service misconfigured" }, { status: 503 });
+    }
 
     let valid = false;
     for (const keySecret of candidateKeys) {

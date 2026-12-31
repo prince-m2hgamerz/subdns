@@ -1,9 +1,18 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { supabase } from "@/lib/supabase";
+import { applyRateLimit } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
   try {
+    const ipLimit = await applyRateLimit(request, "auth-reset-confirm-ip", 15, 900);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        { error: "Too many attempts. Please try again later." },
+        { status: 429, headers: ipLimit.headers },
+      );
+    }
+
     const body = (await request.json().catch(() => null)) as
       | { token?: unknown; password?: unknown }
       | null;
@@ -24,30 +33,39 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data: resetToken } = await supabase
+    // Atomically claim an unused token so concurrent requests cannot reuse it
+    const { data: claimedToken } = await supabase
       .from("password_reset_tokens")
-      .select("*, users!inner(id, email)")
+      .update({ used: true })
       .eq("token", token)
+      .eq("used", false)
+      .select("user_id, expires_at")
       .maybeSingle();
 
-    if (!resetToken) {
+    if (!claimedToken) {
       return NextResponse.json(
-        { error: "Invalid or expired reset token" },
+        { error: "Invalid or already used reset token" },
         { status: 400 },
       );
     }
 
-    if (resetToken.used) {
-      return NextResponse.json(
-        { error: "This reset link has already been used" },
-        { status: 400 },
-      );
-    }
-
-    if (new Date(resetToken.expires_at) < new Date()) {
+    if (new Date(claimedToken.expires_at) < new Date()) {
       return NextResponse.json(
         { error: "This reset link has expired" },
         { status: 400 },
+      );
+    }
+
+    const { data: user } = await supabase
+      .from("users")
+      .select("id, is_banned")
+      .eq("id", claimedToken.user_id)
+      .maybeSingle();
+
+    if (!user || user.is_banned) {
+      return NextResponse.json(
+        { error: "Account unavailable" },
+        { status: 403 },
       );
     }
 
@@ -56,12 +74,7 @@ export async function POST(request: Request) {
     await supabase
       .from("users")
       .update({ password: hashedPassword })
-      .eq("id", resetToken.user_id);
-
-    await supabase
-      .from("password_reset_tokens")
-      .update({ used: true })
-      .eq("token", token);
+      .eq("id", claimedToken.user_id);
 
     return NextResponse.json({ message: "Password reset successfully" });
   } catch (err) {

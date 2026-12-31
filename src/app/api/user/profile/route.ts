@@ -33,14 +33,15 @@ export async function PATCH(req: NextRequest) {
       .single();
 
     if (user && isPlaceholderEmail(user.email)) {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || isPlaceholderEmail(normalizedEmail)) {
         return NextResponse.json({ error: "Invalid email format" }, { status: 400 });
       }
 
       const { data: existing } = await supabase
         .from("users")
         .select("id")
-        .eq("email", email)
+        .eq("email", normalizedEmail)
         .neq("id", userId)
         .maybeSingle();
 
@@ -48,7 +49,7 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: "Email already in use" }, { status: 409 });
       }
 
-      updateData.email = email;
+      updateData.email = normalizedEmail;
     }
   }
 

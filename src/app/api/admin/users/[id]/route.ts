@@ -37,6 +37,17 @@ export async function PATCH(
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
+  if (
+    (targetUser.role === "SUPER_ADMIN" || targetUser.role === "ADMIN") &&
+    auth.role !== "SUPER_ADMIN" &&
+    touchesRoleOrBan
+  ) {
+    return NextResponse.json(
+      { error: "Only a Super Admin can modify an Admin or Super Admin role/ban status" },
+      { status: 403 },
+    );
+  }
+
   if (targetUser.role === "SUPER_ADMIN" && auth.role !== "SUPER_ADMIN") {
     return NextResponse.json(
       { error: "Only a Super Admin can modify a Super Admin account" },
@@ -47,6 +58,12 @@ export async function PATCH(
   const updateData: Record<string, unknown> = {};
   if (typeof body.banned === "boolean") updateData.is_banned = body.banned;
   if (body.role !== undefined) {
+    if (body.role === "SUPER_ADMIN") {
+      return NextResponse.json(
+        { error: "SUPER_ADMIN role cannot be assigned via API" },
+        { status: 403 },
+      );
+    }
     if (body.role === "USER" || body.role === "ADMIN") {
       updateData.role = body.role;
     } else {

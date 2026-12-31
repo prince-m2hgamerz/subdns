@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getCached, setCache } from "@/lib/redis";
 import { sendSms } from "@/lib/sms";
+import { applyRateLimit } from "@/lib/rate-limit";
 
 function validatePhone(phone: string): boolean {
   return /^\+[1-9]\d{6,14}$/.test(phone);
@@ -13,6 +14,14 @@ function generateOtp(): string {
 
 export async function POST(request: Request) {
   try {
+    const ipLimit = await applyRateLimit(request, "phone-send-otp-ip", 10, 600);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        { error: "Too many OTP requests. Please wait before trying again." },
+        { status: 429, headers: ipLimit.headers },
+      );
+    }
+
     const body = (await request.json().catch(() => null)) as
       | { phone?: unknown }
       | null;
@@ -22,6 +31,14 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Invalid phone number. Use E.164 format (e.g., +919999999999)" },
         { status: 400 },
+      );
+    }
+
+    const phoneLimit = await applyRateLimit(request, "phone-send-otp-target", 5, 3600, phone);
+    if (!phoneLimit.allowed) {
+      return NextResponse.json(
+        { error: "Hourly OTP limit reached for this phone number." },
+        { status: 429, headers: phoneLimit.headers },
       );
     }
 

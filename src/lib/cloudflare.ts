@@ -149,9 +149,10 @@ export async function checkDnsPropagation(domain: string): Promise<{
     const results: string[] = [];
 
     for (const server of dnsServers) {
-      const url = `${server}?name=${domain}&type=A`;
+      const url = `${server}?name=${encodeURIComponent(domain)}&type=A`;
       const res = await fetch(url, {
         headers: { Accept: "application/dns-json" },
+        signal: AbortSignal.timeout(5000),
       });
       const data = (await res.json()) as { Answer?: Array<{ data: string }> };
       if (data.Answer) {

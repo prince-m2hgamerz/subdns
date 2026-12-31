@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { logActivity } from "@/lib/activity";
+import { applyRateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
-  const { email } = await req.json();
+  const rl = await applyRateLimit(req, "newsletter-subscribe-ip", 5, 900);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many subscribe requests. Please try again later." },
+      { status: 429, headers: rl.headers },
+    );
+  }
+
+  const body = (await req.json().catch(() => ({}))) as { email?: unknown };
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
 
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return NextResponse.json({ error: "Valid email is required" }, { status: 400 });
