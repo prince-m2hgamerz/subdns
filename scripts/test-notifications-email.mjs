@@ -198,7 +198,7 @@ async function main() {
     const notifMod = loader.loadTs("@/lib/notifications");
     const webhookConst = loader.loadTs("@/lib/webhook-constants");
 
-    // 3a) Check all 16 email events generate clean HTML without "undefined" and escape XSS
+    // 3a) Check all 21 email events generate clean HTML without "undefined" and escape XSS
     const allEvents = [
       ["onboarding", { name: "Alice" }],
       ["user_login", { provider: "github", email: "alice@example.com" }],
@@ -212,7 +212,12 @@ async function main() {
       ["api_key_created", { keyName: "CI Deployer" }],
       ["api_key_deleted", { keyName: "CI Deployer" }],
       ["plan_changed", { oldPlan: "BRONZE", plan: "GOLD" }],
-      ["subscription_due", { plan: "GOLD", dueDate: "Jan 5, 2027", daysRemaining: 2 }],
+      ["subscription_due", { plan: "GOLD", dueDate: "Jan 5, 2027", daysRemaining: 2, payNowUrl: "https://subdns.m2hio.in/dashboard/upgrade?plan=GOLD&pay_now=1" }],
+      ["subscription_overdue", { plan: "SILVER", expiredAt: "Dec 30, 2026", payNowUrl: "https://subdns.m2hio.in/dashboard/upgrade?plan=SILVER&pay_now=1" }],
+      ["payment_failed", { plan: "GOLD", orderId: "order_123", reason: "Insufficient funds", payNowUrl: "https://subdns.m2hio.in/dashboard/upgrade?plan=GOLD&retry=order_123&pay_now=1" }],
+      ["support_ticket_created", { ticketId: "tick-1", ticketNumber: "SDNS-1001", subject: "Need TXT help", category: "DNS & Technical", priority: "HIGH" }],
+      ["support_ticket_reply", { ticketId: "tick-1", ticketNumber: "SDNS-1001", subject: "Need TXT help", senderName: "Support", replyPreview: "Propagated now.", status: "WAITING_ON_USER" }],
+      ["support_ticket_status", { ticketId: "tick-1", ticketNumber: "SDNS-1001", subject: "Need TXT help", status: "RESOLVED" }],
       ["report_status", { reportSubject: "Abuse review", status: "RESOLVED" }],
       ["account_banned", { reason: "Terms violation" }],
       ["account_unbanned", {}],
@@ -227,6 +232,9 @@ async function main() {
       assert.ok(html.includes("alice@example.com"), `Missing account context in ${ev}`);
       assert.ok(!html.includes("#0f173a"), `Legacy dark footer color still present in ${ev}`);
       assert.ok(!html.includes("undefined"), `Found literal "undefined" in ${ev}`);
+      if (["subscription_due", "subscription_overdue", "payment_failed"].includes(ev)) {
+        assert.ok(html.includes("Pay Now"), `Missing prominent Pay Now CTA in ${ev}`);
+      }
     }
 
     // Verify XSS escaping in admin broadcast HTML builder
@@ -257,6 +265,10 @@ async function main() {
       ["report_status", { reportSubject: "Phishing", status: "RESOLVED" }, "report.status"],
       ["plan_changed", { oldPlan: "SILVER", plan: "GOLD" }, "plan.changed"],
       ["subscription_due", { plan: "GOLD", dueDate: "Jan 5, 2027", daysRemaining: 2 }, "subscription.due"],
+      ["subscription_overdue", { plan: "SILVER", expiredAt: "Dec 30, 2026" }, "subscription.overdue"],
+      ["payment_failed", { plan: "GOLD", orderId: "ord_1", reason: "Declined" }, "payment.failed"],
+      ["support_ticket_created", { ticketId: "tick-1", ticketNumber: "SDNS-1001", subject: "Help" }, "support.ticket.created"],
+      ["support_ticket_status", { ticketId: "tick-1", ticketNumber: "SDNS-1001", subject: "Help", status: "RESOLVED" }, "support.ticket.updated"],
       ["account_banned", { reason: "Abuse" }, "account.banned"],
       ["account_unbanned", {}, "account.unbanned"],
     ];
@@ -293,6 +305,10 @@ async function main() {
       "account.banned",
       "account.unbanned",
       "subscription.due",
+      "subscription.overdue",
+      "payment.failed",
+      "support.ticket.created",
+      "support.ticket.updated",
       "user.login",
       "api_key.deleted",
     ]) {
@@ -350,7 +366,7 @@ async function main() {
     assert.equal(mergedSilver.maxDnsRecords, 600);
 
     console.log(
-      `   Passed all 16 templates, ${resendCalls.length} Resend deliveries, ${dispatchedWebhooks.length} webhook dispatches, and ${sentSms.length} SMS dispatches!`,
+      `   Passed all 21 templates, ${resendCalls.length} Resend deliveries, ${dispatchedWebhooks.length} webhook dispatches, and ${sentSms.length} SMS dispatches!`,
     );
   } finally {
     globalThis.fetch = originalFetch;

@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
+import { checkPlanFeature } from "@/lib/subscription";
 import { getMonitors, createMonitor } from "@/lib/uptime";
 
 export async function GET(req: NextRequest) {
   const userId = await getUserId(req);
   if (!userId) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+
+  const gate = await checkPlanFeature(userId, "uptime");
   const monitors = await getMonitors(userId);
   const data = monitors.map((m) => ({
     id: m.id,
@@ -22,15 +26,45 @@ export async function GET(req: NextRequest) {
     createdAt: m.created_at,
     updatedAt: m.updated_at,
   }));
-  return NextResponse.json({ success: true, data });
+  return NextResponse.json({
+    success: true,
+    data,
+    allowed: gate.ok,
+    limit: gate.plan.maxUptimeMonitors,
+    plan: gate.plan.id,
+  });
 }
 
 export async function POST(req: NextRequest) {
   const userId = await getUserId(req);
   if (!userId) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+
+  const gate = await checkPlanFeature(userId, "uptime");
+  if (!gate.ok) {
+    return NextResponse.json({ success: false, error: gate.error }, { status: 403 });
+  }
+
+  const { count } = await supabase
+    .from("uptime_monitors")
+    .select("*", { count: "exact", head: true })
+    .eq("user_id", userId);
+
+  if ((count ?? 0) >= gate.plan.maxUptimeMonitors) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: `Uptime monitor limit (${gate.plan.maxUptimeMonitors}) reached on your ${gate.plan.name} plan.`,
+      },
+      { status: 429 },
+    );
+  }
+
   const { subdomainId, label, url, checkInterval, timeout } = await req.json();
   if (!subdomainId || !label || !url) {
-    return NextResponse.json({ success: false, error: "subdomainId, label, and url are required" }, { status: 400 });
+    return NextResponse.json(
+      { success: false, error: "subdomainId, label, and url are required" },
+      { status: 400 },
+    );
   }
   const result = await createMonitor(userId, subdomainId, label, url, checkInterval, timeout);
   if (!result.success) {

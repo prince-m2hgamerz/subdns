@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
+import { checkPlanFeature } from "@/lib/subscription";
 import { assertSafePublicTarget } from "@/lib/url-safety";
 import { createHmac } from "crypto";
 
@@ -11,6 +12,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   const { id } = await params;
+  const gate = await checkPlanFeature(userId, "webhooks");
+  if (!gate.ok) {
+    return NextResponse.json({ error: gate.error }, { status: 403 });
+  }
 
   const { data: webhook } = await supabase
     .from("webhooks")

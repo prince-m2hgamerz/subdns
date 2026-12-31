@@ -21,6 +21,11 @@ type PlanConfig = {
   features: string[];
   maxSubdomains: number;
   maxDnsRecords: number;
+  maxApiKeys: number;
+  maxWebhooks: number;
+  maxCustomDomains: number;
+  maxUptimeMonitors: number;
+  activityRetentionDays: number;
   priority: number;
   isActive: boolean;
   dbId: string | null;
@@ -30,6 +35,13 @@ type PlanForm = {
   name: string;
   description: string;
   price: number;
+  maxSubdomains: number;
+  maxDnsRecords: number;
+  maxApiKeys: number;
+  maxWebhooks: number;
+  maxCustomDomains: number;
+  maxUptimeMonitors: number;
+  activityRetentionDays: number;
   features: string[];
 };
 
@@ -41,7 +53,19 @@ export default function AdminPlansPage() {
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState<PlanForm>({ name: "", description: "", price: 0, features: [] });
+  const [form, setForm] = useState<PlanForm>({
+    name: "",
+    description: "",
+    price: 0,
+    maxSubdomains: 5,
+    maxDnsRecords: 50,
+    maxApiKeys: 3,
+    maxWebhooks: 0,
+    maxCustomDomains: 0,
+    maxUptimeMonitors: 0,
+    activityRetentionDays: 7,
+    features: [],
+  });
 
   const refreshPlans = useCallback(async () => {
     try {
@@ -108,13 +132,32 @@ export default function AdminPlansPage() {
       name: plan.name,
       description: plan.description,
       price: plan.price,
+      maxSubdomains: plan.maxSubdomains,
+      maxDnsRecords: plan.maxDnsRecords,
+      maxApiKeys: plan.maxApiKeys,
+      maxWebhooks: plan.maxWebhooks,
+      maxCustomDomains: plan.maxCustomDomains,
+      maxUptimeMonitors: plan.maxUptimeMonitors,
+      activityRetentionDays: plan.activityRetentionDays,
       features: [...plan.features],
     });
   };
 
   const cancelEdit = () => {
     setEditingId(null);
-    setForm({ name: "", description: "", price: 0, features: [] });
+    setForm({
+      name: "",
+      description: "",
+      price: 0,
+      maxSubdomains: 5,
+      maxDnsRecords: 50,
+      maxApiKeys: 3,
+      maxWebhooks: 0,
+      maxCustomDomains: 0,
+      maxUptimeMonitors: 0,
+      activityRetentionDays: 7,
+      features: [],
+    });
   };
 
   const addFeature = () => {
@@ -258,6 +301,37 @@ export default function AdminPlansPage() {
                     <p className="text-sm text-muted-foreground tabular-nums">{plan.priceDisplay}</p>
                   )}
                 </div>
+              </div>
+
+              <div className="grid gap-3 rounded-xl border border-border bg-surface/60 p-4 sm:grid-cols-4 lg:grid-cols-7">
+                {(
+                  [
+                    ["Subdomains", "maxSubdomains"],
+                    ["DNS Records", "maxDnsRecords"],
+                    ["API Keys", "maxApiKeys"],
+                    ["Webhooks", "maxWebhooks"],
+                    ["Custom Domains", "maxCustomDomains"],
+                    ["Monitors", "maxUptimeMonitors"],
+                    ["Log Days", "activityRetentionDays"],
+                  ] as const
+                ).map(([label, key]) => (
+                  <div key={key} className="space-y-1">
+                    <Label className="text-[11px] text-muted-foreground">{label}</Label>
+                    {isEditing ? (
+                      <Input
+                        type="number"
+                        min={0}
+                        value={form[key]}
+                        onChange={(e) =>
+                          setForm((prev) => ({ ...prev, [key]: Math.max(0, Number(e.target.value) || 0) }))
+                        }
+                        className="h-8 text-xs"
+                      />
+                    ) : (
+                      <p className="text-sm font-medium tabular-nums text-foreground">{plan[key]}</p>
+                    )}
+                  </div>
+                ))}
               </div>
 
               <div className="space-y-2">

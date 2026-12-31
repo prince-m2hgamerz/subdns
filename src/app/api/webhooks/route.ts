@@ -1,13 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
-import { getActiveSubscription } from "@/lib/subscription";
+import { checkPlanFeature, getEffectiveUserPlan } from "@/lib/subscription";
 import { assertSafePublicTarget } from "@/lib/url-safety";
-
-const WEBHOOK_LIMITS: Record<string, number> = {
-  silver: 5,
-  gold: 20,
-};
 
 export async function GET(req: NextRequest) {
   const userId = await getUserId(req);
@@ -15,23 +10,31 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const effective = await getEffectiveUserPlan(userId);
   const { data } = await supabase
     .from("webhooks")
     .select("*")
     .eq("user_id", userId)
     .order("created_at", { ascending: false });
 
-  const subscription = await getActiveSubscription(userId);
-  const plan = subscription?.plan?.toLowerCase() || "free";
-  const limit = WEBHOOK_LIMITS[plan] ?? 0;
-
-  return NextResponse.json({ webhooks: data || [], total: data?.length || 0, limit });
+  return NextResponse.json({
+    webhooks: data || [],
+    total: data?.length || 0,
+    limit: effective.plan.maxWebhooks,
+    allowed: effective.plan.allowWebhooks && effective.plan.maxWebhooks > 0,
+    plan: effective.plan.id,
+  });
 }
 
 export async function POST(req: NextRequest) {
   const userId = await getUserId(req);
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const gate = await checkPlanFeature(userId, "webhooks");
+  if (!gate.ok) {
+    return NextResponse.json({ error: gate.error }, { status: 403 });
   }
 
   const { url, events, secret, max_retries } = await req.json();
@@ -49,14 +52,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "At least one event is required" }, { status: 400 });
   }
 
-  const subscription = await getActiveSubscription(userId);
-  const plan = subscription?.plan?.toLowerCase() || "free";
-  const limit = WEBHOOK_LIMITS[plan] ?? 0;
-
-  if (limit === 0) {
-    return NextResponse.json({ error: "Webhooks are not available on your plan" }, { status: 403 });
-  }
-
+  const limit = gate.plan.maxWebhooks;
   const { count } = await supabase
     .from("webhooks")
     .select("*", { count: "exact", head: true })
@@ -64,8 +60,8 @@ export async function POST(req: NextRequest) {
 
   if (count !== null && count >= limit) {
     return NextResponse.json(
-      { error: `You have reached the maximum of ${limit} webhooks on your plan` },
-      { status: 403 },
+      { error: `You have reached the maximum of ${limit} webhooks on your ${gate.plan.name} plan.` },
+      { status: 429 },
     );
   }
 

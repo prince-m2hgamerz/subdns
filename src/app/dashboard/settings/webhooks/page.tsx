@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { LoadingState, EmptyState } from "@/components/ui/state";
-import { Loader2, Plus, Trash2, Send, AlertCircle, Pencil, History, ArrowLeft, Bell, Webhook as WebhookIcon } from "lucide-react";
+import { Loader2, Plus, Trash2, Send, AlertCircle, Pencil, History, ArrowLeft, Bell, Webhook as WebhookIcon, Lock } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 
@@ -45,6 +45,8 @@ const webhookEvents = [
 
 export default function WebhookSettingsPage() {
   const [webhooks, setWebhooks] = useState<Webhook[]>([]);
+  const [webhooksAllowed, setWebhooksAllowed] = useState(true);
+  const [webhookLimit, setWebhookLimit] = useState(0);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [url, setUrl] = useState("");
@@ -70,6 +72,10 @@ export default function WebhookSettingsPage() {
       if (res.ok) {
         const data = await res.json();
         setWebhooks(Array.isArray(data) ? data : (data.webhooks ?? []));
+        if (!Array.isArray(data)) {
+          setWebhooksAllowed(data.allowed !== false && (data.limit ?? 1) > 0);
+          setWebhookLimit(data.limit ?? 0);
+        }
       }
     } finally {
       setLoading(false);
@@ -223,10 +229,36 @@ export default function WebhookSettingsPage() {
             <p className="mt-0.5 text-sm text-muted-foreground">Send real-time events to your endpoints.</p>
           </div>
         </div>
-        <Button onClick={() => setShowForm(!showForm)} variant="primary" size="sm">
+        <Button
+          onClick={() => setShowForm(!showForm)}
+          disabled={!webhooksAllowed}
+          variant="primary"
+          size="sm"
+        >
           <Plus className="h-4 w-4" /> Add Webhook
         </Button>
       </div>
+
+      {!loading && !webhooksAllowed && (
+        <Card className="border-[#3186ff]/30 bg-[#edf4ff]/60">
+          <CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <Lock className="mt-0.5 h-5 w-5 shrink-0 text-[#3186ff]" />
+              <div>
+                <p className="text-sm font-medium text-foreground">
+                  Webhooks require Silver (₹49/mo) or Gold (₹149/mo)
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Receive signed HTTP notifications on DNS, uptime, and security events (limit: {webhookLimit}).
+                </p>
+              </div>
+            </div>
+            <Link href="/dashboard/upgrade?plan=SILVER" className={buttonVariants({ variant: "primary", size: "sm" })}>
+              Upgrade Plan
+            </Link>
+          </CardContent>
+        </Card>
+      )}
 
       <nav aria-label="Settings sections" className="inline-flex flex-wrap gap-1 rounded-full bg-surface-subtle p-1 text-sm">
         <Link

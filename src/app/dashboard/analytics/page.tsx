@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { EmptyState, LoadingState } from "@/components/ui/state";
-import { BarChart3, Globe, Shield, TrendingUp } from "lucide-react";
+import { BarChart3, Globe, Lock, Shield, TrendingUp } from "lucide-react";
 
 interface DailyRow {
   date: string;
@@ -17,6 +19,8 @@ export default function AnalyticsPage() {
   const [totalQueries, setTotalQueries] = useState(0);
   const [totalThreats, setTotalThreats] = useState(0);
   const [days, setDays] = useState(7);
+  const [maxDays, setMaxDays] = useState(7);
+  const [planError, setPlanError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -24,10 +28,16 @@ export default function AnalyticsPage() {
     fetch(`/api/analytics/dns?days=${days}`)
       .then((r) => r.json())
       .then((res) => {
-        if (active && res.success) {
+        if (!active) return;
+        if (res.success) {
+          setPlanError(null);
           setDaily(res.daily || []);
           setTotalQueries(res.totalQueries || 0);
           setTotalThreats(res.totalThreats || 0);
+          if (typeof res.maxDays === "number") setMaxDays(res.maxDays);
+        } else {
+          setPlanError(res.error || "Analytics period restricted on your plan");
+          if (typeof res.maxDays === "number") setMaxDays(res.maxDays);
         }
       })
       .finally(() => {
@@ -57,10 +67,28 @@ export default function AnalyticsPage() {
         >
           <option value={1}>Last 24h</option>
           <option value={7}>Last 7 days</option>
-          <option value={30}>Last 30 days</option>
-          <option value={90}>Last 90 days</option>
+          <option value={30} disabled={maxDays < 30}>
+            Last 30 days {maxDays < 30 ? "(Silver+)" : ""}
+          </option>
+          <option value={90} disabled={maxDays < 90}>
+            Last 90 days {maxDays < 90 ? "(Gold)" : ""}
+          </option>
         </select>
       </div>
+
+      {planError && (
+        <Card className="border-[#3186ff]/30 bg-[#edf4ff]/60 p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2.5 text-sm text-foreground">
+              <Lock className="h-4 w-4 shrink-0 text-[#3186ff]" />
+              <span>{planError}</span>
+            </div>
+            <Link href="/dashboard/upgrade" className={buttonVariants({ variant: "primary", size: "sm" })}>
+              Upgrade Plan
+            </Link>
+          </div>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <Card className="p-5">

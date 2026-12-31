@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserId } from "@/lib/get-user-id";
+import { checkPlanFeature } from "@/lib/subscription";
 import { deleteMonitor, toggleMonitor, updateMonitor, runCheck, getRecentChecks } from "@/lib/uptime";
 import { supabase } from "@/lib/supabase";
 import { notify } from "@/lib/notifications";
@@ -47,6 +48,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!userId) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   const { id } = await params;
 
+  const featureGate = await checkPlanFeature(userId, "uptime");
+  if (!featureGate.ok) {
+    return NextResponse.json({ success: false, error: featureGate.error }, { status: 403 });
+  }
+
   const access = await resolveMonitorAccess(id, userId);
   if (!access.allowed) {
     return NextResponse.json({ success: false, error: "Not found" }, { status: access.status });
@@ -79,6 +85,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const userId = await getUserId(req);
   if (!userId) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   const { id } = await params;
+
+  const featureGate = await checkPlanFeature(userId, "uptime");
+  if (!featureGate.ok) {
+    return NextResponse.json({ success: false, error: featureGate.error }, { status: 403 });
+  }
 
   const access = await resolveMonitorAccess(id, userId);
   if (!access.allowed) {

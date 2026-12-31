@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
+import { checkPlanFeature } from "@/lib/subscription";
 import { getCustomDomains, addCustomDomain } from "@/lib/custom-domains";
 
 export async function GET(req: NextRequest) {
@@ -7,6 +9,7 @@ export async function GET(req: NextRequest) {
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const gate = await checkPlanFeature(userId, "custom_domains");
   interface CustomDomainRow {
     id: string;
     user_id: string;
@@ -32,7 +35,13 @@ export async function GET(req: NextRequest) {
     createdAt: d.created_at,
     updatedAt: d.updated_at,
   }));
-  return NextResponse.json({ success: true, data });
+  return NextResponse.json({
+    success: true,
+    data,
+    allowed: gate.ok,
+    limit: gate.plan.maxCustomDomains,
+    plan: gate.plan.id,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -40,12 +49,27 @@ export async function POST(req: NextRequest) {
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  const gate = await checkPlanFeature(userId, "custom_domains");
+  if (!gate.ok) {
+    return NextResponse.json({ error: gate.error }, { status: 403 });
+  }
+
+  const { count } = await supabase
+    .from("custom_domains")
+    .select("*", { count: "exact", head: true })
+    .eq("user_id", userId);
+
+  if ((count ?? 0) >= gate.plan.maxCustomDomains) {
+    return NextResponse.json(
+      { error: `Custom domain limit (${gate.plan.maxCustomDomains}) reached on your ${gate.plan.name} plan.` },
+      { status: 429 },
+    );
+  }
+
   const { domain, subdomainId } = await req.json();
   if (!domain || typeof domain !== "string") {
-    return NextResponse.json(
-      { error: "Domain is required" },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: "Domain is required" }, { status: 400 });
   }
   const result = await addCustomDomain(userId, domain, subdomainId || null);
   if (!result.success) {

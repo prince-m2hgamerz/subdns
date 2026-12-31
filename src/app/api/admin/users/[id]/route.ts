@@ -93,6 +93,28 @@ export async function PATCH(
   }
 
   if (typeof updateData.plan === "string" && updateData.plan !== targetUser.plan) {
+    const nowIso = new Date().toISOString();
+    // Keep subscriptions table synchronized with admin-assigned plan for strict server enforcement
+    await supabase
+      .from("subscriptions")
+      .update({ status: "CANCELLED", updated_at: nowIso })
+      .eq("user_id", id)
+      .eq("status", "ACTIVE");
+
+    if (updateData.plan !== "BRONZE") {
+      const expiresIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+      await supabase.from("subscriptions").insert({
+        order_id: `ADMIN-${Date.now()}-${id.slice(0, 6)}`,
+        user_id: id,
+        plan: updateData.plan,
+        order_amount: 0,
+        paid_amount: 0,
+        status: "ACTIVE",
+        paid_at: nowIso,
+        expires_at: expiresIso,
+      });
+    }
+
     try {
       await notify(id, "plan_changed", {
         oldPlan: targetUser.plan,

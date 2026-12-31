@@ -40,9 +40,14 @@ const emailToWebhookEvent: Record<EmailEvent, WebhookEvent | null> = {
   account_unbanned: "account.unbanned",
   plan_changed: "plan.changed",
   subscription_due: "subscription.due",
+  subscription_overdue: "subscription.overdue",
+  payment_failed: "payment.failed",
   report_status: "report.status",
   api_key_created: "api_key.created",
   api_key_deleted: "api_key.deleted",
+  support_ticket_created: "support.ticket.created",
+  support_ticket_reply: "support.ticket.updated",
+  support_ticket_status: "support.ticket.updated",
 };
 
 async function getUserContact(userId: string): Promise<{ email: string | null; phone: string | null }> {
@@ -55,7 +60,16 @@ async function getUserContact(userId: string): Promise<{ email: string | null; p
 }
 
 async function shouldSendEmail(userId: string, event: EmailEvent): Promise<boolean> {
-  if (event === "onboarding" || event === "account_banned" || event === "account_unbanned") {
+  if (
+    event === "onboarding" ||
+    event === "account_banned" ||
+    event === "account_unbanned" ||
+    event === "subscription_overdue" ||
+    event === "payment_failed" ||
+    event === "support_ticket_created" ||
+    event === "support_ticket_reply" ||
+    event === "support_ticket_status"
+  ) {
     return true;
   }
   const column = eventToPrefColumn[event];
@@ -101,13 +115,23 @@ function formatSmsMessage(event: EmailEvent, data: EmailData): string {
     case "plan_changed":
       return `[${appName}] Plan updated to ${data.plan}. View: ${baseUrl}/dashboard/billing`;
     case "subscription_due":
-      return `[${appName}] Reminder: your ${data.plan} subscription is due (${data.dueDate || "soon"}). Renew: ${baseUrl}/dashboard/upgrade`;
+      return `[${appName}] Reminder: your ${data.plan} subscription is due (${data.dueDate || "soon"}). Pay now: ${baseUrl}/dashboard/upgrade`;
+    case "subscription_overdue":
+      return `[${appName}] OVERDUE: your ${data.plan} subscription has expired. Pay now to restore access: ${baseUrl}/dashboard/upgrade`;
+    case "payment_failed":
+      return `[${appName}] Payment failed for order ${data.orderId || ""}. Pay now: ${baseUrl}/dashboard/upgrade`;
     case "report_status":
       return `[${appName}] Report #${data.reportId} status: ${data.status}. View: ${baseUrl}/dashboard/reports`;
     case "api_key_created":
       return `[${appName}] A new API key "${data.keyName ?? data.name ?? ""}" was created. Revoke if unexpected: ${baseUrl}/dashboard/api-keys`;
     case "api_key_deleted":
       return `[${appName}] API key "${data.keyName ?? data.name ?? ""}" was deleted from your account.`;
+    case "support_ticket_created":
+      return `[${appName}] Support ticket ${data.ticketNumber || ""} received: ${data.subject || ""}`;
+    case "support_ticket_reply":
+      return `[${appName}] New reply on ticket ${data.ticketNumber || ""}: ${data.subject || ""}`;
+    case "support_ticket_status":
+      return `[${appName}] Ticket ${data.ticketNumber || ""} status updated: ${data.status || ""}`;
   }
 }
 

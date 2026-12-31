@@ -5,8 +5,7 @@ import { logActivity } from "@/lib/activity";
 import { isValidSubdomain, isReservedName } from "@/lib/utils";
 import { getUserId } from "@/lib/get-user-id";
 import { camelCaseKeys } from "@/lib/transform";
-import { getLivePlan } from "@/lib/plans-server";
-import { checkPlanAccess } from "@/lib/subscription";
+import { checkPlanFeature, getEffectiveUserPlan } from "@/lib/subscription";
 import {
   scoreSubdomainName,
   checkAbuseVelocity,
@@ -55,6 +54,10 @@ export async function POST(req: NextRequest) {
   }
 
   if (dnsMode === "DELEGATED") {
+    const delegatedGate = await checkPlanFeature(userId, "delegated_ns");
+    if (!delegatedGate.ok) {
+      return NextResponse.json({ error: delegatedGate.error }, { status: 403 });
+    }
     const nsResult = validateNameservers(nameservers);
     if (!nsResult.ok) {
       return NextResponse.json({ error: nsResult.error }, { status: 400 });
@@ -118,17 +121,8 @@ export async function POST(req: NextRequest) {
     .select("*", { count: "exact", head: true })
     .eq("user_id", userId);
 
-  const { data: user } = await supabase
-    .from("users")
-    .select("plan")
-    .eq("id", userId)
-    .single();
-  const plan = await getLivePlan(user?.plan ?? "BRONZE");
-
-  const access = await checkPlanAccess(userId, plan.id);
-  if (!access.ok) {
-    return NextResponse.json({ error: access.error }, { status: 403 });
-  }
+  const effective = await getEffectiveUserPlan(userId);
+  const plan = effective.plan;
 
   const kycRequired = subSettings.requireKyc === "true";
   if (kycRequired) {
@@ -146,9 +140,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const limit = user?.plan === "BRONZE" || !user?.plan
-    ? parseInt(subSettings.defaultSubdomainLimit ?? String(plan.maxSubdomains))
-    : plan.maxSubdomains;
+  const limit = plan.maxSubdomains;
 
   if ((userSubdomainCount ?? 0) >= limit) {
     return NextResponse.json(

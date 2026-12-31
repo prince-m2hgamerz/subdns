@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
 import { getLivePlan } from "@/lib/plans-server";
+import { getSubscriptionExpiry } from "@/lib/billing-engine";
 import type { InvoiceData } from "@/types/invoice";
 
 export async function GET(
@@ -77,13 +78,10 @@ export async function GET(
     day: "numeric",
   });
 
+  const expiry = getSubscriptionExpiry(sub);
   const nextRenewal =
-    sub.status === "ACTIVE"
-      ? new Date(
-          new Date(sub.created_at).getFullYear(),
-          new Date(sub.created_at).getMonth() + 1,
-          new Date(sub.created_at).getDate()
-        ).toLocaleDateString("en-IN", {
+    sub.status === "ACTIVE" && expiry
+      ? expiry.toLocaleDateString("en-IN", {
           year: "numeric",
           month: "long",
           day: "numeric",
@@ -104,7 +102,7 @@ export async function GET(
     dueDate,
     paidAt: paidDate,
     nextRenewal,
-    paymentMethod: "Razorpay",
+    paymentMethod: "Cashfree",
     transactionId: sub.payment_session_id,
     billingPeriod: { start: startOfPeriod, end: endOfPeriod },
     items: [

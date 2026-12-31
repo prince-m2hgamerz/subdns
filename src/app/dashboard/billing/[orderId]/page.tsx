@@ -2,10 +2,10 @@
 
 import { useState, useEffect } from "react";
 import { useParams } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, CreditCard } from "lucide-react";
 import Link from "next/link";
 import type { InvoiceData } from "@/types/invoice";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { ErrorState, LoadingState } from "@/components/ui/state";
 import {
   InvoiceLayout,
@@ -73,6 +73,9 @@ export default function InvoiceDetailPage() {
     );
   }
 
+  const needsPayment = ["PENDING", "FAILED", "EXPIRED"].includes(invoice.status);
+  const payNowUrl = `/dashboard/upgrade?plan=${encodeURIComponent(invoice.planId)}&retry=${encodeURIComponent(invoice.orderId)}&pay_now=1`;
+
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
@@ -83,8 +86,30 @@ export default function InvoiceDetailPage() {
           <ArrowLeft className="h-4 w-4" />
           Back to billing
         </Link>
-        <InvoiceActions orderId={orderId} />
+        <div className="flex flex-wrap items-center gap-2">
+          {needsPayment && (
+            <Link href={payNowUrl} className={buttonVariants({ variant: "primary", size: "sm" })}>
+              <CreditCard className="h-3.5 w-3.5" />
+              Pay Now
+            </Link>
+          )}
+          <InvoiceActions orderId={orderId} />
+        </div>
       </div>
+
+      {needsPayment && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-danger/30 bg-danger-muted/60 p-4 sm:flex-row sm:items-center sm:justify-between print:hidden">
+          <p className="text-sm text-foreground">
+            {invoice.status === "EXPIRED"
+              ? "This subscription period has expired. Renew now to restore plan benefits."
+              : "This order has not been paid yet. Complete checkout now to activate your plan."}
+          </p>
+          <Link href={payNowUrl} className={buttonVariants({ variant: "primary", size: "sm", className: "shrink-0" })}>
+            <CreditCard className="h-4 w-4" />
+            Pay Now (Rs {invoice.total})
+          </Link>
+        </div>
+      )}
 
       <InvoiceLayout>
         <InvoiceHeader

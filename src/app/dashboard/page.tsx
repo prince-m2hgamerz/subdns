@@ -2,12 +2,15 @@ import { getServerSession } from "next-auth";
 import { redirect } from "next/navigation";
 import { authOptions } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
-import { Globe, Activity as ActivityIcon, Shield, Zap } from "lucide-react";
+import Link from "next/link";
+import { Globe, Activity as ActivityIcon, Shield, Zap, CreditCard, AlertTriangle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/state";
 import { type PlanId } from "@/lib/plans";
 import { getLivePlan } from "@/lib/plans-server";
+import { getUserBillingSummary } from "@/lib/billing-engine";
 
 async function getStats(userId: string) {
   const [
@@ -46,8 +49,11 @@ export default async function DashboardPage() {
     redirect("/auth/login");
   }
 
-  const stats = await getStats(userId);
-  const plan = await getLivePlan(stats.currentPlan);
+  const [stats, billing] = await Promise.all([
+    getStats(userId),
+    getUserBillingSummary(userId),
+  ]);
+  const plan = await getLivePlan(billing.currentPlan);
 
   const cards = [
     { title: "Total Subdomains", value: stats.subdomainCount, icon: Globe },
@@ -68,6 +74,25 @@ export default async function DashboardPage() {
           </span>
         </div>
       </div>
+
+      {billing.actionRequired && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-danger/35 bg-danger-muted/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-danger" />
+            <div>
+              <p className="text-sm font-medium text-foreground">{billing.actionRequired.title}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{billing.actionRequired.description}</p>
+            </div>
+          </div>
+          <Link
+            href={billing.actionRequired.payNowHref}
+            className={buttonVariants({ variant: "primary", size: "sm", className: "shrink-0" })}
+          >
+            <CreditCard className="h-4 w-4" />
+            Pay Now
+          </Link>
+        </div>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((card) => (

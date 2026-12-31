@@ -6,6 +6,7 @@ import { getUserId } from "@/lib/get-user-id";
 import { camelCaseKeys } from "@/lib/transform";
 import { validateNameservers } from "@/lib/validate-nameservers";
 import { notify } from "@/lib/notifications";
+import { checkPlanFeature } from "@/lib/subscription";
 
 export async function GET(
   req: NextRequest,
@@ -74,6 +75,10 @@ export async function PATCH(
     const switchingToStandard = newDnsMode !== "DELEGATED" && subdomain.dns_mode === "DELEGATED";
 
     if (switchingToDelegated) {
+      const delegatedGate = await checkPlanFeature(userId, "delegated_ns");
+      if (!delegatedGate.ok) {
+        return NextResponse.json({ error: delegatedGate.error }, { status: 403 });
+      }
       const nsResult = validateNameservers(nameservers);
       if (!nsResult.ok) {
         return NextResponse.json({ error: nsResult.error }, { status: 400 });

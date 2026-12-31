@@ -14,9 +14,14 @@ export type EmailTemplate =
   | "account_unbanned"
   | "plan_changed"
   | "subscription_due"
+  | "subscription_overdue"
+  | "payment_failed"
   | "report_status"
   | "api_key_created"
-  | "api_key_deleted";
+  | "api_key_deleted"
+  | "support_ticket_created"
+  | "support_ticket_reply"
+  | "support_ticket_status";
 
 export type EmailData = Record<string, string | number | boolean | undefined>;
 
@@ -113,10 +118,15 @@ export function getSubject(template: EmailTemplate, data: EmailData): string {
     account_banned: `Your ${appName} account has been suspended`,
     account_unbanned: `Your ${appName} account has been restored`,
     plan_changed: `Plan updated to ${plan}`,
-    subscription_due: `Action needed: ${plan} subscription renewal due`,
+    subscription_due: `Action required: ${plan} subscription due — Pay Now`,
+    subscription_overdue: `Overdue notice: Your ${plan} subscription has expired`,
+    payment_failed: `Payment failed for your ${plan} plan — Pay Now`,
     report_status: `Report #${strVal(data, "reportId")} update: ${strVal(data, "status")}`,
     api_key_created: `New API key created: ${keyName}`,
     api_key_deleted: `API key revoked: ${keyName}`,
+    support_ticket_created: `[${strVal(data, "ticketNumber") || "Support"}] Ticket received: ${strVal(data, "subject") || "Support request"}`,
+    support_ticket_reply: `[${strVal(data, "ticketNumber") || "Support"}] New reply on: ${strVal(data, "subject") || "Your ticket"}`,
+    support_ticket_status: `[${strVal(data, "ticketNumber") || "Support"}] Ticket status updated to ${strVal(data, "status") || "Updated"}`,
   };
   return subjects[template];
 }
@@ -501,25 +511,85 @@ export function buildHtml(template: EmailTemplate, data: EmailData, accountEmail
           showNotificationSettings: true,
         };
 
-      case "subscription_due":
+      case "subscription_due": {
+        const payNowHref =
+          strVal(data, "payNowUrl") ||
+          `${baseUrl}/dashboard/upgrade?plan=${encodeURIComponent(plan || "SILVER")}&pay_now=1`;
         return {
-          eyebrow: "Renewal Reminder",
+          eyebrow: "Renewal Due",
           eyebrowTone: "danger",
           heading: `Your ${plan || "SubDNS"} subscription is due soon`,
           bodyHtml: `
-            <p style="margin:0;">Your paid subscription billing cycle is approaching renewal. Renew before expiration to keep your higher subdomain, custom domain, and API key quotas active.</p>
+            <p style="margin:0;">Your paid subscription billing cycle is due for renewal. Pay now to avoid automatic downgrade to Bronze limits and interruption of higher-tier features.</p>
             ${detailCard(
               [
-                { label: "Current Plan", value: plan || "Paid Plan" },
+                { label: "Plan", value: plan || "Paid Plan" },
+                { label: "Amount Due", value: strVal(data, "amount") || "See checkout", mono: true },
                 { label: "Due Date", value: strVal(data, "dueDate") || "Upcoming" },
                 { label: "Time Remaining", value: strVal(data, "daysRemaining") ? `${data.daysRemaining} day(s)` : "Soon" },
               ],
               "danger",
             )}
           `,
-          ctaHtml: pillButton(`${baseUrl}/dashboard/upgrade`, "Renew Subscription", "primary"),
+          ctaHtml: `${pillButton(payNowHref, "Pay Now", "primary")}&nbsp;&nbsp;${pillButton(`${baseUrl}/dashboard/billing`, "View Billing", "secondary")}`,
+          footnote: "You can complete payment in seconds via Cashfree UPI, cards, or netbanking from your SubDNS checkout.",
           showNotificationSettings: true,
         };
+      }
+
+      case "subscription_overdue": {
+        const payNowHref =
+          strVal(data, "payNowUrl") ||
+          `${baseUrl}/dashboard/upgrade?plan=${encodeURIComponent(plan || "SILVER")}&pay_now=1`;
+        const orderId = strVal(data, "orderId");
+        return {
+          eyebrow: "Overdue Payment",
+          eyebrowTone: "danger",
+          heading: `Your ${plan || "SubDNS"} subscription has expired`,
+          bodyHtml: `
+            <p style="margin:0;">Your 30-day billing period has ended and renewal payment is overdue. Your account has been switched to <strong>Bronze</strong> limits until your plan is renewed.</p>
+            ${detailCard(
+              [
+                { label: "Expired Plan", value: plan || "Paid Plan" },
+                { label: "Amount Due", value: strVal(data, "amount") || "See checkout", mono: true },
+                { label: "Expired On", value: strVal(data, "expiredAt") || strVal(data, "dueDate") || "Today" },
+                { label: "Previous Order", value: orderId, mono: true },
+              ],
+              "danger",
+            )}
+          `,
+          ctaHtml: `${pillButton(payNowHref, "Pay Now", "primary")}&nbsp;&nbsp;${pillButton(`${baseUrl}/dashboard/billing${orderId ? `/${encodeURIComponent(orderId)}` : ""}`, "View Invoice", "secondary")}`,
+          footnote: "Existing DNS records remain preserved, and higher quotas & paid features restore immediately once payment succeeds.",
+          showNotificationSettings: true,
+        };
+      }
+
+      case "payment_failed": {
+        const orderId = strVal(data, "orderId");
+        const payNowHref =
+          strVal(data, "payNowUrl") ||
+          `${baseUrl}/dashboard/upgrade?plan=${encodeURIComponent(plan || "SILVER")}${orderId ? `&retry=${encodeURIComponent(orderId)}` : ""}&pay_now=1`;
+        return {
+          eyebrow: "Payment Failed",
+          eyebrowTone: "danger",
+          heading: `Action needed: payment did not complete`,
+          bodyHtml: `
+            <p style="margin:0;">We could not confirm payment for your <strong>${escapeHtml(plan || "SubDNS")}</strong> order. Retry payment below to activate your plan immediately.</p>
+            ${detailCard(
+              [
+                { label: "Order ID", value: orderId || "Pending", mono: true },
+                { label: "Plan", value: plan || "Paid Plan" },
+                { label: "Amount", value: strVal(data, "amount"), mono: true },
+                { label: "Reason", value: strVal(data, "reason") || "Payment unsuccessful or timed out" },
+              ],
+              "danger",
+            )}
+          `,
+          ctaHtml: `${pillButton(payNowHref, "Pay Now", "primary")}&nbsp;&nbsp;${pillButton(`${baseUrl}/dashboard/billing${orderId ? `/${encodeURIComponent(orderId)}` : ""}`, "Inspect Order", "secondary")}`,
+          footnote: "No charges are finalized for failed attempts. Click Pay Now to launch a fresh checkout session.",
+          showNotificationSettings: true,
+        };
+      }
 
       case "report_status":
         return {
@@ -564,6 +634,74 @@ export function buildHtml(template: EmailTemplate, data: EmailData, accountEmail
           ctaHtml: pillButton(`${baseUrl}/dashboard/api-keys`, "View API Keys", "primary"),
           showNotificationSettings: true,
         };
+
+      case "support_ticket_created": {
+        const ticketId = strVal(data, "ticketId");
+        const ticketUrl =
+          strVal(data, "ticketUrl") ||
+          (ticketId ? `${baseUrl}/dashboard/support/${encodeURIComponent(ticketId)}` : `${baseUrl}/dashboard/support`);
+        return {
+          eyebrow: "Support Ticket",
+          eyebrowTone: "blue",
+          heading: `We received your support request`,
+          bodyHtml: `
+            <p style="margin:0;">Thanks for contacting ${escapeHtml(appName)} support. Your ticket has been logged and our team will respond shortly.</p>
+            ${detailCard([
+              { label: "Ticket Number", value: strVal(data, "ticketNumber"), mono: true },
+              { label: "Subject", value: strVal(data, "subject") },
+              { label: "Category", value: strVal(data, "category") },
+              { label: "Priority", value: strVal(data, "priority") },
+            ])}
+          `,
+          ctaHtml: pillButton(ticketUrl, "Track Ticket", "primary"),
+          footnote: "You can reply directly in your Support Center and attach logs or screenshots at any time.",
+        };
+      }
+
+      case "support_ticket_reply": {
+        const ticketId = strVal(data, "ticketId");
+        const ticketUrl =
+          strVal(data, "ticketUrl") ||
+          (ticketId ? `${baseUrl}/dashboard/support/${encodeURIComponent(ticketId)}` : `${baseUrl}/dashboard/support`);
+        return {
+          eyebrow: "Ticket Reply",
+          eyebrowTone: "blue",
+          heading: `New reply on ${strVal(data, "ticketNumber") || "your support ticket"}`,
+          bodyHtml: `
+            <p style="margin:0 0 12px 0;"><strong>${escapeHtml(strVal(data, "senderName") || "SubDNS Support")}</strong> replied to your ticket:</p>
+            <div style="margin:14px 0;padding:14px 16px;background:#f8f9fc;border:1px solid #e6e8ee;border-radius:16px;font-size:14px;line-height:1.6;color:#121317;white-space:pre-wrap;">${escapeHtml(strVal(data, "preview") || strVal(data, "message"))}</div>
+            ${detailCard([
+              { label: "Ticket Number", value: strVal(data, "ticketNumber"), mono: true },
+              { label: "Subject", value: strVal(data, "subject") },
+              { label: "Status", value: strVal(data, "status") },
+            ])}
+          `,
+          ctaHtml: pillButton(ticketUrl, "View & Reply", "primary"),
+        };
+      }
+
+      case "support_ticket_status": {
+        const ticketId = strVal(data, "ticketId");
+        const ticketUrl =
+          strVal(data, "ticketUrl") ||
+          (ticketId ? `${baseUrl}/dashboard/support/${encodeURIComponent(ticketId)}` : `${baseUrl}/dashboard/support`);
+        const statusVal = strVal(data, "status") || "UPDATED";
+        return {
+          eyebrow: "Ticket Updated",
+          eyebrowTone: statusVal === "RESOLVED" ? "success" : "neutral",
+          heading: `Ticket ${strVal(data, "ticketNumber")} marked ${statusVal}`,
+          bodyHtml: `
+            <p style="margin:0;">The status of your support request has been updated.</p>
+            ${detailCard([
+              { label: "Ticket Number", value: strVal(data, "ticketNumber"), mono: true },
+              { label: "Subject", value: strVal(data, "subject") },
+              { label: "Status", value: statusVal },
+            ])}
+          `,
+          ctaHtml: pillButton(ticketUrl, "View Ticket", "primary"),
+          footnote: "If you need more help on this issue, open the ticket to post another reply and reopen it.",
+        };
+      }
     }
   };
 

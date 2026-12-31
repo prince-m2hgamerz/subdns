@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
 import { verifyPayment } from "@/lib/cashfree";
-import { logActivity } from "@/lib/activity";
-import { notify } from "@/lib/notifications";
+import {
+  activateSubscriptionOrder,
+  handleFailedSubscriptionPayment,
+} from "@/lib/billing-engine";
 
 export async function GET(req: NextRequest) {
   try {
@@ -30,65 +32,48 @@ export async function GET(req: NextRequest) {
     }
 
     if (sub.status === "ACTIVE") {
-      return NextResponse.json({ success: true, plan: sub.plan, status: "ACTIVE" });
+      return NextResponse.json({
+        success: true,
+        plan: sub.plan,
+        status: "ACTIVE",
+        expiresAt: sub.expires_at ?? null,
+      });
     }
 
     const payment = await verifyPayment(orderId);
     const paidAmount = Number(payment.payment_amount ?? 0);
+    const statusUpper = String(payment.order_status || "").toUpperCase();
     const isSuccess =
-      payment.order_status === "SUCCESS" && paidAmount >= Number(sub.order_amount ?? 0);
+      (statusUpper === "SUCCESS" || statusUpper === "PAID") &&
+      paidAmount >= Number(sub.order_amount ?? 0);
 
     if (isSuccess) {
-      const { data: activated } = await supabase
-        .from("subscriptions")
-        .update({
-          status: "ACTIVE",
-          paid_at: new Date().toISOString(),
-        })
-        .eq("order_id", orderId)
-        .neq("status", "ACTIVE")
-        .select("id")
-        .maybeSingle();
+      const activation = await activateSubscriptionOrder(orderId, paidAmount);
+      return NextResponse.json({
+        success: true,
+        plan: activation.plan,
+        status: "ACTIVE",
+        expiresAt: activation.expiresAt ?? null,
+      });
+    }
 
-      if (activated) {
-        const { data: prevUser } = await supabase
-          .from("users")
-          .select("plan")
-          .eq("id", userId)
-          .single();
-
-        await supabase
-          .from("users")
-          .update({ plan: sub.plan })
-          .eq("id", userId);
-
-        await logActivity({
-          userId,
-          event: "SUBSCRIPTION_ACTIVATED",
-          metadata: { orderId, plan: sub.plan, paidAmount },
-        });
-
-        try {
-          await notify(userId, "plan_changed", {
-            oldPlan: prevUser?.plan ?? "BRONZE",
-            plan: sub.plan,
-            orderId,
-          });
-        } catch {}
-      }
+    if (["FAILED", "USER_DROPPED", "CANCELLED", "VOID", "EXPIRED"].includes(statusUpper)) {
+      await handleFailedSubscriptionPayment(orderId, `Cashfree status: ${statusUpper}`);
+      return NextResponse.json({
+        success: false,
+        plan: sub.plan,
+        status: "FAILED",
+      });
     }
 
     return NextResponse.json({
-      success: isSuccess,
+      success: false,
       plan: sub.plan,
-      status: isSuccess ? "ACTIVE" : "FAILED",
+      status: sub.status || "PENDING",
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Verification failed";
     console.error("Verify payment error:", message);
-    return NextResponse.json(
-      { error: message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

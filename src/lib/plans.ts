@@ -1,5 +1,13 @@
 export type PlanId = "BRONZE" | "SILVER" | "GOLD";
 
+export type PlanFeature =
+  | "webhooks"
+  | "custom_domains"
+  | "uptime"
+  | "delegated_ns"
+  | "certificate"
+  | "priority_support";
+
 export interface Plan {
   id: PlanId;
   name: string;
@@ -10,7 +18,17 @@ export interface Plan {
   maxSubdomains: number;
   maxDnsRecords: number;
   maxApiKeys: number;
+  maxWebhooks: number;
+  maxCustomDomains: number;
+  maxUptimeMonitors: number;
   activityRetentionDays: number;
+  analyticsMaxDays: number;
+  allowWebhooks: boolean;
+  allowCustomDomains: boolean;
+  allowUptime: boolean;
+  allowDelegatedNs: boolean;
+  allowCertificate: boolean;
+  allowPrioritySupport: boolean;
   priority: number;
 }
 
@@ -23,6 +41,11 @@ export interface PlanConfigRow {
   features?: string[] | null;
   max_subdomains?: number | null;
   max_dns_records?: number | null;
+  max_api_keys?: number | null;
+  max_webhooks?: number | null;
+  max_custom_domains?: number | null;
+  max_uptime_monitors?: number | null;
+  activity_retention_days?: number | null;
   is_active?: boolean | null;
 }
 
@@ -38,13 +61,24 @@ export const PLANS: Record<PlanId, Plan> = {
       "50 DNS records",
       "All DNS record types",
       "Cloudflare proxy (orange cloud)",
-      "REST API access",
+      "Up to 3 API keys & REST API",
+      "7-day activity & analytics",
       "Community support",
     ],
     maxSubdomains: 5,
     maxDnsRecords: 50,
     maxApiKeys: 3,
+    maxWebhooks: 0,
+    maxCustomDomains: 0,
+    maxUptimeMonitors: 0,
     activityRetentionDays: 7,
+    analyticsMaxDays: 7,
+    allowWebhooks: false,
+    allowCustomDomains: false,
+    allowUptime: false,
+    allowDelegatedNs: false,
+    allowCertificate: false,
+    allowPrioritySupport: false,
     priority: 0,
   },
   SILVER: {
@@ -57,16 +91,29 @@ export const PLANS: Record<PlanId, Plan> = {
       "Up to 30 subdomains",
       "500 DNS records",
       "All DNS record types",
-      "Cloudflare proxy (orange cloud)",
-      "REST API + CLI access",
-      "Activity logs (30-day retention)",
-      "Webhook notifications",
-      "Email support",
+      "Cloudflare proxy & delegated NS",
+      "Up to 3 custom domains",
+      "Up to 10 uptime monitors",
+      "Up to 5 webhook endpoints",
+      "Up to 10 API keys & CLI access",
+      "Ownership PDF certificates",
+      "30-day activity & DNS analytics",
+      "Email ticket support",
     ],
     maxSubdomains: 30,
     maxDnsRecords: 500,
     maxApiKeys: 10,
+    maxWebhooks: 5,
+    maxCustomDomains: 3,
+    maxUptimeMonitors: 10,
     activityRetentionDays: 30,
+    analyticsMaxDays: 30,
+    allowWebhooks: true,
+    allowCustomDomains: true,
+    allowUptime: true,
+    allowDelegatedNs: true,
+    allowCertificate: true,
+    allowPrioritySupport: false,
     priority: 1,
   },
   GOLD: {
@@ -79,17 +126,29 @@ export const PLANS: Record<PlanId, Plan> = {
       "Up to 100 subdomains",
       "2,500 DNS records",
       "All DNS record types",
-      "Cloudflare proxy (orange cloud)",
-      "REST API + CLI access",
-      "Activity logs (90-day retention)",
-      "Webhook notifications",
-      "Team workspaces",
-      "Priority support",
+      "Cloudflare proxy & delegated NS",
+      "Up to 10 custom domains",
+      "Up to 50 uptime monitors",
+      "Up to 20 webhook endpoints",
+      "Up to 25 API keys & CLI access",
+      "Ownership PDF certificates",
+      "90-day activity & DNS analytics",
+      "Priority ticket support",
     ],
     maxSubdomains: 100,
     maxDnsRecords: 2500,
     maxApiKeys: 25,
+    maxWebhooks: 20,
+    maxCustomDomains: 10,
+    maxUptimeMonitors: 50,
     activityRetentionDays: 90,
+    analyticsMaxDays: 90,
+    allowWebhooks: true,
+    allowCustomDomains: true,
+    allowUptime: true,
+    allowDelegatedNs: true,
+    allowCertificate: true,
+    allowPrioritySupport: true,
     priority: 2,
   },
 };
@@ -101,7 +160,7 @@ function parseFeatureLimit(features: string[] | null | undefined, pattern: RegEx
     const match = pattern.exec(item.replace(/,/g, ""));
     if (match?.[1]) {
       const parsed = Number(match[1]);
-      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
     }
   }
   return null;
@@ -120,8 +179,40 @@ export function mergePlanWithDb(
       ? dbRow.price
       : defaultPlan.price;
 
-  const parsedSubdomains = parseFeatureLimit(features, /up to\s+(\d+)\s+subdomains?/i);
-  const parsedDnsRecords = parseFeatureLimit(features, /(\d+)\s+dns\s+records?/i);
+  const maxSubdomains =
+    typeof dbRow?.max_subdomains === "number"
+      ? dbRow.max_subdomains
+      : (parseFeatureLimit(features, /up to\s+(\d+)\s+subdomains?/i) ?? defaultPlan.maxSubdomains);
+
+  const maxDnsRecords =
+    typeof dbRow?.max_dns_records === "number"
+      ? dbRow.max_dns_records
+      : (parseFeatureLimit(features, /(\d+)\s+dns\s+records?/i) ?? defaultPlan.maxDnsRecords);
+
+  const maxApiKeys =
+    typeof dbRow?.max_api_keys === "number"
+      ? dbRow.max_api_keys
+      : (parseFeatureLimit(features, /(\d+)\s+api\s+keys?/i) ?? defaultPlan.maxApiKeys);
+
+  const maxWebhooks =
+    typeof dbRow?.max_webhooks === "number"
+      ? dbRow.max_webhooks
+      : defaultPlan.maxWebhooks;
+
+  const maxCustomDomains =
+    typeof dbRow?.max_custom_domains === "number"
+      ? dbRow.max_custom_domains
+      : defaultPlan.maxCustomDomains;
+
+  const maxUptimeMonitors =
+    typeof dbRow?.max_uptime_monitors === "number"
+      ? dbRow.max_uptime_monitors
+      : defaultPlan.maxUptimeMonitors;
+
+  const activityRetentionDays =
+    typeof dbRow?.activity_retention_days === "number"
+      ? dbRow.activity_retention_days
+      : defaultPlan.activityRetentionDays;
 
   return {
     ...defaultPlan,
@@ -130,14 +221,43 @@ export function mergePlanWithDb(
     price,
     priceDisplay: `₹${price}`,
     features,
-    maxSubdomains: dbRow?.max_subdomains ?? parsedSubdomains ?? defaultPlan.maxSubdomains,
-    maxDnsRecords: dbRow?.max_dns_records ?? parsedDnsRecords ?? defaultPlan.maxDnsRecords,
+    maxSubdomains,
+    maxDnsRecords,
+    maxApiKeys,
+    maxWebhooks,
+    maxCustomDomains,
+    maxUptimeMonitors,
+    activityRetentionDays,
+    analyticsMaxDays: activityRetentionDays,
+    allowWebhooks: maxWebhooks > 0,
+    allowCustomDomains: maxCustomDomains > 0,
+    allowUptime: maxUptimeMonitors > 0,
+    allowDelegatedNs: defaultPlan.priority >= 1,
+    allowCertificate: defaultPlan.priority >= 1,
+    allowPrioritySupport: defaultPlan.priority >= 2,
     ...(dbRow ? { dbId: dbRow.id ?? null, isActive: dbRow.is_active ?? true } : {}),
   };
 }
 
+export function planSupportsFeature(plan: Plan, feature: PlanFeature): boolean {
+  switch (feature) {
+    case "webhooks":
+      return plan.allowWebhooks && plan.maxWebhooks > 0;
+    case "custom_domains":
+      return plan.allowCustomDomains && plan.maxCustomDomains > 0;
+    case "uptime":
+      return plan.allowUptime && plan.maxUptimeMonitors > 0;
+    case "delegated_ns":
+      return plan.allowDelegatedNs;
+    case "certificate":
+      return plan.allowCertificate;
+    case "priority_support":
+      return plan.allowPrioritySupport;
+  }
+}
+
 export function getPlan(planId: string): Plan {
-  return PLANS[planId.toUpperCase() as PlanId] ?? PLANS.BRONZE;
+  return PLANS[(planId || "BRONZE").toUpperCase() as PlanId] ?? PLANS.BRONZE;
 }
 
 export function getUpgradablePlans(currentPlanId: string): Plan[] {

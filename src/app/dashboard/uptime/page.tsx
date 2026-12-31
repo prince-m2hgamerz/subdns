@@ -9,7 +9,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { LoadingState, EmptyState } from "@/components/ui/state";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { HeartPulse, Plus, Trash2, Play, Pause, RefreshCw, Clock, Activity, Pencil } from "lucide-react";
+import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
+import { HeartPulse, Plus, Trash2, Play, Pause, RefreshCw, Clock, Activity, Pencil, Lock } from "lucide-react";
 
 interface Subdomain {
   id: string;
@@ -33,6 +35,8 @@ interface Monitor {
 
 export default function UptimePage() {
   const [monitors, setMonitors] = useState<Monitor[]>([]);
+  const [allowed, setAllowed] = useState(true);
+  const [monitorLimit, setMonitorLimit] = useState(0);
   const [subdomains, setSubdomains] = useState<Subdomain[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -51,7 +55,11 @@ export default function UptimePage() {
     fetch("/api/uptime")
       .then((r) => r.json())
       .then((res) => {
-        if (res.success) setMonitors(res.data);
+        if (res.success) {
+          setMonitors(res.data);
+          setAllowed(res.allowed !== false);
+          setMonitorLimit(res.limit ?? 0);
+        }
       })
       .finally(() => setLoading(false));
   }, []);
@@ -152,11 +160,32 @@ export default function UptimePage() {
           <h1 className="text-xl font-medium tracking-tight">Uptime Monitoring</h1>
           <p className="mt-1 text-sm text-muted-foreground">Monitor your subdomains and get notified on downtime.</p>
         </div>
-        <Button size="sm" onClick={() => setShowForm(!showForm)}>
+        <Button size="sm" disabled={!allowed} onClick={() => setShowForm(!showForm)}>
           <Plus className="h-4 w-4" />
           Add Monitor
         </Button>
       </div>
+
+      {!loading && !allowed && (
+        <Card className="border-[#3186ff]/30 bg-[#edf4ff]/60 p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <Lock className="mt-0.5 h-5 w-5 shrink-0 text-[#3186ff]" />
+              <div>
+                <p className="text-sm font-medium text-foreground">
+                  Uptime Monitoring requires Silver (₹49/mo) or Gold (₹149/mo)
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Upgrade to create automated HTTP monitors and downtime alerts (limit: {monitorLimit}).
+                </p>
+              </div>
+            </div>
+            <Link href="/dashboard/upgrade?plan=SILVER" className={buttonVariants({ variant: "primary", size: "sm" })}>
+              Upgrade Plan
+            </Link>
+          </div>
+        </Card>
+      )}
 
       {showForm && (
         <Card className="space-y-4 p-5">

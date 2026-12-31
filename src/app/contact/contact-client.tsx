@@ -7,12 +7,24 @@ import { Footer } from "@/components/landing/footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Send, CheckCircle, Mail, BookOpen, Clock } from "lucide-react";
+import { Send, CheckCircle, Mail, BookOpen, Clock, Ticket, ArrowRight } from "lucide-react";
+import { FaqBrowser } from "@/components/support/faq-browser";
+import { SUPPORT_CATEGORY_LABELS, type SupportCategory } from "@/lib/support";
 
 export function ContactPage() {
-  const [form, setForm] = useState({ name: "", email: "", subject: "", message: "" });
+  const [form, setForm] = useState({
+    name: "",
+    email: "",
+    category: "GENERAL" as SupportCategory,
+    subject: "",
+    message: "",
+  });
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  const [ticketResult, setTicketResult] = useState<{
+    ticketId?: string | null;
+    ticketNumber?: string | null;
+  } | null>(null);
   const [error, setError] = useState("");
 
   async function handleSubmit(e: React.FormEvent) {
@@ -27,11 +39,15 @@ export function ContactPage() {
         body: JSON.stringify(form),
       });
 
+      const data = await res.json();
       if (!res.ok) {
-        const data = await res.json();
         throw new Error(data.error || "Failed to send message");
       }
 
+      setTicketResult({
+        ticketId: data.ticketId || null,
+        ticketNumber: data.ticketNumber || null,
+      });
       setDone(true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to send message");
@@ -52,12 +68,30 @@ export function ContactPage() {
                   <CheckCircle className="h-6 w-6" />
                 </div>
                 <h1 className="text-2xl font-medium tracking-tight text-foreground">Message sent</h1>
+                {ticketResult?.ticketNumber && (
+                  <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1 font-mono text-xs font-medium text-foreground">
+                    <Ticket className="h-3.5 w-3.5 text-accent" />
+                    {ticketResult.ticketNumber}
+                  </div>
+                )}
                 <p className="mt-2 text-sm text-muted-foreground">
-                  We&apos;ll get back to you as soon as possible.
+                  {ticketResult?.ticketNumber
+                    ? "Your support ticket has been logged and a confirmation was emailed to you."
+                    : "We'll get back to you as soon as possible."}
                 </p>
-                <div className="mt-6">
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  {ticketResult?.ticketId && (
+                    <Link href={`/dashboard/support/${ticketResult.ticketId}`}>
+                      <Button variant="primary" size="lg">
+                        Track Ticket
+                        <ArrowRight className="h-4 w-4" />
+                      </Button>
+                    </Link>
+                  )}
                   <Link href="/">
-                    <Button variant="primary" size="lg">Back to Home</Button>
+                    <Button variant={ticketResult?.ticketId ? "outline" : "primary"} size="lg">
+                      Back to Home
+                    </Button>
                   </Link>
                 </div>
               </div>
@@ -119,15 +153,37 @@ export function ContactPage() {
                       </div>
                     </div>
 
-                    <div className="space-y-2">
-                      <Label htmlFor="contact-subject">Subject</Label>
-                      <Input
-                        id="contact-subject"
-                        required
-                        placeholder="How can we help?"
-                        value={form.subject}
-                        onChange={(e) => setForm({ ...form, subject: e.target.value })}
-                      />
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label htmlFor="contact-category">Topic</Label>
+                        <select
+                          id="contact-category"
+                          value={form.category}
+                          onChange={(e) =>
+                            setForm({ ...form, category: e.target.value as SupportCategory })
+                          }
+                          className="flex h-10 w-full rounded-xl border border-border-strong bg-input px-3.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {(
+                            Object.entries(SUPPORT_CATEGORY_LABELS) as [SupportCategory, string][]
+                          ).map(([key, label]) => (
+                            <option key={key} value={key}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="contact-subject">Subject</Label>
+                        <Input
+                          id="contact-subject"
+                          required
+                          placeholder="How can we help?"
+                          value={form.subject}
+                          onChange={(e) => setForm({ ...form, subject: e.target.value })}
+                        />
+                      </div>
                     </div>
 
                     <div className="space-y-2">
@@ -157,6 +213,16 @@ export function ContactPage() {
                 </div>
               </div>
             )}
+
+            <div className="mx-auto mt-16 max-w-4xl border-t border-border pt-12">
+              <FaqBrowser
+                actionHref="/dashboard/support"
+                actionLabel="Open Support Portal"
+                onSelectCategory={(cat) => {
+                  setForm((prev) => ({ ...prev, category: cat }));
+                }}
+              />
+            </div>
           </div>
         </section>
       </main>

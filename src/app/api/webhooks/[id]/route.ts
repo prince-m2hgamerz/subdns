@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
+import { checkPlanFeature } from "@/lib/subscription";
 import { assertSafePublicTarget } from "@/lib/url-safety";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -53,6 +54,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   const { id } = await params;
+  const gate = await checkPlanFeature(userId, "webhooks");
+  if (!gate.ok) {
+    return NextResponse.json({ error: gate.error }, { status: 403 });
+  }
   const body = await req.json();
   const update: Record<string, unknown> = {};
 

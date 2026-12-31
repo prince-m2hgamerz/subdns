@@ -3,8 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { generateApiKey } from "@/lib/utils";
 import { logActivity } from "@/lib/activity";
 import { getUserId } from "@/lib/get-user-id";
-import { getLivePlan } from "@/lib/plans-server";
-import { checkPlanAccess } from "@/lib/subscription";
+import { getEffectiveUserPlan } from "@/lib/subscription";
 import { notify } from "@/lib/notifications";
 
 export async function GET(req: NextRequest) {
@@ -44,17 +43,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Name is required" }, { status: 400 });
   }
 
-  const { data: user } = await supabase
-    .from("users")
-    .select("plan")
-    .eq("id", userId)
-    .single();
-  const plan = await getLivePlan(user?.plan ?? "BRONZE");
-
-  const access = await checkPlanAccess(userId, plan.id);
-  if (!access.ok) {
-    return NextResponse.json({ error: access.error }, { status: 403 });
-  }
+  const effective = await getEffectiveUserPlan(userId);
+  const plan = effective.plan;
 
   const { count: apiKeyCount } = await supabase
     .from("api_keys")

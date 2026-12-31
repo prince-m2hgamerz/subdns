@@ -21,10 +21,14 @@ export type WebhookEvent =
   | "account.warning"
   | "plan.changed"
   | "subscription.due"
+  | "subscription.overdue"
+  | "payment.failed"
   | "report.status"
   | "api_key.created"
   | "api_key.deleted"
   | "user.login"
+  | "support.ticket.created"
+  | "support.ticket.updated"
   | "custom_domain.created";
 
 export const ALL_WEBHOOK_EVENTS: WebhookEvent[] = [
@@ -50,10 +54,14 @@ export const ALL_WEBHOOK_EVENTS: WebhookEvent[] = [
   "account.warning",
   "plan.changed",
   "subscription.due",
+  "subscription.overdue",
+  "payment.failed",
   "report.status",
   "api_key.created",
   "api_key.deleted",
   "user.login",
+  "support.ticket.created",
+  "support.ticket.updated",
   "custom_domain.created",
 ];
 
@@ -80,10 +88,14 @@ export const WEBHOOK_EVENT_LABELS: Record<WebhookEvent, string> = {
   "account.warning": "Account Warning",
   "plan.changed": "Plan Changed",
   "subscription.due": "Subscription Due",
+  "subscription.overdue": "Subscription Overdue",
+  "payment.failed": "Payment Failed",
   "report.status": "Report Status",
   "api_key.created": "API Key Created",
   "api_key.deleted": "API Key Deleted",
   "user.login": "Account Sign-In",
+  "support.ticket.created": "Support Ticket Created",
+  "support.ticket.updated": "Support Ticket Updated",
   "custom_domain.created": "Custom Domain Created",
 };
 

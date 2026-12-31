@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
+import { checkPlanFeature } from "@/lib/subscription";
 import { headers } from "next/headers";
 import PDFDocument from "pdfkit";
 import fs from "fs";
@@ -55,6 +56,11 @@ export async function GET(
     const userId = await getUserId(req);
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const certGate = await checkPlanFeature(userId, "certificate");
+    if (!certGate.ok) {
+      return NextResponse.json({ error: certGate.error }, { status: 403 });
     }
 
     const { id } = await params;

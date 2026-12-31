@@ -9,7 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState, LoadingState } from "@/components/ui/state";
-import { Globe, Plus, Loader2, CheckCircle, XCircle, Trash2, RefreshCw } from "lucide-react";
+import Link from "next/link";
+import { Globe, Plus, Loader2, CheckCircle, XCircle, Trash2, RefreshCw, Lock } from "lucide-react";
+import { buttonVariants } from "@/components/ui/button";
 
 interface CustomDomain {
   id: string;
@@ -29,6 +31,8 @@ interface SubdomainOption {
 export default function CustomDomainsPage() {
   const { status: authStatus } = useSession();
   const [domains, setDomains] = useState<CustomDomain[]>([]);
+  const [allowed, setAllowed] = useState(true);
+  const [domainLimit, setDomainLimit] = useState(0);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
   const [newDomain, setNewDomain] = useState("");
@@ -43,6 +47,8 @@ export default function CustomDomainsPage() {
       if (res.ok) {
         const data = await res.json();
         setDomains(data.data || []);
+        setAllowed(data.allowed !== false);
+        setDomainLimit(data.limit ?? 0);
       }
     } finally {
       setLoading(false);
@@ -57,7 +63,11 @@ export default function CustomDomainsPage() {
         if (!active) return;
         if (domRes.ok) {
           const data = await domRes.json();
-          if (active) setDomains(data.data || []);
+          if (active) {
+            setDomains(data.data || []);
+            setAllowed(data.allowed !== false);
+            setDomainLimit(data.limit ?? 0);
+          }
         }
         if (subRes.ok) {
           const data = await subRes.json();
@@ -158,11 +168,37 @@ export default function CustomDomainsPage() {
             Bring your own domain and point it to your SubDNS records
           </p>
         </div>
-        <Button variant="primary" size="sm" onClick={() => setShowAddForm(!showAddForm)}>
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={!allowed}
+          onClick={() => setShowAddForm(!showAddForm)}
+        >
           <Plus className="h-4 w-4" />
           Add Domain
         </Button>
       </div>
+
+      {!loading && !allowed && (
+        <Card className="border-[#3186ff]/30 bg-[#edf4ff]/60">
+          <CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <Lock className="mt-0.5 h-5 w-5 shrink-0 text-[#3186ff]" />
+              <div>
+                <p className="text-sm font-medium text-foreground">
+                  Custom Domains require Silver (₹49/mo) or Gold (₹149/mo)
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Your current plan does not include Bring-Your-Own-Domain (limit: {domainLimit}).
+                </p>
+              </div>
+            </div>
+            <Link href="/dashboard/upgrade?plan=SILVER" className={buttonVariants({ variant: "primary", size: "sm" })}>
+              Upgrade Plan
+            </Link>
+          </CardContent>
+        </Card>
+      )}
 
       {showAddForm && (
         <Card>

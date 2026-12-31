@@ -20,6 +20,7 @@ import {
   Receipt,
   Code2,
   Bot,
+  LifeBuoy,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/logo";
@@ -41,6 +42,7 @@ const links = [
   { href: "/dashboard/upgrade", icon: Zap, label: "Upgrade" },
   { href: "/dashboard/tutorials", icon: BookOpen, label: "Tutorials" },
   { href: "/dashboard/reports", icon: Bug, label: "My Reports" },
+  { href: "/dashboard/support", icon: LifeBuoy, label: "Support" },
   { href: "/verify", icon: Shield, label: "Certificate Verify" },
 ];
 

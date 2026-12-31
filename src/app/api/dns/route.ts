@@ -4,8 +4,7 @@ import { createDnsRecord, detectDuplicateRecords, validateDnsRecord } from "@/li
 import { logActivity } from "@/lib/activity";
 import { getUserId } from "@/lib/get-user-id";
 import { camelCaseKeys } from "@/lib/transform";
-import { getLivePlan } from "@/lib/plans-server";
-import { checkPlanAccess } from "@/lib/subscription";
+import { getEffectiveUserPlan } from "@/lib/subscription";
 import { notify } from "@/lib/notifications";
 
 export async function POST(req: NextRequest) {
@@ -42,22 +41,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Subdomain not found" }, { status: 404 });
   }
 
-  const { data: recUser } = await supabase
-    .from("users")
-    .select("plan")
-    .eq("id", userId)
-    .single();
-  const plan = await getLivePlan(recUser?.plan ?? "BRONZE");
-
-  const access = await checkPlanAccess(userId, plan.id);
-  if (!access.ok) {
-    return NextResponse.json({ error: access.error }, { status: 403 });
-  }
+  const effective = await getEffectiveUserPlan(userId);
+  const plan = effective.plan;
 
   const { count: recordCount } = await supabase
     .from("dns_records")
-    .select("*", { count: "exact", head: true })
-    .eq("subdomain_id", subdomainId);
+    .select("*, subdomains!inner(user_id)", { count: "exact", head: true })
+    .eq("subdomains.user_id", userId);
 
   if ((recordCount ?? 0) >= plan.maxDnsRecords) {
     return NextResponse.json({ error: `DNS record limit (${plan.maxDnsRecords}) reached. Upgrade your plan.` }, { status: 429 });
