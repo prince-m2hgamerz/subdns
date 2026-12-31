@@ -6,6 +6,7 @@ import { getEffectiveUserPlan } from "@/lib/subscription";
 import { logActivity } from "@/lib/activity";
 import { notify } from "@/lib/notifications";
 import { sendCustomAdminEmail } from "@/lib/email";
+import { applyRateLimit } from "@/lib/rate-limit";
 import {
   SUPPORT_CATEGORIES,
   SUPPORT_PRIORITIES,
@@ -36,12 +37,6 @@ export async function GET(req: NextRequest) {
     isAdminScope = true;
   }
 
-  const { data: actor } = await supabase
-    .from("users")
-    .select("email, plan")
-    .eq("id", userId)
-    .maybeSingle();
-
   let query = supabase
     .from("support_tickets")
     .select("*")
@@ -49,11 +44,7 @@ export async function GET(req: NextRequest) {
     .limit(200);
 
   if (!isAdminScope) {
-    if (actor?.email) {
-      query = query.or(`user_id.eq.${userId},contact_email.eq.${actor.email}`);
-    } else {
-      query = query.eq("user_id", userId);
-    }
+    query = query.eq("user_id", userId);
   }
 
   if (statusFilter && statusFilter !== "ALL") {
@@ -99,6 +90,14 @@ export async function POST(req: NextRequest) {
   const userId = await getUserId(req);
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const ticketRl = await applyRateLimit(req, "support-ticket-create", 6, 900, userId);
+  if (!ticketRl.allowed) {
+    return NextResponse.json(
+      { error: "Rate limit exceeded for opening support tickets. Please wait." },
+      { status: 429, headers: ticketRl.headers },
+    );
   }
 
   const { data: user } = await supabase

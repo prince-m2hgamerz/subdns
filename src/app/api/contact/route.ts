@@ -6,15 +6,40 @@ import { camelCaseKeys } from "@/lib/transform";
 import { notify } from "@/lib/notifications";
 import { sendCustomAdminEmail, sendNotificationEmail } from "@/lib/email";
 import { generateTicketNumber, SUPPORT_CATEGORIES, type SupportCategory } from "@/lib/support";
+import { applyRateLimit } from "@/lib/rate-limit";
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function POST(req: NextRequest) {
-  const { name, email, subject, message, category: rawCategory } = await req.json();
+  const ipLimit = await applyRateLimit(req, "contact-submit-ip", 5, 900);
+  if (!ipLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many contact requests. Please wait before trying again." },
+      { status: 429, headers: ipLimit.headers },
+    );
+  }
 
-  if (!name || !email || !subject || !message) {
-    return NextResponse.json({ error: "All fields are required" }, { status: 400 });
+  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 120) : "";
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const subject = typeof body.subject === "string" ? body.subject.trim().slice(0, 200) : "";
+  const message = typeof body.message === "string" ? body.message.trim().slice(0, 10000) : "";
+  const rawCategory = body.category;
+
+  if (!name || !email || !subject || !message || !EMAIL_REGEX.test(email)) {
+    return NextResponse.json({ error: "Valid name, email, subject, and message are required" }, { status: 400 });
   }
 
   const userId = await getUserId(req);
+  if (!userId) {
+    const emailLimit = await applyRateLimit(req, "contact-submit-email", 2, 3600, email);
+    if (!emailLimit.allowed) {
+      return NextResponse.json(
+        { error: "Hourly inquiry limit reached for this email address." },
+        { status: 429, headers: emailLimit.headers },
+      );
+    }
+  }
   const ip = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || undefined;
   const userAgent = req.headers.get("user-agent") || undefined;
 
@@ -78,6 +103,7 @@ export async function POST(req: NextRequest) {
       });
     } catch {}
   } else if (email && ticket?.id) {
+    // Do not echo arbitrary unauthenticated subject text back to third-party email addresses
     try {
       await sendNotificationEmail(
         email,
@@ -85,7 +111,7 @@ export async function POST(req: NextRequest) {
         {
           ticketId: ticket.id,
           ticketNumber,
-          subject,
+          subject: "General inquiry received",
           category: normalizedCat,
           priority: "NORMAL",
         },

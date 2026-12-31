@@ -109,23 +109,45 @@ export async function verifyPayment(orderId: string): Promise<{
   };
 }
 
+const MAX_WEBHOOK_AGE_MS = 24 * 60 * 60 * 1000; // 24h covers Cashfree webhook retries
+const MAX_WEBHOOK_FUTURE_SKEW_MS = 5 * 60 * 1000; // 5m clock skew allowance
+
 export async function verifyWebhookSignature(
   signature: string,
   timestamp: string,
-  body: string
+  body: string,
+  options?: { maxAgeMs?: number; maxFutureSkewMs?: number; nowMs?: number }
 ): Promise<boolean> {
   const config = await getConfig();
-  if (!config.secretKey || !signature || !timestamp) {
+  const cleanTimestamp = timestamp.trim();
+  const cleanSignature = signature.trim();
+  if (!config.secretKey || !cleanSignature || !cleanTimestamp) {
     return false;
   }
 
-  const payload = `${body}${timestamp}`;
+  // Reject invalid, non-positive, far-future, or stale (>24h) webhook timestamps.
+  // Cashfree sends x-webhook-timestamp in milliseconds and reuses the original
+  // event timestamp across retries (e.g. 2m, 10m, 30m, or hours later).
+  const rawTs = Number(cleanTimestamp);
+  if (!Number.isFinite(rawTs) || rawTs <= 0) {
+    return false;
+  }
+  const tsMs = rawTs < 1e12 ? rawTs * 1000 : rawTs;
+  const nowMs = options?.nowMs ?? Date.now();
+  const maxAgeMs = options?.maxAgeMs ?? MAX_WEBHOOK_AGE_MS;
+  const maxFutureSkewMs = options?.maxFutureSkewMs ?? MAX_WEBHOOK_FUTURE_SKEW_MS;
+  if (nowMs - tsMs > maxAgeMs || tsMs - nowMs > maxFutureSkewMs) {
+    return false;
+  }
+
+  // Cashfree specification: base64(HMAC-SHA256(secretKey, timestamp + rawBody))
+  const payload = `${timestamp}${body}`;
   const computedSignature = createHmac("sha256", config.secretKey)
     .update(payload)
-    .digest("hex");
+    .digest("base64");
 
   const expectedBuf = Buffer.from(computedSignature, "utf-8");
-  const providedBuf = Buffer.from(signature, "utf-8");
+  const providedBuf = Buffer.from(cleanSignature, "utf-8");
   if (expectedBuf.length !== providedBuf.length) {
     return false;
   }

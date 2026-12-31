@@ -42,6 +42,10 @@ client_secret_*.json
 .vercel
 .env.vercel
 .env.vercel.*
+.env.vercel-check
+
+# security audit deliverables (keep local only)
+/security/
 
 # typescript
 *.tsbuildinfo

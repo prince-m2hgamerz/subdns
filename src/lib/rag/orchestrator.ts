@@ -9,6 +9,7 @@ import {
 import { searchKnowledge, formatKnowledgeContext } from "./search";
 import { TOOLS_PROMPT_BLOCK } from "./tools";
 import { executeTool } from "./executor";
+import { applyRateLimit } from "@/lib/rate-limit";
 
 interface ToolCallResponse {
   tool: string | null;
@@ -137,6 +138,11 @@ export async function handleChat(
   const userId = await getUserId(req);
   if (!userId) {
     return { error: "Unauthorized", status: 401 };
+  }
+
+  const chatRl = await applyRateLimit(req, "agent-chat-user", 20, 600, userId);
+  if (!chatRl.allowed) {
+    return { error: "AI assistant rate limit reached. Please wait a few minutes.", status: 429 };
   }
 
   try {

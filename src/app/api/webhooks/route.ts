@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
     .from("webhooks")
     .insert({
       user_id: userId,
-      url,
+      url: targetCheck.url.toString(),
       events,
       secret: secret || null,
       max_retries: max_retries ?? 3,

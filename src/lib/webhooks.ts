@@ -1,7 +1,7 @@
 import "server-only";
 import { createHmac } from "crypto";
 import { supabase } from "./supabase";
-import { assertSafePublicTarget } from "./url-safety";
+import { assertSafePublicTarget, safePublicFetch } from "./url-safety";
 export * from "./webhook-constants";
 import type { WebhookEvent } from "./webhook-constants";
 
@@ -103,16 +103,15 @@ async function deliver(
       };
     }
 
-    const res = await fetch(safety.url.toString(), {
+    const res = await safePublicFetch(safety, {
       method: "POST",
       headers,
       body,
       redirect: "error",
-      signal: AbortSignal.timeout(10000),
+      timeoutMs: 10000,
     });
 
-    const responseBody = await res.text().catch(() => "");
-    return { status: res.status, ok: res.ok, responseBody, durationMs: Date.now() - start };
+    return { status: res.status, ok: res.ok, responseBody: res.body, durationMs: Date.now() - start };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Request failed";
     return { status: 0, ok: false, responseBody: message, durationMs: Date.now() - start };

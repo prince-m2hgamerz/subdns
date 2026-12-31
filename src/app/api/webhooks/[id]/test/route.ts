@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
 import { checkPlanFeature } from "@/lib/subscription";
-import { assertSafePublicTarget } from "@/lib/url-safety";
+import { assertSafePublicTarget, safePublicFetch } from "@/lib/url-safety";
 import { createHmac } from "crypto";
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -56,15 +56,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   let responseBody = "";
 
   try {
-    const res = await fetch(safetyCheck.url.toString(), {
+    const res = await safePublicFetch(safetyCheck, {
       method: "POST",
       headers,
       body,
       redirect: "error",
-      signal: AbortSignal.timeout(10000),
+      timeoutMs: 10000,
     });
     status = res.status;
-    responseBody = await res.text().catch(() => "");
+    responseBody = res.body;
   } catch (err) {
     status = 0;
     responseBody = err instanceof Error ? err.message : "Request failed";

@@ -2,11 +2,20 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { supabase } from "@/lib/supabase";
 import { getSettings } from "@/lib/settings-store";
+import { applyRateLimit } from "@/lib/rate-limit";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function POST(req: Request) {
   try {
+    const ipLimit = await applyRateLimit(req, "auth-register-ip", 8, 900);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        { success: false, error: "Too many registration attempts. Please try again later." },
+        { status: 429, headers: ipLimit.headers },
+      );
+    }
+
     const body = (await req.json().catch(() => null)) as
       | { name?: unknown; email?: unknown; password?: unknown }
       | null;

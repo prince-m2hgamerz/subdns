@@ -1,5 +1,5 @@
 import { supabaseService } from "./supabase";
-import { assertSafePublicTarget } from "./url-safety";
+import { assertSafePublicTarget, safePublicFetch } from "./url-safety";
 
 interface MonitorRow {
   id: string;
@@ -119,7 +119,8 @@ export async function toggleMonitor(id: string, userId: string): Promise<boolean
   const { error } = await supabaseService
     .from("uptime_monitors")
     .update({ is_active: !monitor.is_active, updated_at: new Date().toISOString() })
-    .eq("id", id);
+    .eq("id", id)
+    .eq("user_id", userId);
   return !error;
 }
 
@@ -138,16 +139,13 @@ export async function runCheck(monitorId: string): Promise<{ status: "UP" | "DOW
       await updateMonitorStatus(monitorId, "DOWN");
       return { status: "DOWN", statusCode: null, responseTimeMs: 0, errorMessage: safety.error };
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), (monitor.timeout || 30) * 1000);
-    const res = await fetch(safety.url.toString(), {
-      signal: controller.signal,
+    const res = await safePublicFetch(safety, {
       method: "HEAD",
       redirect: "manual",
+      timeoutMs: (monitor.timeout || 30) * 1000,
     });
-    clearTimeout(timer);
     const elapsed = Date.now() - start;
-    const isUp = res.status < 500;
+    const isUp = res.status > 0 && res.status < 500;
     await recordCheck(monitorId, isUp ? "UP" : "DOWN", res.status, elapsed, null);
     await updateMonitorStatus(monitorId, isUp ? "UP" : "DOWN");
     return { status: isUp ? "UP" : "DOWN", statusCode: res.status, responseTimeMs: elapsed, errorMessage: null };

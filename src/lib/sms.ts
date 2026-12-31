@@ -1,8 +1,12 @@
-const SMSGATE_LOGIN = "ADJN6P";
-const SMSGATE_PASSWORD = "_2i9az-y3iwlnp";
-const SMSGATE_API_BASE = "https://sms-api.m2hio.in";
+const SMSGATE_API_BASE = process.env.SMSGATE_API_BASE || "https://sms-api.m2hio.in";
 
 export async function sendSms(phone: string, message: string): Promise<boolean> {
+  const login = process.env.SMSGATE_LOGIN?.trim();
+  const password = process.env.SMSGATE_PASSWORD?.trim();
+  if (!login || !password) {
+    return false;
+  }
+
   try {
     const response = await fetch(
       `${SMSGATE_API_BASE}/api/3rdparty/v1/message`,
@@ -10,7 +14,7 @@ export async function sendSms(phone: string, message: string): Promise<boolean> 
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Basic ${Buffer.from(`${SMSGATE_LOGIN}:${SMSGATE_PASSWORD}`).toString("base64")}`,
+          Authorization: `Basic ${Buffer.from(`${login}:${password}`).toString("base64")}`,
         },
         body: JSON.stringify({
           textMessage: { text: message },

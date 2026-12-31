@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
 import { verifyWebhookSignature } from "@/lib/cashfree";
+import { supabase } from "@/lib/supabase";
+import { getCached, setCache } from "@/lib/redis";
+import { getTrustedClientIp } from "@/lib/rate-limit";
 import {
   activateSubscriptionOrder,
   handleFailedSubscriptionPayment,
 } from "@/lib/billing-engine";
 
 const WEBHOOK_BODY_LIMIT = 1024 * 100;
-const processedIds = new Set<string>();
-setInterval(() => processedIds.clear(), 300_000);
+const EVENT_REPLAY_TTL_SECONDS = 86_400; // 24 hours
 
 const allowedIps = (process.env.CASHFREE_WEBHOOK_IPS || "")
   .split(",")
@@ -16,10 +18,7 @@ const allowedIps = (process.env.CASHFREE_WEBHOOK_IPS || "")
 
 function isAllowedIp(req: Request): boolean {
   if (allowedIps.length === 0) return true;
-  const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    "";
+  const ip = getTrustedClientIp(req.headers);
   return allowedIps.includes(ip);
 }
 
@@ -29,7 +28,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const eventId = req.headers.get("x-webhook-id") || "";
+    const eventId = (
+      req.headers.get("x-webhook-id") ||
+      req.headers.get("x-idempotency-key") ||
+      ""
+    ).trim();
     const body = await req.text();
     if (body.length > WEBHOOK_BODY_LIMIT) {
       return NextResponse.json({ error: "Payload too large" }, { status: 413 });
@@ -44,24 +47,53 @@ export async function POST(req: Request) {
     }
 
     if (eventId) {
-      if (processedIds.has(eventId)) {
-        return NextResponse.json({ success: true });
+      const replayKey = `cashfree_webhook_evt:${eventId}`;
+      const alreadyProcessed = await getCached<boolean>(replayKey);
+      if (alreadyProcessed) {
+        return NextResponse.json({ success: true, deduplicated: true });
       }
-      processedIds.add(eventId);
     }
 
     const payload = JSON.parse(body);
     const orderId = payload?.data?.order?.order_id;
+    const orderCurrency = String(payload?.data?.order?.order_currency || "INR").toUpperCase();
     const orderStatus = String(payload?.data?.order?.order_status || "").toUpperCase();
     const paymentStatus = String(payload?.data?.payment?.payment_status || "").toUpperCase();
-    const paidAmount = payload?.data?.order?.order_amount;
+    const rawAmount = payload?.data?.payment?.payment_amount ?? payload?.data?.order?.order_amount;
+    const paidAmount = Number(rawAmount);
     const paymentMessage = payload?.data?.payment?.payment_message;
 
-    if (!orderId) {
+    if (!orderId || typeof orderId !== "string") {
       return NextResponse.json({ error: "Missing order_id" }, { status: 400 });
     }
 
+    const { data: orderRecord } = await supabase
+      .from("subscriptions")
+      .select("id, order_amount, status, plan, user_id")
+      .eq("order_id", orderId)
+      .maybeSingle();
+
+    if (!orderRecord) {
+      return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+
     if (orderStatus === "PAID" || paymentStatus === "SUCCESS") {
+      const expectedAmount = Number(orderRecord.order_amount ?? 0);
+      if (
+        orderCurrency !== "INR" ||
+        !Number.isFinite(paidAmount) ||
+        expectedAmount <= 0 ||
+        paidAmount < expectedAmount
+      ) {
+        await handleFailedSubscriptionPayment(
+          orderId,
+          `Payment validation mismatch (currency=${orderCurrency}, paid=${paidAmount}, expected=${expectedAmount})`,
+        );
+        return NextResponse.json(
+          { error: "Payment amount or currency mismatch" },
+          { status: 400 },
+        );
+      }
       await activateSubscriptionOrder(orderId, paidAmount);
     } else if (
       ["FAILED", "USER_DROPPED", "CANCELLED", "EXPIRED"].includes(orderStatus) ||
@@ -72,6 +104,11 @@ export async function POST(req: Request) {
           ? paymentMessage.trim()
           : `Payment status: ${paymentStatus || orderStatus}`;
       await handleFailedSubscriptionPayment(orderId, reason);
+    }
+
+    // Record event replay key only after DB processing succeeds so failed attempts can be retried
+    if (eventId) {
+      await setCache(`cashfree_webhook_evt:${eventId}`, true, EVENT_REPLAY_TTL_SECONDS);
     }
 
     return NextResponse.json({ success: true });

@@ -5,12 +5,21 @@ import { createOrder } from "@/lib/cashfree";
 import { getSettings } from "@/lib/settings-store";
 import { getLivePlan } from "@/lib/plans-server";
 import { getEffectiveUserPlan } from "@/lib/subscription";
+import { applyRateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
   try {
     const userId = await getUserId(req);
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const orderRl = await applyRateLimit(req, "payment-create-order", 10, 600, userId);
+    if (!orderRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many checkout requests. Please wait before trying again." },
+        { status: 429, headers: orderRl.headers },
+      );
     }
 
     const body = (await req.json().catch(() => null)) as {
