@@ -8,7 +8,21 @@ interface SiteStatsRow {
   updated_at?: string | null;
 }
 
-async function computeAndPersistStats(incrementVisit: boolean) {
+interface PublicStatsSnapshot {
+  subdomains: number;
+  dnsRecords: number;
+  users: number;
+  websiteVisits: number;
+  uptime: number;
+  updatedAt: string;
+}
+
+const STATS_CACHE_TTL_MS = 30_000;
+let cachedPublicStats: PublicStatsSnapshot | null = null;
+let cachedPublicStatsExpiresAt = 0;
+let inFlightPublicStats: Promise<PublicStatsSnapshot> | null = null;
+
+async function computeAndPersistStats(incrementVisit: boolean): Promise<PublicStatsSnapshot> {
   const [
     { count: totalUsers },
     { count: totalSubdomains },
@@ -42,32 +56,36 @@ async function computeAndPersistStats(incrementVisit: boolean) {
 
   const updatedAt = new Date().toISOString();
 
-  // Persist current live snapshot into site_stats
+  // Persist snapshot without blocking GET latency; await on explicit POST visit increment
+  const persistPromise = incrementVisit
+    ? supabase
+        .from("site_stats")
+        .update({
+          subdomains_created: subdomains,
+          dns_records_managed: dnsRecords,
+          active_users: users,
+          updated_at: updatedAt,
+        })
+        .eq("id", "global")
+    : supabase.from("site_stats").upsert(
+        {
+          id: "global",
+          subdomains_created: subdomains,
+          dns_records_managed: dnsRecords,
+          active_users: users,
+          website_visits: websiteVisits,
+          updated_at: updatedAt,
+        },
+        { onConflict: "id" },
+      );
+
   if (incrementVisit) {
-    await supabase
-      .from("site_stats")
-      .update({
-        subdomains_created: subdomains,
-        dns_records_managed: dnsRecords,
-        active_users: users,
-        updated_at: updatedAt,
-      })
-      .eq("id", "global");
+    await persistPromise;
   } else {
-    await supabase.from("site_stats").upsert(
-      {
-        id: "global",
-        subdomains_created: subdomains,
-        dns_records_managed: dnsRecords,
-        active_users: users,
-        website_visits: websiteVisits,
-        updated_at: updatedAt,
-      },
-      { onConflict: "id" },
-    );
+    void Promise.resolve(persistPromise).catch(() => {});
   }
 
-  return {
+  const snapshot: PublicStatsSnapshot = {
     subdomains,
     dnsRecords,
     users,
@@ -75,13 +93,29 @@ async function computeAndPersistStats(incrementVisit: boolean) {
     uptime: 99.9,
     updatedAt,
   };
+  cachedPublicStats = snapshot;
+  cachedPublicStatsExpiresAt = Date.now() + STATS_CACHE_TTL_MS;
+  return snapshot;
 }
 
 export async function GET() {
   try {
-    const stats = await computeAndPersistStats(false);
+    const now = Date.now();
+    if (cachedPublicStats && now < cachedPublicStatsExpiresAt) {
+      return NextResponse.json(cachedPublicStats, {
+        headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" },
+      });
+    }
+
+    if (!inFlightPublicStats) {
+      inFlightPublicStats = computeAndPersistStats(false).finally(() => {
+        inFlightPublicStats = null;
+      });
+    }
+
+    const stats = await inFlightPublicStats;
     return NextResponse.json(stats, {
-      headers: { "Cache-Control": "no-store, max-age=0" },
+      headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60" },
     });
   } catch (error) {
     const message =

@@ -1,33 +1,15 @@
 import { supabase } from "./supabase";
 import { PLANS, getPlan, planSupportsFeature, type Plan, type PlanFeature, type PlanId } from "./plans";
-import { getLivePlan } from "./plans-server";
+import { getLivePlans } from "./plans-server";
 import {
   expireStaleSubscriptionsForUser,
-  isSubscriptionRowExpired,
   type Subscription,
 } from "./billing-engine";
 
 export type { Subscription, SubscriptionStatus } from "./billing-engine";
 
-async function queryLatestActiveRow(userId: string): Promise<Subscription | null> {
-  const { data } = await supabase
-    .from("subscriptions")
-    .select("*")
-    .eq("user_id", userId)
-    .eq("status", "ACTIVE")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (!data) return null;
-  const sub = data as Subscription;
-  if (isSubscriptionRowExpired(sub)) return null;
-  return sub;
-}
-
 export async function getActiveSubscription(userId: string): Promise<Subscription | null> {
-  await expireStaleSubscriptionsForUser(userId);
-  return queryLatestActiveRow(userId);
+  return expireStaleSubscriptionsForUser(userId);
 }
 
 export async function isSubscriptionActive(userId: string): Promise<boolean> {
@@ -41,21 +23,21 @@ export async function getEffectiveUserPlan(userId: string): Promise<{
   activeSubscription: Subscription | null;
   isPaidActive: boolean;
 }> {
-  await expireStaleSubscriptionsForUser(userId);
+  const [{ data: user }, sub, allPlans] = await Promise.all([
+    supabase.from("users").select("plan").eq("id", userId).maybeSingle(),
+    expireStaleSubscriptionsForUser(userId),
+    getLivePlans(),
+  ]);
 
-  const { data: user } = await supabase
-    .from("users")
-    .select("plan")
-    .eq("id", userId)
-    .maybeSingle();
+  const byId = new Map(allPlans.map((p) => [p.id, p]));
+  const pickPlan = (id: string) => byId.get(getPlan(id).id) ?? getPlan(id);
 
   const rawPlan = ((user?.plan || "BRONZE").toUpperCase() as PlanId);
-  const sub = await queryLatestActiveRow(userId);
 
   if (rawPlan !== "BRONZE") {
     if (!sub) {
       await supabase.from("users").update({ plan: "BRONZE" }).eq("id", userId);
-      const bronze = await getLivePlan("BRONZE");
+      const bronze = pickPlan("BRONZE");
       return {
         plan: bronze,
         planId: "BRONZE",
@@ -64,7 +46,7 @@ export async function getEffectiveUserPlan(userId: string): Promise<{
       };
     }
 
-    const activePlan = await getLivePlan(sub.plan);
+    const activePlan = pickPlan(sub.plan);
     if (activePlan.id !== rawPlan) {
       await supabase.from("users").update({ plan: activePlan.id }).eq("id", userId);
     }
@@ -78,7 +60,7 @@ export async function getEffectiveUserPlan(userId: string): Promise<{
 
   // If user still has an active paid subscription while users.plan says BRONZE, reconcile up
   if (sub) {
-    const subPlan = await getLivePlan(sub.plan);
+    const subPlan = pickPlan(sub.plan);
     if (subPlan.id !== "BRONZE") {
       await supabase.from("users").update({ plan: subPlan.id }).eq("id", userId);
       return {
@@ -90,7 +72,7 @@ export async function getEffectiveUserPlan(userId: string): Promise<{
     }
   }
 
-  const bronze = await getLivePlan("BRONZE");
+  const bronze = pickPlan("BRONZE");
   return {
     plan: bronze,
     planId: "BRONZE",
@@ -103,15 +85,13 @@ export async function checkPlanAccess(
   userId: string,
   requiredPlan: string,
 ): Promise<{ ok: boolean; error?: string; plan?: Plan }> {
-  const { data: user } = await supabase
-    .from("users")
-    .select("id")
-    .eq("id", userId)
-    .maybeSingle();
+  const [{ data: user }, effective] = await Promise.all([
+    supabase.from("users").select("id").eq("id", userId).maybeSingle(),
+    getEffectiveUserPlan(userId),
+  ]);
 
   if (!user) return { ok: false, error: "User not found" };
 
-  const effective = await getEffectiveUserPlan(userId);
   const required = getPlan(requiredPlan);
 
   if (effective.plan.priority >= required.priority) {

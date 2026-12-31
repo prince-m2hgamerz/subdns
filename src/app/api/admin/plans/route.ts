@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { getLivePlans } from "@/lib/plans-server";
+import { getLivePlans, invalidatePlanConfigCache } from "@/lib/plans-server";
 import { requireAdmin } from "@/lib/admin-auth-guard";
 
 const VALID_PLANS = ["BRONZE", "SILVER", "GOLD"] as const;
@@ -103,5 +103,6 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: result.error.message }, { status: 500 });
   }
 
+  invalidatePlanConfigCache();
   return NextResponse.json({ success: true });
 }

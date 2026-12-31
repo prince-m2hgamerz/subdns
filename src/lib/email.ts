@@ -761,6 +761,89 @@ async function logEmailDelivery(entry: {
   }
 }
 
+export const MAJOR_UPDATE_PROMO_SUBJECT =
+  "SubDNS Major Update: Support Center, Smart Billing, CLI v0.3.0 & Redesigned UI";
+
+export function buildMajorUpdatePromoHtml(
+  accountEmail?: string,
+  recipientName?: string | null,
+): string {
+  const firstName = (recipientName || "").trim().split(/\s+/)[0];
+  const greeting = firstName ? `Hi ${escapeHtml(firstName)},` : "Hi there,";
+
+  const cardRows = detailCard([
+    {
+      label: "New UI",
+      value: "Redesigned light-first interface, self-hosted fonts & mobile-ready dashboard",
+    },
+    {
+      label: "Support",
+      value: "Built-in ticket portal with screenshot attachments, live thread updates & FAQs",
+    },
+    {
+      label: "Billing",
+      value: "Bronze (₹0), Silver (₹49/mo) & Gold (₹149/mo) plans with direct Pay Now checkout",
+    },
+    {
+      label: "Dev Tools",
+      value: "SubDNS CLI v0.3.0, @subdns/sdk v1.2.0, plus Python & Go libraries + webhooks",
+    },
+  ]);
+
+  return wrapEmailLayout({
+    eyebrow: "Major Release",
+    eyebrowTone: "blue",
+    heading: "Meet the new, faster SubDNS",
+    accountEmail,
+    bodyHtml: `
+      <p style="margin:0 0 12px 0;">${greeting}</p>
+      <p style="margin:0 0 14px 0;">We just shipped our biggest ${escapeHtml(appName)} release yet — combining a complete interface redesign with major upgrades across developer automation, billing clarity, and dedicated customer support.</p>
+      ${cardRows}
+      <p style="margin:14px 0 0 0;">Whether you manage one subdomain or automate production fleets with our CLI and SDKs, everything is faster, simpler, and ready in your dashboard today.</p>
+    `,
+    ctaHtml: `${pillButton(`${baseUrl}/dashboard`, "Open Dashboard", "primary")}&nbsp;&nbsp;${pillButton(`${baseUrl}/pricing`, "Explore Silver & Gold", "secondary")}`,
+    footnote: `Read the full changelog at ${baseUrl}/changelog or reach our new Support Desk anytime at ${baseUrl}/dashboard/support.`,
+    showNotificationSettings: true,
+  });
+}
+
+async function postToResend(
+  resendKey: string,
+  payload: { from: string; to: string[]; subject: string; html: string; text: string },
+): Promise<{ ok: boolean; errorMsg: string | null }> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        return { ok: true, errorMsg: null };
+      }
+      const bodyText = await res.text().catch(() => res.statusText);
+      if (res.status === 429 && attempt < 2) {
+        const retryAfter = Number(res.headers.get("retry-after") || "1");
+        const delayMs = Math.max(1000, Math.min(5000, Math.ceil(retryAfter * 1000)));
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+      return { ok: false, errorMsg: `Resend HTTP ${res.status}: ${bodyText.slice(0, 220)}` };
+    } catch (err) {
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 800));
+        continue;
+      }
+      return { ok: false, errorMsg: err instanceof Error ? err.message : "Resend fetch failed" };
+    }
+  }
+  return { ok: false, errorMsg: "Resend retry attempts exhausted" };
+}
+
 async function sendEmail(
   to: string,
   subject: string,
@@ -774,31 +857,15 @@ async function sendEmail(
   let errorMsg: string | null = null;
 
   if (resendKey) {
-    try {
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from: defaultFrom,
-          to: [to],
-          subject,
-          html,
-          text,
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (res.ok) {
-        ok = true;
-      } else {
-        const bodyText = await res.text().catch(() => res.statusText);
-        errorMsg = `Resend HTTP ${res.status}: ${bodyText.slice(0, 220)}`;
-      }
-    } catch (err) {
-      errorMsg = err instanceof Error ? err.message : "Resend fetch failed";
-    }
+    const resendRes = await postToResend(resendKey, {
+      from: defaultFrom,
+      to: [to],
+      subject,
+      html,
+      text,
+    });
+    ok = resendRes.ok;
+    errorMsg = resendRes.errorMsg;
   }
 
   if (!ok) {
@@ -860,6 +927,22 @@ export async function sendCustomAdminEmail(params: CustomAdminEmailParams): Prom
   });
   return sendEmail(params.to, params.subject.trim(), html, {
     template: "admin_custom",
+    mode: params.mode ?? "individual",
+    recipientUserId: params.recipientUserId,
+    sentBy: params.sentBy,
+  });
+}
+
+export async function sendMajorUpdatePromoEmail(params: {
+  to: string;
+  recipientUserId?: string | null;
+  recipientName?: string | null;
+  mode?: "individual" | "bulk";
+  sentBy?: string | null;
+}): Promise<boolean> {
+  const html = buildMajorUpdatePromoHtml(params.to, params.recipientName);
+  return sendEmail(params.to, MAJOR_UPDATE_PROMO_SUBJECT, html, {
+    template: "major_update_promo",
     mode: params.mode ?? "individual",
     recipientUserId: params.recipientUserId,
     sentBy: params.sentBy,

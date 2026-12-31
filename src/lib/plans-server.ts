@@ -1,39 +1,60 @@
 import { supabase } from "./supabase";
 import { PLANS, getPlan, mergePlanWithDb, type Plan, type PlanConfigRow } from "./plans";
 
-export async function getLivePlans(): Promise<
-  Array<Plan & { dbId?: string | null; isActive?: boolean }>
-> {
-  try {
-    const { data: rows } = await supabase
-      .from("plan_configs")
-      .select("*");
+export type LivePlan = Plan & { dbId?: string | null; isActive?: boolean };
 
-    const list = (rows as PlanConfigRow[] | null) ?? [];
-    return Object.values(PLANS).map((defaultPlan) => {
-      const dbRow = list.find(
-        (r) => r.plan_id?.toUpperCase() === defaultPlan.id,
-      );
-      return mergePlanWithDb(defaultPlan, dbRow);
-    });
-  } catch {
-    return Object.values(PLANS);
+const PLAN_CACHE_TTL_MS = 30_000;
+let cachedPlans: LivePlan[] | null = null;
+let cachedPlansExpiresAt = 0;
+let inFlightPlans: Promise<LivePlan[]> | null = null;
+
+export function invalidatePlanConfigCache(): void {
+  cachedPlans = null;
+  cachedPlansExpiresAt = 0;
+  inFlightPlans = null;
+}
+
+export async function getLivePlans(): Promise<LivePlan[]> {
+  const now = Date.now();
+  if (cachedPlans && now < cachedPlansExpiresAt) {
+    return cachedPlans;
   }
+  if (inFlightPlans) {
+    return inFlightPlans;
+  }
+
+  inFlightPlans = (async () => {
+    try {
+      const { data: rows } = await supabase
+        .from("plan_configs")
+        .select("*");
+
+      const list = (rows as PlanConfigRow[] | null) ?? [];
+      const rowMap = new Map<string, PlanConfigRow>();
+      for (const row of list) {
+        if (row.plan_id) rowMap.set(row.plan_id.toUpperCase(), row);
+      }
+
+      const merged = Object.values(PLANS).map((defaultPlan) =>
+        mergePlanWithDb(defaultPlan, rowMap.get(defaultPlan.id)),
+      );
+      cachedPlans = merged;
+      cachedPlansExpiresAt = Date.now() + PLAN_CACHE_TTL_MS;
+      return merged;
+    } catch {
+      return Object.values(PLANS);
+    } finally {
+      inFlightPlans = null;
+    }
+  })();
+
+  return inFlightPlans;
 }
 
 export async function getLivePlan(planId: string): Promise<Plan> {
   const base = getPlan(planId);
-  try {
-    const { data: dbRow } = await supabase
-      .from("plan_configs")
-      .select("*")
-      .eq("plan_id", base.id)
-      .maybeSingle();
-
-    return mergePlanWithDb(base, dbRow as PlanConfigRow | null);
-  } catch {
-    return base;
-  }
+  const all = await getLivePlans();
+  return all.find((p) => p.id === base.id) ?? base;
 }
 
 export async function getLiveUpgradablePlans(currentPlanId: string): Promise<Plan[]> {

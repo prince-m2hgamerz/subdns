@@ -224,7 +224,7 @@ export async function POST(req: NextRequest) {
     let failed = 0;
     const failedEmails: string[] = [];
 
-    const chunkSize = 5;
+    const chunkSize = 2;
     for (let i = 0; i < recipients.length; i += chunkSize) {
       const batch = recipients.slice(i, i + chunkSize);
       const results = await Promise.all(
@@ -246,7 +246,7 @@ export async function POST(req: NextRequest) {
         }
       }
       if (i + chunkSize < recipients.length) {
-        await sleep(150);
+        await sleep(1100);
       }
     }
 

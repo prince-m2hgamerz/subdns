@@ -377,35 +377,63 @@ export async function handleFailedSubscriptionPayment(
   return true;
 }
 
-export async function expireStaleSubscriptionsForUser(userId: string): Promise<void> {
-  const { data: activeSubs } = await supabase
-    .from("subscriptions")
-    .select("*")
-    .eq("user_id", userId)
-    .eq("status", "ACTIVE");
+const PENDING_SWEEP_TTL_MS = 60_000;
+const recentPendingSweepByUser = new Map<string, number>();
 
+export async function expireStaleSubscriptionsForUser(
+  userId: string,
+  options?: { forcePendingCheck?: boolean },
+): Promise<Subscription | null> {
   const nowMs = Date.now();
+  const lastPendingAt = recentPendingSweepByUser.get(userId) ?? 0;
+  const shouldCheckPending =
+    options?.forcePendingCheck || nowMs - lastPendingAt >= PENDING_SWEEP_TTL_MS;
+
+  const staleCutoff = new Date(nowMs - STALE_PENDING_ORDER_MS).toISOString();
+
+  const [{ data: activeSubs }, pendingRes] = await Promise.all([
+    supabase
+      .from("subscriptions")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("status", "ACTIVE")
+      .order("created_at", { ascending: false }),
+    shouldCheckPending
+      ? supabase
+          .from("subscriptions")
+          .select("order_id")
+          .eq("user_id", userId)
+          .eq("status", "PENDING")
+          .lt("created_at", staleCutoff)
+      : Promise.resolve({ data: null }),
+  ]);
+
+  if (shouldCheckPending) {
+    if (recentPendingSweepByUser.size > 1000) {
+      recentPendingSweepByUser.clear();
+    }
+    recentPendingSweepByUser.set(userId, nowMs);
+  }
+
+  let latestValidActive: Subscription | null = null;
+
   for (const raw of activeSubs ?? []) {
     const sub = raw as Subscription;
     if (isSubscriptionRowExpired(sub, nowMs)) {
       await expireSingleSubscription(sub, true);
     } else {
-      await maybeNotifyDueSubscription(sub);
+      if (!latestValidActive) latestValidActive = sub;
+      if (!sub.due_notified_at) {
+        await maybeNotifyDueSubscription(sub);
+      }
     }
   }
 
-  // Expire abandoned pending checkouts older than 24h for this user
-  const staleCutoff = new Date(nowMs - STALE_PENDING_ORDER_MS).toISOString();
-  const { data: stalePending } = await supabase
-    .from("subscriptions")
-    .select("order_id")
-    .eq("user_id", userId)
-    .eq("status", "PENDING")
-    .lt("created_at", staleCutoff);
-
-  for (const row of stalePending ?? []) {
+  for (const row of pendingRes.data ?? []) {
     await handleFailedSubscriptionPayment(row.order_id, "Checkout session timed out");
   }
+
+  return latestValidActive;
 }
 
 export async function processSubscriptionLifecycle(): Promise<{
@@ -517,9 +545,8 @@ export interface UserBillingSummary {
 }
 
 export async function getUserBillingSummary(userId: string): Promise<UserBillingSummary> {
-  await expireStaleSubscriptionsForUser(userId);
-
-  const [{ data: user }, { data: subs }] = await Promise.all([
+  const [, { data: user }, { data: subs }] = await Promise.all([
+    expireStaleSubscriptionsForUser(userId, { forcePendingCheck: true }),
     supabase.from("users").select("plan").eq("id", userId).single(),
     supabase
       .from("subscriptions")

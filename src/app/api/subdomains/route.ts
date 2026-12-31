@@ -5,7 +5,8 @@ import { logActivity } from "@/lib/activity";
 import { isValidSubdomain, isReservedName } from "@/lib/utils";
 import { getUserId } from "@/lib/get-user-id";
 import { camelCaseKeys } from "@/lib/transform";
-import { checkPlanFeature, getEffectiveUserPlan } from "@/lib/subscription";
+import { getEffectiveUserPlan } from "@/lib/subscription";
+import { planSupportsFeature } from "@/lib/plans";
 import {
   scoreSubdomainName,
   checkAbuseVelocity,
@@ -53,11 +54,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Name is required" }, { status: 400 });
   }
 
+  if (!isValidSubdomain(name)) {
+    return NextResponse.json(
+      { error: "Invalid subdomain name. Use only lowercase letters, numbers, and hyphens." },
+      { status: 400 }
+    );
+  }
+
+  if (isReservedName(name)) {
+    return NextResponse.json({ error: "This subdomain name is reserved." }, { status: 400 });
+  }
+
+  if (!domain) {
+    return NextResponse.json({ error: "Domain selection is required" }, { status: 400 });
+  }
+
   if (dnsMode === "DELEGATED") {
-    const delegatedGate = await checkPlanFeature(userId, "delegated_ns");
-    if (!delegatedGate.ok) {
-      return NextResponse.json({ error: delegatedGate.error }, { status: 403 });
-    }
     const nsResult = validateNameservers(nameservers);
     if (!nsResult.ok) {
       return NextResponse.json({ error: nsResult.error }, { status: 400 });
@@ -67,15 +79,40 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Target is required" }, { status: 400 });
   }
 
-  if (!domain) {
-    return NextResponse.json({ error: "Domain selection is required" }, { status: 400 });
-  }
+  const [
+    { data: rootDomain },
+    subSettings,
+    { data: existing },
+    { count: userSubdomainCount },
+    effective,
+  ] = await Promise.all([
+    supabase
+      .from("root_domains")
+      .select("domain, zone_id, is_active")
+      .eq("domain", domain)
+      .maybeSingle(),
+    getSettings(),
+    supabase
+      .from("subdomains")
+      .select("id")
+      .eq("name", name)
+      .eq("domain", domain)
+      .maybeSingle(),
+    supabase
+      .from("subdomains")
+      .select("*", { count: "exact", head: true })
+      .eq("user_id", userId),
+    getEffectiveUserPlan(userId),
+  ]);
 
-  const { data: rootDomain } = await supabase
-    .from("root_domains")
-    .select("domain, zone_id, is_active")
-    .eq("domain", domain)
-    .maybeSingle();
+  const plan = effective.plan;
+
+  if (dnsMode === "DELEGATED" && !planSupportsFeature(plan, "delegated_ns")) {
+    return NextResponse.json(
+      { error: `Delegated Nameservers (NS mode) is not included in your active ${plan.name} plan. Upgrade to Silver or higher.` },
+      { status: 403 }
+    );
+  }
 
   if (!rootDomain) {
     return NextResponse.json({ error: "Selected root domain not found" }, { status: 404 });
@@ -85,14 +122,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Selected root domain is not active" }, { status: 400 });
   }
 
-  if (!isValidSubdomain(name)) {
-    return NextResponse.json(
-      { error: "Invalid subdomain name. Use only lowercase letters, numbers, and hyphens." },
-      { status: 400 }
-    );
-  }
-
-  const subSettings = await getSettings();
   const maxLen = parseInt(subSettings.maxSubdomainLength ?? "63");
   if (name.length > maxLen) {
     return NextResponse.json(
@@ -101,28 +130,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (isReservedName(name)) {
-    return NextResponse.json({ error: "This subdomain name is reserved." }, { status: 400 });
-  }
-
-  const { data: existing } = await supabase
-    .from("subdomains")
-    .select("id")
-    .eq("name", name)
-    .eq("domain", domain)
-    .maybeSingle();
-
   if (existing) {
     return NextResponse.json({ error: "Subdomain already taken" }, { status: 409 });
   }
-
-  const { count: userSubdomainCount } = await supabase
-    .from("subdomains")
-    .select("*", { count: "exact", head: true })
-    .eq("user_id", userId);
-
-  const effective = await getEffectiveUserPlan(userId);
-  const plan = effective.plan;
 
   const kycRequired = subSettings.requireKyc === "true";
   if (kycRequired) {

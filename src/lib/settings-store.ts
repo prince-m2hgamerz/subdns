@@ -10,16 +10,44 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   payment_mode: "test",
 };
 
+const SETTINGS_CACHE_TTL_MS = 30_000;
+let cachedSettings: Record<string, string> | null = null;
+let cachedSettingsExpiresAt = 0;
+let inFlightSettings: Promise<Record<string, string>> | null = null;
+
+export function invalidateSettingsCache(): void {
+  cachedSettings = null;
+  cachedSettingsExpiresAt = 0;
+  inFlightSettings = null;
+}
+
 export async function getSettings(): Promise<Record<string, string>> {
-  const { data, error } = await supabase.from("app_settings").select("key, value");
+  const now = Date.now();
+  if (cachedSettings && now < cachedSettingsExpiresAt) {
+    return cachedSettings;
+  }
+  if (inFlightSettings) {
+    return inFlightSettings;
+  }
 
-  if (error) throw new Error(`Failed to fetch settings: ${error.message}`);
+  inFlightSettings = (async () => {
+    const { data, error } = await supabase.from("app_settings").select("key, value");
 
-  const db = Object.fromEntries(
-    (data ?? []).map((r: { key: string; value: string }) => [r.key, r.value])
-  );
+    if (error) throw new Error(`Failed to fetch settings: ${error.message}`);
 
-  return { ...DEFAULT_SETTINGS, ...db };
+    const db = Object.fromEntries(
+      (data ?? []).map((r: { key: string; value: string }) => [r.key, r.value]),
+    );
+
+    const merged = { ...DEFAULT_SETTINGS, ...db };
+    cachedSettings = merged;
+    cachedSettingsExpiresAt = Date.now() + SETTINGS_CACHE_TTL_MS;
+    return merged;
+  })().finally(() => {
+    inFlightSettings = null;
+  });
+
+  return inFlightSettings;
 }
 
 export async function updateSetting(key: string, value: string): Promise<Record<string, string>> {
@@ -29,6 +57,7 @@ export async function updateSetting(key: string, value: string): Promise<Record<
 
   if (error) throw new Error(`Failed to update setting: ${error.message}`);
 
+  invalidateSettingsCache();
   return getSettings();
 }
 
@@ -37,5 +66,6 @@ export async function deleteSetting(key: string): Promise<Record<string, string>
 
   if (error) throw new Error(`Failed to delete setting: ${error.message}`);
 
+  invalidateSettingsCache();
   return getSettings();
 }

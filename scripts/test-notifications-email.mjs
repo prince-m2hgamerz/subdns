@@ -340,6 +340,23 @@ async function main() {
 
     const loggedAdmin = fakeSb.inserts.filter((i) => i.table === "email_logs");
     assert.ok(loggedAdmin.length >= lifecycleCases.length + 1);
+
+    // 3d-bis) Promotional major update email builder & send test
+    const promoHtml = emailMod.buildMajorUpdatePromoHtml("alice@example.com", "Alice Tester");
+    assert.ok(promoHtml.includes("Meet the new, faster SubDNS"));
+    assert.ok(promoHtml.includes("Open Dashboard"));
+    assert.ok(promoHtml.includes("Explore Silver &amp; Gold"));
+    assert.ok(promoHtml.includes("SubDNS CLI v0.3.0"));
+    assert.ok(!promoHtml.includes("undefined"));
+    const promoSent = await emailMod.sendMajorUpdatePromoEmail({
+      to: "alice@example.com",
+      recipientUserId: "user-e2e-1",
+      recipientName: "Alice Tester",
+      mode: "individual",
+      sentBy: "admin-1",
+    });
+    assert.equal(promoSent, true);
+
     assert.ok(sentSms.length >= 1, "Expected SMS notifications when notify_by_sms=true");
 
     // 3e) Verify Cashfree CSP rules & Docs unique heading IDs & Unified Plan Pricing

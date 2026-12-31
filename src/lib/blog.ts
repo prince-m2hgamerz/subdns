@@ -2227,11 +2227,32 @@ DNSSEC is a critical security standard that protects the integrity of DNS. Enabl
 
 export const siteUrl = "https://subdns.m2hio.in"
 
+export const postsBySlug: Record<string, BlogPost> = Object.fromEntries(
+  posts.map((post) => [post.slug, post]),
+);
+
+const readMinutesCache = new Map<string, number>();
+
 export function getBlogCover(slug: string): string {
   return `/blog-covers/${slug}.png`
 }
 
 export function getReadMinutes(content: string): number {
-  const words = content.trim().split(/\s+/).filter(Boolean).length
-  return Math.max(1, Math.round(words / 210))
+  const cached = readMinutesCache.get(content);
+  if (cached !== undefined) return cached;
+  let words = 0;
+  let inWord = false;
+  for (let i = 0; i < content.length; i++) {
+    const code = content.charCodeAt(i);
+    const isSpace = code === 32 || code === 10 || code === 13 || code === 9;
+    if (isSpace) {
+      inWord = false;
+    } else if (!inWord) {
+      words += 1;
+      inWord = true;
+    }
+  }
+  const minutes = Math.max(1, Math.round(words / 210));
+  if (readMinutesCache.size < 200) readMinutesCache.set(content, minutes);
+  return minutes;
 }
