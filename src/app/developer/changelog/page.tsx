@@ -11,6 +11,28 @@ interface Release {
 
 const releases: Release[] = [
   {
+    version: "v2.6.0",
+    date: "December 2026",
+    tag: "stable",
+    changes: [
+      { type: "feature", text: "@subdns/sdk v1.2.0 resource namespaces, exponential retries, and verifyWebhookSignature()" },
+      { type: "feature", text: "Official Python (packages/sdk-python) and Go (packages/sdk-go) zero-dependency SDKs" },
+      { type: "feature", text: "SubDNS CLI v0.3.0 adds whoami, domains, create/update, dns list/update/propagation, and webhooks list/test" },
+      { type: "feature", text: "Expanded webhook & email triggers: user.login, api_key.deleted, subscription.due, account.unbanned, and dns.record.*" },
+      { type: "fix", text: "Fixed SDK /api endpoint resolution, CLI --value flag alias, and admin self-plan PATCH handling" },
+    ],
+  },
+  {
+    version: "v2.5.0",
+    date: "November 2026",
+    tag: "stable",
+    changes: [
+      { type: "feature", text: "Admin Email System supporting individual outreach and segmented bulk announcements" },
+      { type: "improvement", text: "Editorial 16:9 blog covers, mobile TOC drawer, and search/tag filtering across /blog" },
+      { type: "improvement", text: "Unified Antigravity light-first design tokens and transparent sticky navigation" },
+    ],
+  },
+  {
     version: "v2.1.0",
     date: "June 15, 2026",
     tag: "stable",

@@ -1,4 +1,6 @@
 import { supabase } from "./supabase";
+import { notify } from "./notifications";
+import { logActivity } from "./activity";
 
 export type SubscriptionStatus = "PENDING" | "ACTIVE" | "FAILED" | "CANCELLED" | "EXPIRED";
 
@@ -13,6 +15,73 @@ export interface Subscription {
   status: SubscriptionStatus;
   paid_at: string | null;
   created_at: string;
+}
+
+const BILLING_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
+const DUE_REMINDER_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+
+async function expireSubscription(userId: string, sub: Subscription): Promise<void> {
+  const { data: updated } = await supabase
+    .from("subscriptions")
+    .update({ status: "EXPIRED" })
+    .eq("id", sub.id)
+    .neq("status", "EXPIRED")
+    .select("id")
+    .maybeSingle();
+
+  await supabase
+    .from("users")
+    .update({ plan: "BRONZE" })
+    .eq("id", userId);
+
+  if (updated) {
+    try {
+      await notify(userId, "plan_changed", { oldPlan: sub.plan, plan: "BRONZE" });
+    } catch {
+      // Never block subscription checks if notifications fail
+    }
+  }
+}
+
+async function maybeNotifySubscriptionDue(userId: string, sub: Subscription, expiresAt: Date): Promise<void> {
+  const msRemaining = expiresAt.getTime() - Date.now();
+  if (msRemaining <= 0 || msRemaining > DUE_REMINDER_WINDOW_MS) return;
+
+  const cutoff = new Date(Date.now() - DUE_REMINDER_WINDOW_MS).toISOString();
+  const { data: recent } = await supabase
+    .from("activities")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("type", "SUBSCRIPTION_DUE_NOTIFIED")
+    .gte("created_at", cutoff)
+    .limit(1)
+    .maybeSingle();
+
+  if (recent) return;
+
+  const daysRemaining = Math.max(1, Math.ceil(msRemaining / (24 * 60 * 60 * 1000)));
+  const dueDate = expiresAt.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+
+  await logActivity({
+    userId,
+    type: "SUBSCRIPTION_DUE_NOTIFIED",
+    description: `Renewal reminder due ${dueDate} for ${sub.plan}`,
+    metadata: { subscriptionId: sub.id, plan: sub.plan, dueDate, daysRemaining },
+  });
+
+  try {
+    await notify(userId, "subscription_due", {
+      plan: sub.plan,
+      dueDate,
+      daysRemaining,
+    });
+  } catch {
+    // Ignore notification errors
+  }
 }
 
 export async function getActiveSubscription(userId: string): Promise<Subscription | null> {
@@ -34,22 +103,14 @@ export async function isSubscriptionActive(userId: string): Promise<boolean> {
   if (!sub.paid_at) return false;
 
   const paidAt = new Date(sub.paid_at);
-  const expiresAt = new Date(paidAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+  const expiresAt = new Date(paidAt.getTime() + BILLING_PERIOD_MS);
 
   if (new Date() > expiresAt) {
-    await supabase
-      .from("subscriptions")
-      .update({ status: "EXPIRED" })
-      .eq("id", sub.id);
-
-    await supabase
-      .from("users")
-      .update({ plan: "BRONZE" })
-      .eq("id", userId);
-
+    await expireSubscription(userId, sub);
     return false;
   }
 
+  await maybeNotifySubscriptionDue(userId, sub, expiresAt);
   return true;
 }
 
@@ -79,20 +140,12 @@ export async function checkPlanAccess(userId: string, requiredPlan: string): Pro
 
       if (sub.paid_at) {
         const paidAt = new Date(sub.paid_at);
-        const expiresAt = new Date(paidAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+        const expiresAt = new Date(paidAt.getTime() + BILLING_PERIOD_MS);
         if (new Date() > expiresAt) {
-          await supabase
-            .from("subscriptions")
-            .update({ status: "EXPIRED" })
-            .eq("id", sub.id);
-
-          await supabase
-            .from("users")
-            .update({ plan: "BRONZE" })
-            .eq("id", userId);
-
+          await expireSubscription(userId, sub);
           return { ok: false, error: "Your subscription has expired. Please purchase a new plan." };
         }
+        await maybeNotifySubscriptionDue(userId, sub, expiresAt);
       }
     }
 

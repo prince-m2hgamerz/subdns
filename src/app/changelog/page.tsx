@@ -10,6 +10,36 @@ export const metadata: Metadata = {
 
 const releases = [
   {
+    version: "v2.6.0",
+    date: "December 2026",
+    changes: [
+      {
+        type: "feature",
+        text: "Bespoke 16:9 editorial cover artwork added to all blog posts alongside mobile TOC jump links, tag filtering, and search.",
+      },
+      {
+        type: "feature",
+        text: "Full transactional notification coverage via email, webhooks, and SMS for sign-ins, subdomain updates/deletions, DNS deletions, API key revocations, and renewal reminders.",
+      },
+      {
+        type: "feature",
+        text: "Admin Email System launched with individual & segmented bulk campaigns, branded templates, and delivery audit logs.",
+      },
+      {
+        type: "feature",
+        text: "@subdns/sdk v1.2.0 plus zero-dependency Python (packages/sdk-python) and Go (packages/sdk-go) client libraries with HMAC-SHA256 webhook verification.",
+      },
+      {
+        type: "improvement",
+        text: "SubDNS CLI v0.3.0 adds whoami, domains, update, dns list/update/propagation, webhooks test, --value alias, and SUBDNS_API_KEY env auth.",
+      },
+      {
+        type: "fix",
+        text: "Fixed admin self-plan updates returning 400 Bad Request, SDK /api route resolution, and webhook settings array normalization.",
+      },
+    ],
+  },
+  {
     version: "v2.4.0",
     date: "July 19, 2026",
     changes: [

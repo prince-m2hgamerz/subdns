@@ -6,6 +6,7 @@ export interface BlogPost {
   slug: string
   tags: string[]
   author: string
+  image?: string
 }
 
 export const posts: BlogPost[] = [
@@ -2225,3 +2226,12 @@ DNSSEC is a critical security standard that protects the integrity of DNS. Enabl
 ]
 
 export const siteUrl = "https://subdns.m2hio.in"
+
+export function getBlogCover(slug: string): string {
+  return `/blog-covers/${slug}.png`
+}
+
+export function getReadMinutes(content: string): number {
+  const words = content.trim().split(/\s+/).filter(Boolean).length
+  return Math.max(1, Math.round(words / 210))
+}

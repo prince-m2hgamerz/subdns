@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
-import { getPlan } from "@/lib/plans";
+import { getLivePlan } from "@/lib/plans-server";
 import type { InvoiceData } from "@/types/invoice";
 
 export async function GET(
@@ -32,7 +32,7 @@ export async function GET(
     .eq("id", userId)
     .single();
 
-  const plan = getPlan(sub.plan);
+  const plan = await getLivePlan(sub.plan);
   const gstRate = 18;
   const subtotal = sub.order_amount;
   const gstAmount = Math.round(subtotal * gstRate) / 100;

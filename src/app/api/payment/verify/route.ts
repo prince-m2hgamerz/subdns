@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
 import { verifyPayment } from "@/lib/cashfree";
+import { logActivity } from "@/lib/activity";
+import { notify } from "@/lib/notifications";
 
 export async function GET(req: NextRequest) {
   try {
@@ -37,18 +39,43 @@ export async function GET(req: NextRequest) {
       payment.order_status === "SUCCESS" && paidAmount >= Number(sub.order_amount ?? 0);
 
     if (isSuccess) {
-      await supabase
+      const { data: activated } = await supabase
         .from("subscriptions")
         .update({
           status: "ACTIVE",
           paid_at: new Date().toISOString(),
         })
-        .eq("order_id", orderId);
+        .eq("order_id", orderId)
+        .neq("status", "ACTIVE")
+        .select("id")
+        .maybeSingle();
 
-      await supabase
-        .from("users")
-        .update({ plan: sub.plan })
-        .eq("id", userId);
+      if (activated) {
+        const { data: prevUser } = await supabase
+          .from("users")
+          .select("plan")
+          .eq("id", userId)
+          .single();
+
+        await supabase
+          .from("users")
+          .update({ plan: sub.plan })
+          .eq("id", userId);
+
+        await logActivity({
+          userId,
+          event: "SUBSCRIPTION_ACTIVATED",
+          metadata: { orderId, plan: sub.plan, paidAmount },
+        });
+
+        try {
+          await notify(userId, "plan_changed", {
+            oldPlan: prevUser?.plan ?? "BRONZE",
+            plan: sub.plan,
+            orderId,
+          });
+        } catch {}
+      }
     }
 
     return NextResponse.json({

@@ -17,10 +17,14 @@ export type WebhookEvent =
   | "uptime_monitor.down"
   | "uptime_monitor.up"
   | "account.banned"
+  | "account.unbanned"
   | "account.warning"
   | "plan.changed"
+  | "subscription.due"
   | "report.status"
   | "api_key.created"
+  | "api_key.deleted"
+  | "user.login"
   | "custom_domain.created";
 
 export const ALL_WEBHOOK_EVENTS: WebhookEvent[] = [
@@ -42,10 +46,14 @@ export const ALL_WEBHOOK_EVENTS: WebhookEvent[] = [
   "uptime_monitor.down",
   "uptime_monitor.up",
   "account.banned",
+  "account.unbanned",
   "account.warning",
   "plan.changed",
+  "subscription.due",
   "report.status",
   "api_key.created",
+  "api_key.deleted",
+  "user.login",
   "custom_domain.created",
 ];
 
@@ -68,10 +76,14 @@ export const WEBHOOK_EVENT_LABELS: Record<WebhookEvent, string> = {
   "uptime_monitor.down": "Uptime Monitor Down",
   "uptime_monitor.up": "Uptime Monitor Up",
   "account.banned": "Account Banned",
+  "account.unbanned": "Account Restored",
   "account.warning": "Account Warning",
   "plan.changed": "Plan Changed",
+  "subscription.due": "Subscription Due",
   "report.status": "Report Status",
   "api_key.created": "API Key Created",
+  "api_key.deleted": "API Key Deleted",
+  "user.login": "Account Sign-In",
   "custom_domain.created": "Custom Domain Created",
 };
 

@@ -1,6 +1,6 @@
 {
   "name": "@subdns/cli",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "CLI for SubDNS — claim your corner of the internet, manage subdomains and DNS records from the terminal.",
   "bin": {
     "subdns": "dist/index.js"
@@ -8,6 +8,9 @@
   "files": [
     "dist/"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc",
     "prepublishOnly": "npm run build"

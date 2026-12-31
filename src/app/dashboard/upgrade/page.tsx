@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/state";
 import { useToast } from "@/components/ui/use-toast";
 import { Check, Loader2 } from "lucide-react";
-import { PLANS, type PlanId } from "@/lib/plans";
+import { PLANS, type Plan, type PlanId } from "@/lib/plans";
 
 const CASHFREE_SCRIPT = "https://sdk.cashfree.com/js/v3/cashfree.js";
 
@@ -44,6 +44,8 @@ export default function UpgradePage() {
   const { data: session, status: authStatus } = useSession();
   const { toast } = useToast();
   const [processing, setProcessing] = useState<PlanId | null>(null);
+  const [livePlans, setLivePlans] = useState<Plan[]>(Object.values(PLANS));
+  const [plansLoading, setPlansLoading] = useState(true);
   const scriptLoaded = useRef(false);
   const searchParams = useSearchParams();
 
@@ -76,6 +78,26 @@ export default function UpgradePage() {
       verifyOrder(orderId);
     }
   }, [searchParams, verifyOrder]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/plans")
+      .then((res) => (res.ok ? res.json() : Promise.reject()))
+      .then((data: { plans?: Plan[] }) => {
+        if (active && Array.isArray(data.plans) && data.plans.length > 0) {
+          setLivePlans(data.plans);
+        }
+      })
+      .catch(() => {
+        // Fallback to static PLANS
+      })
+      .finally(() => {
+        if (active) setPlansLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     loadCashfreeScript()
@@ -128,9 +150,10 @@ export default function UpgradePage() {
         const verifyData = await verifyRes.json();
 
         if (verifyData.success) {
+          const upgraded = livePlans.find((p) => p.id === planId) ?? PLANS[planId];
           toast({
             title: "Upgrade Successful!",
-            description: `You are now on the ${PLANS[planId].name} plan.`,
+            description: `You are now on the ${upgraded.name} plan.`,
             variant: "success",
           });
         } else {
@@ -149,7 +172,7 @@ export default function UpgradePage() {
     }
   };
 
-  if (authStatus === "loading") {
+  if (authStatus === "loading" || plansLoading) {
     return (
       <div className="space-y-6">
         <Skeleton className="h-8 w-48" />
@@ -170,7 +193,8 @@ export default function UpgradePage() {
     );
   }
 
-  const plans = Object.values(PLANS);
+  const plans = livePlans;
+  const activePlanObj = plans.find((p) => p.id === currentPlan) ?? PLANS[currentPlan];
 
   return (
     <div className="space-y-6">
@@ -178,14 +202,14 @@ export default function UpgradePage() {
         <h1 className="text-xl font-medium tracking-tight">Upgrade Plan</h1>
         <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
           <span>Current plan:</span>
-          <Badge variant="outline">{PLANS[currentPlan].name}</Badge>
+          <Badge variant="outline">{activePlanObj.name}</Badge>
         </div>
       </div>
 
       <div className="grid gap-6 md:grid-cols-3">
         {plans.map((plan) => {
           const isCurrent = plan.id === currentPlan;
-          const isDowngrade = plan.priority < PLANS[currentPlan].priority;
+          const isDowngrade = plan.priority < activePlanObj.priority;
 
           return (
             <Card key={plan.id} className={isCurrent ? "border-foreground/40" : ""}>

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
 import { logActivity } from "@/lib/activity";
+import { notify } from "@/lib/notifications";
 
 export async function PUT(
   req: NextRequest,
@@ -76,6 +77,8 @@ export async function DELETE(
     ip: req.headers.get("x-forwarded-for") || "",
     userAgent: req.headers.get("user-agent") || "",
   });
+
+  try { await notify(userId, "api_key_deleted", { keyName: key.name }); } catch {}
 
   return NextResponse.json({ success: true });
 }

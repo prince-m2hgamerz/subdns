@@ -5,6 +5,7 @@ import { logActivity } from "@/lib/activity";
 import { getUserId } from "@/lib/get-user-id";
 import { camelCaseKeys } from "@/lib/transform";
 import { validateNameservers } from "@/lib/validate-nameservers";
+import { notify } from "@/lib/notifications";
 
 export async function GET(
   req: NextRequest,
@@ -179,6 +180,17 @@ export async function PATCH(
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
 
+    try {
+      await notify(userId, "subdomain_updated", {
+        subdomainId: id,
+        name: subdomain.name,
+        domain: subdomain.domain,
+        target: (updated?.target as string) ?? target ?? subdomain.target ?? "",
+        proxied: Boolean(updated?.proxied ?? proxied ?? subdomain.proxied),
+        dnsMode: String(updated?.dns_mode ?? newDnsMode ?? subdomain.dns_mode ?? "STANDARD"),
+      });
+    } catch {}
+
     return NextResponse.json({ subdomain: camelCaseKeys(updated) });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to update subdomain";
@@ -229,6 +241,13 @@ export async function DELETE(
       ip: req.headers.get("x-forwarded-for") ?? undefined,
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
+
+    try {
+      await notify(userId, "subdomain_deleted", {
+        name: subdomain.name,
+        domain: subdomain.domain,
+      });
+    } catch {}
 
     return NextResponse.json({ success: true });
   } catch (error) {

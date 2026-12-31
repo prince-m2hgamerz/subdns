@@ -5,6 +5,7 @@ import GoogleProvider from "next-auth/providers/google";
 import bcrypt from "bcryptjs";
 import { supabase } from "./supabase";
 import { getCached, invalidateCache } from "./redis";
+import { notify } from "./notifications";
 
 export const authOptions: NextAuthOptions = {
   secret:
@@ -116,7 +117,19 @@ export const authOptions: NextAuthOptions = {
   ],
   callbacks: {
     async signIn({ user, account }) {
-      if (account?.provider === "credentials") return true;
+      if (account?.provider === "credentials") {
+        if (user?.id) {
+          try {
+            await notify(user.id, "user_login", {
+              provider: "credentials",
+              email: user.email || "",
+            });
+          } catch {
+            // Never block sign-in if notifications fail
+          }
+        }
+        return true;
+      }
 
       if (!user.email) return false;
 
@@ -126,16 +139,41 @@ export const authOptions: NextAuthOptions = {
         .eq("email", user.email)
         .maybeSingle();
 
-      if (!existing) {
-        const { error } = await supabase.from("users").insert({
-          email: user.email,
-          name: user.name || user.email.split("@")[0],
-          image: user.image,
-          password: "",
-        });
-        if (error) {
+      let userId = existing?.id;
+
+      if (!userId) {
+        const { data: created, error } = await supabase
+          .from("users")
+          .insert({
+            email: user.email,
+            name: user.name || user.email.split("@")[0],
+            image: user.image,
+            password: "",
+          })
+          .select("id")
+          .single();
+        if (error || !created) {
           console.error("Failed to create OAuth user:", error);
           return false;
+        }
+        userId = created.id;
+        try {
+          await notify(userId, "onboarding", {
+            name: user.name || user.email.split("@")[0],
+          });
+        } catch {
+          // Never block sign-in if notifications fail
+        }
+      }
+
+      if (userId) {
+        try {
+          await notify(userId, "user_login", {
+            provider: account?.provider || "oauth",
+            email: user.email,
+          });
+        } catch {
+          // Never block sign-in if notifications fail
         }
       }
 

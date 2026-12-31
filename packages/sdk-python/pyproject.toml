@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "subdns"
+version = "1.2.0"
+description = "Official Python SDK for the SubDNS API"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["subdns", "dns", "domains", "cloudflare", "sdk"]
+
+[project.urls]
+Homepage = "https://subdns.m2hio.in"
+Documentation = "https://subdns.m2hio.in/docs/sdk"

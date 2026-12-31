@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LoadingState } from "@/components/ui/state";
 import { PLANS } from "@/lib/plans";
-import { Loader2, Search } from "lucide-react";
+import { Loader2, Search, Mail } from "lucide-react";
 
 type Subscription = {
   id: string;
@@ -53,6 +53,8 @@ export default function AdminSubscriptionsPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState<string | null>(null);
+  const [checkingDue, setCheckingDue] = useState(false);
+  const [dueSummary, setDueSummary] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -115,6 +117,27 @@ export default function AdminSubscriptionsPage() {
     }
   };
 
+  const sendDueReminders = async () => {
+    setCheckingDue(true);
+    setDueSummary(null);
+    try {
+      const res = await fetch("/api/admin/subscriptions/check-due", {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDueSummary(data.error || "Failed to scan subscriptions");
+      } else {
+        setDueSummary(
+          `Scanned ${data.scanned ?? 0} active subscription(s): sent ${data.remindersSent ?? 0} due reminder(s), downgraded ${data.expiredDowngraded ?? 0} expired.`,
+        );
+        await refreshSubscriptions();
+      }
+    } finally {
+      setCheckingDue(false);
+    }
+  };
+
   const filtered = subscriptions.filter((s) => {
     if (!search) return true;
     const q = search.toLowerCase();
@@ -134,10 +157,22 @@ export default function AdminSubscriptionsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-medium tracking-tight">Subscriptions</h1>
-        <p className="mt-1 text-sm text-muted-foreground tabular-nums">{total} total subscriptions</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-medium tracking-tight">Subscriptions</h1>
+          <p className="mt-1 text-sm text-muted-foreground tabular-nums">{total} total subscriptions</p>
+        </div>
+        <Button variant="secondary" size="sm" disabled={checkingDue} onClick={() => void sendDueReminders()}>
+          {checkingDue ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
+          {checkingDue ? "Checking..." : "Send Due Reminders"}
+        </Button>
       </div>
+
+      {dueSummary && (
+        <div className="rounded-xl border border-border bg-surface px-4 py-2.5 text-sm text-foreground">
+          {dueSummary}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1">

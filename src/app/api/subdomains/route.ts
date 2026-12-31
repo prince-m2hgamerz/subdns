@@ -5,7 +5,7 @@ import { logActivity } from "@/lib/activity";
 import { isValidSubdomain, isReservedName } from "@/lib/utils";
 import { getUserId } from "@/lib/get-user-id";
 import { camelCaseKeys } from "@/lib/transform";
-import { getPlan } from "@/lib/plans";
+import { getLivePlan } from "@/lib/plans-server";
 import { checkPlanAccess } from "@/lib/subscription";
 import {
   scoreSubdomainName,
@@ -123,7 +123,7 @@ export async function POST(req: NextRequest) {
     .select("plan")
     .eq("id", userId)
     .single();
-  const plan = getPlan(user?.plan ?? "BRONZE");
+  const plan = await getLivePlan(user?.plan ?? "BRONZE");
 
   const access = await checkPlanAccess(userId, plan.id);
   if (!access.ok) {
@@ -364,7 +364,7 @@ export async function POST(req: NextRequest) {
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
 
-    try { await notify(userId, "subdomain_created", { name, domain, target, dnsMode }); } catch {}
+    try { await notify(userId, "subdomain_created", { subdomainId: subdomain.id, name, domain, target, dnsMode }); } catch {}
 
     return NextResponse.json({ subdomain: camelCaseKeys(subdomainWithRecords) }, { status: 201 });
   } catch (error) {

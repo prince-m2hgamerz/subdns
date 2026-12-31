@@ -69,27 +69,44 @@ export async function POST(req: Request) {
         .single();
 
       if (sub && sub.status !== "ACTIVE") {
-        await supabase
+        const { data: activated } = await supabase
           .from("subscriptions")
           .update({
             status: "ACTIVE",
             paid_at: new Date().toISOString(),
             paid_amount: paidAmount ?? sub.order_amount,
           })
-          .eq("order_id", orderId);
+          .eq("order_id", orderId)
+          .neq("status", "ACTIVE")
+          .select("id")
+          .maybeSingle();
 
-        await supabase
-          .from("users")
-          .update({ plan: sub.plan })
-          .eq("id", sub.user_id);
+        if (activated) {
+          const { data: prevUser } = await supabase
+            .from("users")
+            .select("plan")
+            .eq("id", sub.user_id)
+            .single();
 
-        await logActivity({
-          userId: sub.user_id,
-          event: "SUBSCRIPTION_ACTIVATED",
-          metadata: { orderId, plan: sub.plan, paidAmount: paidAmount ?? sub.order_amount },
-        });
+          await supabase
+            .from("users")
+            .update({ plan: sub.plan })
+            .eq("id", sub.user_id);
 
-        try { await notify(sub.user_id, "plan_changed", { plan: sub.plan }); } catch {}
+          await logActivity({
+            userId: sub.user_id,
+            event: "SUBSCRIPTION_ACTIVATED",
+            metadata: { orderId, plan: sub.plan, paidAmount: paidAmount ?? sub.order_amount },
+          });
+
+          try {
+            await notify(sub.user_id, "plan_changed", {
+              oldPlan: prevUser?.plan ?? "BRONZE",
+              plan: sub.plan,
+              orderId,
+            });
+          } catch {}
+        }
       }
     }
 

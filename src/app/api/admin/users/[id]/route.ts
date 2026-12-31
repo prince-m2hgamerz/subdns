@@ -13,22 +13,27 @@ export async function PATCH(
   if (!auth.allowed) return auth.response;
 
   const { id } = await params;
-  const body = await req.json();
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
 
-  if (id === auth.userId) {
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });
+  }
+
+  const touchesRoleOrBan = body.banned !== undefined || body.role !== undefined;
+  if (id === auth.userId && touchesRoleOrBan) {
     return NextResponse.json(
-      { error: "Cannot modify your own admin status or ban state" },
+      { error: "Cannot modify your own admin role or ban status" },
       { status: 400 },
     );
   }
 
-  const { data: targetUser } = await supabase
+  const { data: targetUser, error: lookupError } = await supabase
     .from("users")
-    .select("id, role")
+    .select("id, role, plan, is_banned")
     .eq("id", id)
     .maybeSingle();
 
-  if (!targetUser) {
+  if (lookupError || !targetUser) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
@@ -41,11 +46,20 @@ export async function PATCH(
 
   const updateData: Record<string, unknown> = {};
   if (typeof body.banned === "boolean") updateData.is_banned = body.banned;
-  if (body.role === "USER" || body.role === "ADMIN") updateData.role = body.role;
-  if (typeof body.plan === "string") {
-    const normalizedPlan = body.plan.toUpperCase();
-    if (!VALID_PLANS.has(normalizedPlan)) {
+  if (body.role !== undefined) {
+    if (body.role === "USER" || body.role === "ADMIN") {
+      updateData.role = body.role;
+    } else {
+      return NextResponse.json({ error: "Invalid role value" }, { status: 400 });
+    }
+  }
+  if (body.plan !== undefined) {
+    if (typeof body.plan !== "string") {
       return NextResponse.json({ error: "Invalid plan" }, { status: 400 });
+    }
+    const normalizedPlan = body.plan.trim().toUpperCase();
+    if (!VALID_PLANS.has(normalizedPlan)) {
+      return NextResponse.json({ error: `Invalid plan: ${body.plan}` }, { status: 400 });
     }
     updateData.plan = normalizedPlan;
   }
@@ -54,15 +68,37 @@ export async function PATCH(
     return NextResponse.json({ error: "No valid fields to update" }, { status: 400 });
   }
 
-  const { data: user } = await supabase
+  const { data: user, error: updateError } = await supabase
     .from("users")
     .update(updateData)
     .eq("id", id)
     .select("id, name, email, role, is_banned, created_at, plan")
     .single();
 
-  if (body.banned === true) {
-    try { await notify(id, "account_banned", {}); } catch {}
+  if (updateError || !user) {
+    return NextResponse.json(
+      { error: updateError?.message || "Failed to update user" },
+      { status: 400 },
+    );
+  }
+
+  if (body.banned === true && !targetUser.is_banned) {
+    try {
+      await notify(id, "account_banned", {});
+    } catch {}
+  } else if (body.banned === false && targetUser.is_banned) {
+    try {
+      await notify(id, "account_unbanned", {});
+    } catch {}
+  }
+
+  if (typeof updateData.plan === "string" && updateData.plan !== targetUser.plan) {
+    try {
+      await notify(id, "plan_changed", {
+        oldPlan: targetUser.plan,
+        plan: updateData.plan,
+      });
+    } catch {}
   }
 
   const { count } = await supabase
@@ -71,13 +107,13 @@ export async function PATCH(
     .eq("user_id", id);
 
   return NextResponse.json({
-    id: user?.id,
-    name: user?.name,
-    email: user?.email,
-    role: user?.role,
-    plan: user?.plan,
-    isBanned: user?.is_banned,
-    createdAt: user?.created_at,
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    plan: user.plan,
+    isBanned: user.is_banned,
+    createdAt: user.created_at,
     _count: { subdomains: count ?? 0 },
   });
 }

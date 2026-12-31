@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CodeBlock } from "@/components/docs/code-block";
-import { PLANS } from "@/lib/plans";
+import { getLivePlans } from "@/lib/plans-server";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "API Reference — SubDNS",
@@ -199,7 +201,8 @@ const ERROR_CODES = [
   { code: "500", status: "Internal Error", desc: "Unexpected upstream DNS or server failure." },
 ];
 
-export default function ApiDocsPage() {
+export default async function ApiDocsPage() {
+  const plans = await getLivePlans();
   return (
     <article className="space-y-12">
       <header className="space-y-4">
@@ -265,9 +268,7 @@ export default function ApiDocsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/80">
-                {(["BRONZE", "SILVER", "GOLD"] as const).map((key) => {
-                  const p = PLANS[key];
-                  return (
+                {plans.map((p) => (
                     <tr key={p.id} className="hover:bg-surface/60">
                       <td className="px-4 py-3 font-medium text-foreground">
                         {p.name} ({p.priceDisplay})
@@ -285,8 +286,7 @@ export default function ApiDocsPage() {
                         {p.activityRetentionDays} days
                       </td>
                     </tr>
-                  );
-                })}
+                  ))}
               </tbody>
             </table>
           </div>

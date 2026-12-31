@@ -56,16 +56,17 @@ function isValidOrigin(req: NextRequest): boolean {
 
 const CSP_DIRECTIVES = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-eval' 'unsafe-inline' https://sdk.cashfree.com https://pagead2.googlesyndication.com https://*.cloudflare.com https://challenges.cloudflare.com https://va.vercel-scripts.com https://vercel.live https://ep2.adtrafficquality.google https://*.google",
+  "script-src 'self' 'unsafe-eval' 'unsafe-inline' https://sdk.cashfree.com https://*.cashfree.com https://pagead2.googlesyndication.com https://*.cloudflare.com https://challenges.cloudflare.com https://va.vercel-scripts.com https://vercel.live https://ep2.adtrafficquality.google https://*.google",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "img-src 'self' blob: data: https:",
   "font-src 'self' https://fonts.gstatic.com",
-  "connect-src 'self' https://*.upstash.io https://api.cashfree.com https://sandbox.cashfree.com https://*.cloudflare.com https://vercel.live wss://*.vercel.live https://*.google.com https://*.doubleclick.net https://ep2.adtrafficquality.google https://*.google https://*.g.doubleclick.net",
-  "frame-src https://challenges.cloudflare.com https://vercel.live https://googleads.g.doubleclick.net https://*.google.com https://*.google",
+  "connect-src 'self' https://*.upstash.io https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://*.cashfree.com https://*.cloudflare.com https://vercel.live wss://*.vercel.live https://*.google.com https://*.doubleclick.net https://ep2.adtrafficquality.google https://*.google https://*.g.doubleclick.net",
+  "frame-src https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://*.cashfree.com https://challenges.cloudflare.com https://vercel.live https://googleads.g.doubleclick.net https://*.google.com https://*.google",
+  "child-src 'self' https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://*.cashfree.com https://challenges.cloudflare.com https://vercel.live https://*.google.com",
   "object-src 'none'",
   "frame-ancestors 'none'",
   "base-uri 'self'",
-  "form-action 'self'",
+  "form-action 'self' https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://*.cashfree.com",
   ...(process.env.NODE_ENV === "production" ? ["upgrade-insecure-requests"] : []),
 ];
 

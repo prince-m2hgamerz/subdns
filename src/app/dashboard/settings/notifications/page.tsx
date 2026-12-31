@@ -12,25 +12,37 @@ import { LoadingState } from "@/components/ui/state";
 import { Loader2, Save, Smartphone, ArrowLeft, Bell, Webhook } from "lucide-react";
 
 const eventLabels: Record<string, string> = {
+  notify_on_login: "Account Sign-In Alerts",
   notify_on_subdomain_created: "Subdomain Created",
+  notify_on_subdomain_updated: "Subdomain Updated",
+  notify_on_subdomain_deleted: "Subdomain Deleted",
   notify_on_dns_created: "DNS Record Created",
   notify_on_dns_updated: "DNS Record Updated",
+  notify_on_dns_deleted: "DNS Record Deleted",
   notify_on_subdomain_down: "Subdomain Down (Uptime Alert)",
-  notify_on_account_banned: "Account Suspended",
+  notify_on_api_key_created: "API Key Created",
+  notify_on_api_key_deleted: "API Key Revoked",
+  notify_on_subscription_due: "Subscription Renewal Due",
   notify_on_plan_changed: "Plan Change",
   notify_on_report_status: "Report Status Update",
-  notify_on_api_key_created: "API Key Created",
+  notify_on_account_banned: "Account Suspended",
 };
 
 const eventDescriptions: Record<string, string> = {
+  notify_on_login: "When a sign-in occurs on your account",
   notify_on_subdomain_created: "When a new subdomain is created",
+  notify_on_subdomain_updated: "When a subdomain configuration or status changes",
+  notify_on_subdomain_deleted: "When a subdomain is permanently released",
   notify_on_dns_created: "When a DNS record is added",
   notify_on_dns_updated: "When a DNS record is modified",
+  notify_on_dns_deleted: "When a DNS record is removed",
   notify_on_subdomain_down: "When a subdomain fails an uptime check",
-  notify_on_account_banned: "When your account is suspended",
-  notify_on_plan_changed: "When your subscription plan changes",
-  notify_on_report_status: "When the status of a report you submitted changes",
   notify_on_api_key_created: "When a new API key is generated",
+  notify_on_api_key_deleted: "When an API key is revoked or deleted",
+  notify_on_subscription_due: "Reminder emails before a paid plan expires",
+  notify_on_plan_changed: "When your subscription plan changes or expires",
+  notify_on_report_status: "When the status of a report you submitted changes",
+  notify_on_account_banned: "When your account is suspended or reinstated",
 };
 
 export default function NotificationSettingsPage() {

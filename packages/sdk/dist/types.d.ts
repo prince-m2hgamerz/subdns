@@ -1,64 +1,105 @@
-export interface Subdomain {
-    id: string;
-    name: string;
-    domain: string;
-    fullDomain: string;
-    target: string | null;
-    dnsMode: "STANDARD" | "DELEGATED";
-    nameservers: string[] | null;
-    status: "ACTIVE" | "SUSPENDED" | "PENDING";
-    proxied: boolean;
-    dnsStatus: string | null;
-    isFavorite: boolean;
-    userId: string;
-    createdAt: string;
-    updatedAt: string;
-    dnsRecords: DnsRecord[];
+export type RecordType = "A" | "AAAA" | "CNAME" | "TXT" | "MX" | "NS" | "SRV" | "CAA";
+export type DnsMode = "STANDARD" | "DELEGATED";
+export type AgreementType = "terms_of_service" | "privacy_policy" | "aup" | "dmca" | "refunds" | "cookies" | "disclaimer";
+export interface SubdnsOptions {
+    /** Your SubDNS API key (`subdns_...`). */
+    apiKey: string;
+    /** Base origin for the SubDNS instance. Defaults to `https://subdns.m2hio.in`. */
+    baseUrl?: string;
+    /** Custom Fetch API implementation (e.g. for testing or edge runtimes). */
+    fetch?: typeof globalThis.fetch;
+    /** Per-request timeout in milliseconds. Defaults to `15000`. */
+    timeoutMs?: number;
+    /** Number of automatic retries on HTTP 429 and 502/503/504 responses. Defaults to `2`. */
+    maxRetries?: number;
 }
 export interface DnsRecord {
     id: string;
-    type: "A" | "AAAA" | "CNAME" | "NS" | "TXT" | "MX" | "SRV" | "CAA";
-    name: string;
-    value: string;
-    ttl: number;
-    proxied: boolean;
-    priority: number | null;
-    status: "ACTIVE" | "PENDING" | "FAILED";
     subdomainId: string;
+    type: RecordType;
+    name: string;
+    content: string;
+    ttl: number;
+    priority: number | null;
+    proxied: boolean;
+    cloudflareId: string | null;
+    createdAt: string;
+    updatedAt?: string;
+}
+export interface Subdomain {
+    id: string;
+    userId: string;
+    name: string;
+    domain: string;
+    target: string;
+    type: string;
+    proxied: boolean;
+    dnsMode: DnsMode;
+    nameservers?: string[] | null;
+    status: string;
+    cloudflareId: string | null;
+    dnsRecords?: DnsRecord[];
     createdAt: string;
     updatedAt: string;
 }
 export interface CreateSubdomainParams {
+    /** Label of the subdomain (e.g. `app` for `app.m2hio.in`). */
     name: string;
-    domain?: string;
+    /** Root domain returned by `listDomains()` (e.g. `m2hio.in`). */
+    domain: string;
+    /** Target IP or hostname (required when `dnsMode` is `STANDARD`). */
     target?: string;
-    dnsMode?: "STANDARD" | "DELEGATED";
+    /** Primary record type (`A`, `AAAA`, or `CNAME`). Defaults to `CNAME`. */
+    type?: string;
+    /** Proxy through Cloudflare CDN edge. Defaults to `false`. */
     proxied?: boolean;
+    /** DNS hosting mode (`STANDARD` or `DELEGATED`). Defaults to `STANDARD`. */
+    dnsMode?: DnsMode;
+    /** Nameservers when `dnsMode` is `DELEGATED` (2-4 hosts). */
+    nameservers?: string[];
 }
 export interface UpdateSubdomainParams {
     target?: string;
     proxied?: boolean;
-    dnsMode?: "STANDARD" | "DELEGATED";
+    type?: string;
+    dnsMode?: DnsMode;
     nameservers?: string[];
 }
 export interface CreateDnsRecordParams {
     subdomainId: string;
-    type: DnsRecord["type"];
-    name: string;
-    value: string;
+    type: RecordType;
+    /** Record host label (defaults to subdomain root). */
+    name?: string;
+    /** Record value / content (e.g. IPv4 address, hostname, TXT string). */
+    content?: string;
+    /** Deprecated alias for `content`. */
+    value?: string;
     ttl?: number;
-    proxied?: boolean;
     priority?: number;
+    proxied?: boolean;
 }
 export interface UpdateDnsRecordParams {
     content?: string;
+    /** Deprecated alias for `content`. */
+    value?: string;
     ttl?: number;
-    proxied?: boolean;
     priority?: number;
+    proxied?: boolean;
+}
+export interface DnsPropagationResult {
+    propagated: boolean;
+    status?: string;
+    records?: unknown[];
+    resolvers?: Record<string, unknown>;
+}
+export interface DomainsResponse {
+    domains: string[];
+    defaultDomain: string | null;
 }
 export interface ApiKey {
     id: string;
     name: string;
+    /** Masked preview on list (`subdns_abcd...`) or full secret right after creation. */
     key: string;
     scopes: string[];
     description: string;
@@ -74,67 +115,167 @@ export interface CreateApiKeyParams {
 }
 export interface UpdateApiKeyParams {
     name?: string;
+    scopes?: string[];
     description?: string;
+    expiresAt?: string | null;
 }
 export interface Webhook {
     id: string;
+    user_id: string;
     url: string;
     events: string[];
-    isActive: boolean;
-    secret: string | null;
-    createdAt: string;
-    updatedAt: string;
+    secret?: string | null;
+    is_active: boolean;
+    max_retries: number;
+    last_sent_at: string | null;
+    last_status: number | null;
+    created_at: string;
 }
 export interface CreateWebhookParams {
     url: string;
     events: string[];
     secret?: string;
+    max_retries?: number;
 }
 export interface UpdateWebhookParams {
     url?: string;
     events?: string[];
-    isActive?: boolean;
     secret?: string;
+    is_active?: boolean;
+    max_retries?: number;
 }
 export interface WebhookDelivery {
     id: string;
-    webhookId: string;
+    webhook_id: string;
     event: string;
-    status: "SUCCESS" | "FAILED" | "PENDING";
-    requestBody: string;
-    responseStatusCode: number | null;
-    responseBody: string | null;
-    durationMs: number | null;
+    url: string;
+    status: number;
+    duration_ms: number;
+    response_body?: string | null;
+    created_at: string;
+}
+export interface WebhookTestResult {
+    success?: boolean;
+    ok?: boolean;
+    status: number;
+    durationMs?: number;
+    responseBody?: string;
+}
+export interface UptimeMonitor {
+    id: string;
+    userId: string;
+    subdomainId: string;
+    label: string;
+    url: string;
+    checkInterval: number;
+    timeout: number;
+    isActive: boolean;
+    lastStatus: string | null;
+    lastCheckedAt: string | null;
+    uptimePercentage: number | null;
+    subdomainName: string | null;
     createdAt: string;
+    updatedAt: string;
+}
+export interface CreateUptimeMonitorParams {
+    subdomainId: string;
+    label: string;
+    url: string;
+    checkInterval?: number;
+    timeout?: number;
+}
+export interface UpdateUptimeMonitorParams {
+    label?: string;
+    url?: string;
+    check_interval?: number;
+    timeout?: number;
+    is_active?: boolean;
+    toggle?: boolean;
+}
+export interface CustomDomain {
+    id: string;
+    userId: string;
+    domain: string;
+    subdomainId: string | null;
+    verificationToken: string;
+    verificationStatus: string;
+    sslStatus: string;
+    subdomainName: string | null;
+    createdAt: string;
+    updatedAt: string;
+}
+export interface CreateCustomDomainParams {
+    domain: string;
+    subdomainId?: string | null;
+}
+export interface DdnsUpdateParams {
+    hostname: string;
+    /** Target IPv4/IPv6 address, or `"AUTO"` / omitted to use caller IP. */
+    ip?: string;
+}
+export interface DdnsUpdateResult {
+    code: string;
+    ip: string | null;
+    raw: string;
+}
+export interface CertificateVerificationResponse {
+    valid: boolean;
+    certificate: {
+        certId: string;
+        ownerName: string | null;
+        ownerEmail: string | null;
+        subdomain: string;
+        domain: string;
+        fullDomain: string;
+        target: string;
+        status: string;
+        dnsMode: string;
+        issuedAt: string;
+    };
 }
 export interface UserProfile {
-    id?: string;
+    success?: boolean;
+    name?: string;
+    email?: string;
+    phone?: string;
+}
+export interface UpdateProfileParams {
     name: string;
     email?: string;
     phone?: string;
 }
 export interface UserPlan {
-    id: string;
-    name: string;
-    maxSubdomains: number;
-    maxDnsRecords: number;
-    maxApiKeys: number;
-    maxWebhooks: number;
-    features: string[];
+    plan: string;
 }
 export interface NotificationPreferences {
-    email: boolean;
-    browser: boolean;
-    events: Record<string, boolean>;
+    notify_by_sms: boolean;
+    notify_on_login: boolean;
+    notify_on_subdomain_created: boolean;
+    notify_on_subdomain_updated: boolean;
+    notify_on_subdomain_deleted: boolean;
+    notify_on_dns_created: boolean;
+    notify_on_dns_updated: boolean;
+    notify_on_dns_deleted: boolean;
+    notify_on_subdomain_down: boolean;
+    notify_on_api_key_created: boolean;
+    notify_on_api_key_deleted: boolean;
+    notify_on_subscription_due: boolean;
+    notify_on_plan_changed: boolean;
+    notify_on_report_status: boolean;
+    notify_on_account_banned: boolean;
 }
 export interface KycInfo {
-    status: "NONE" | "PENDING" | "VERIFIED" | "REJECTED";
-    fullName?: string;
-    dateOfBirth?: string;
-    address?: string;
-    phone?: string;
-    purpose?: string;
-    verifiedAt?: string;
+    id: string;
+    user_id: string;
+    full_name: string;
+    date_of_birth: string;
+    address: string;
+    phone: string;
+    purpose: string;
+    verification_status: string;
+    rejection_reason?: string | null;
+    created_at: string;
+    updated_at: string;
 }
 export interface SubmitKycParams {
     fullName: string;
@@ -145,40 +286,27 @@ export interface SubmitKycParams {
 }
 export interface Agreement {
     id: string;
-    agreementType: string;
-    acceptedAt: string;
-    ip: string;
+    user_id: string;
+    agreement_type: AgreementType;
+    accepted_at: string;
 }
-export type AgreementType = "terms_of_service" | "privacy_policy" | "aup" | "dmca" | "refunds" | "cookies" | "disclaimer";
-export interface ActivityLogEntry {
+export interface ActivityEntry {
     id: string;
-    type: string;
-    description: string;
-    ip: string | null;
-    userAgent: string | null;
-    metadata: unknown;
-    userId: string | null;
-    subdomainId: string | null;
-    createdAt: string;
+    userId?: string;
+    event: string;
+    metadata?: unknown;
+    ip?: string | null;
+    userAgent?: string | null;
+    createdAt?: string;
+    created_at?: string;
 }
-export interface Domain {
-    id: string;
-    name: string;
-    isActive: boolean;
-}
-export interface ListDomainsResponse {
-    domains: Domain[];
-    defaultDomain: string;
-}
-export interface PaginatedResponse<T> {
-    data: T[];
-    total: number;
-    page: number;
-    perPage: number;
-    totalPages: number;
-}
-export interface ApiError {
-    error: string;
-    status: number;
+export interface ActivityResponse {
+    activities: ActivityEntry[];
+    pagination?: {
+        page: number;
+        limit: number;
+        total: number;
+        totalPages: number;
+    };
 }
 //# sourceMappingURL=types.d.ts.map

@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { PricingPage } from "./pricing-client";
+import { getLivePlans } from "@/lib/plans-server";
 import { safeJsonLd } from "@/lib/utils";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Pricing — SubDNS",
@@ -9,22 +12,30 @@ export const metadata: Metadata = {
   alternates: { canonical: "https://subdns.m2hio.in/pricing" },
 };
 
-export default function Page() {
+export default async function Page() {
+  const plans = await getLivePlans();
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Product",
     name: "SubDNS Subdomain Plans",
-    description: "Every developer deserves a free subdomain. Start with Bronze, upgrade when you need more.",
+    description:
+      "Every developer deserves a free subdomain. Start with Bronze, upgrade when you need more.",
     url: "https://subdns.m2hio.in/pricing",
-    offers: [
-      { "@type": "Offer", name: "Bronze", price: "0", priceCurrency: "USD", description: "2 subdomains, basic DNS" },
-      { "@type": "Offer", name: "Silver", price: "5", priceCurrency: "USD", description: "10 subdomains, Cloudflare proxy" },
-      { "@type": "Offer", name: "Gold", price: "15", priceCurrency: "USD", description: "Unlimited subdomains, priority support" },
-    ],
+    offers: plans.map((plan) => ({
+      "@type": "Offer",
+      name: plan.name,
+      price: String(plan.price),
+      priceCurrency: "INR",
+      description: `${plan.description} (${plan.maxSubdomains} subdomains, ${plan.maxDnsRecords} DNS records)`,
+    })),
   };
+
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
+      />
       <PricingPage />
     </>
   );

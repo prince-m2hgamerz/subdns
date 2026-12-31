@@ -1,43 +1,48 @@
 import { supabase } from "./supabase";
-import { sendNotificationEmail } from "./email";
+import { sendNotificationEmail, type EmailTemplate, type EmailData } from "./email";
 import { deliverWebhooks, type WebhookEvent } from "./webhooks";
 import { sendSms, isPlaceholderEmail } from "./sms";
 
-type EmailEvent =
-  | "onboarding"
-  | "subdomain_created"
-  | "dns_created"
-  | "dns_updated"
-  | "subdomain_down"
-  | "account_banned"
-  | "plan_changed"
-  | "report_status"
-  | "api_key_created";
+export type EmailEvent = EmailTemplate;
 
-const eventToPrefColumn: Record<string, string> = {
+const eventToPrefColumn: Partial<Record<EmailEvent, string>> = {
+  user_login: "notify_on_login",
   subdomain_created: "notify_on_subdomain_created",
+  subdomain_updated: "notify_on_subdomain_updated",
+  subdomain_deleted: "notify_on_subdomain_deleted",
   dns_created: "notify_on_dns_created",
   dns_updated: "notify_on_dns_updated",
+  dns_deleted: "notify_on_dns_deleted",
   subdomain_down: "notify_on_subdomain_down",
   account_banned: "notify_on_account_banned",
+  account_unbanned: "notify_on_account_banned",
   plan_changed: "notify_on_plan_changed",
+  subscription_due: "notify_on_subscription_due",
   report_status: "notify_on_report_status",
   api_key_created: "notify_on_api_key_created",
+  api_key_deleted: "notify_on_api_key_deleted",
 };
 
 const appName = process.env.APP_NAME || "SubDNS";
-const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://subdns.m2hio.in";
+const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://subdns.m2hio.in";
 
 const emailToWebhookEvent: Record<EmailEvent, WebhookEvent | null> = {
   onboarding: null,
+  user_login: "user.login",
   subdomain_created: "subdomain.created",
+  subdomain_updated: "subdomain.updated",
+  subdomain_deleted: "subdomain.deleted",
   dns_created: "dns.created",
   dns_updated: "dns.updated",
+  dns_deleted: "dns.deleted",
   subdomain_down: "subdomain.down",
   account_banned: "account.banned",
+  account_unbanned: "account.unbanned",
   plan_changed: "plan.changed",
+  subscription_due: "subscription.due",
   report_status: "report.status",
   api_key_created: "api_key.created",
+  api_key_deleted: "api_key.deleted",
 };
 
 async function getUserContact(userId: string): Promise<{ email: string | null; phone: string | null }> {
@@ -50,44 +55,66 @@ async function getUserContact(userId: string): Promise<{ email: string | null; p
 }
 
 async function shouldSendEmail(userId: string, event: EmailEvent): Promise<boolean> {
-  if (event === "onboarding") return true;
+  if (event === "onboarding" || event === "account_banned" || event === "account_unbanned") {
+    return true;
+  }
   const column = eventToPrefColumn[event];
-  if (!column) return false;
-  const { data } = await supabase
-    .from("user_notification_preferences")
-    .select(column)
-    .eq("user_id", userId)
-    .single();
-  return (data as Record<string, boolean> | null)?.[column] !== false;
+  if (!column) return true;
+  try {
+    const { data, error } = await supabase
+      .from("user_notification_preferences")
+      .select(column)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error || !data) return true;
+    return (data as unknown as Record<string, boolean>)[column] !== false;
+  } catch {
+    return true;
+  }
 }
 
-function formatSmsMessage(event: EmailEvent, data: Record<string, string | number | boolean | undefined>): string {
+function formatSmsMessage(event: EmailEvent, data: EmailData): string {
+  const subLabel = data.subdomainName ? String(data.subdomainName) : `${data.name ?? data.subdomain ?? ""}.${data.domain ?? ""}`;
   switch (event) {
     case "onboarding":
       return `Welcome to ${appName}! Your account has been created. Dashboard: ${baseUrl}/dashboard`;
+    case "user_login":
+      return `[${appName}] New sign-in detected (${data.provider || "account"}). Secure your account at ${baseUrl}/dashboard/settings`;
     case "subdomain_created":
-      return `[${appName}] Subdomain created: ${data.name}.${data.domain}. Manage at ${baseUrl}/dashboard/subdomains`;
+      return `[${appName}] Subdomain created: ${subLabel}. Manage at ${baseUrl}/dashboard/subdomains`;
+    case "subdomain_updated":
+      return `[${appName}] Subdomain updated: ${subLabel}. View at ${baseUrl}/dashboard/subdomains`;
+    case "subdomain_deleted":
+      return `[${appName}] Subdomain deleted: ${subLabel}.`;
     case "dns_created":
-      return `[${appName}] DNS record ${data.record_type} created for ${data.subdomain}.${data.domain}. View in dashboard.`;
+      return `[${appName}] DNS record ${data.recordType ?? data.record_type ?? ""} created for ${subLabel}. View in dashboard.`;
     case "dns_updated":
-      return `[${appName}] DNS record ${data.record_type} updated for ${data.subdomain}. New value: ${data.record_content}`;
+      return `[${appName}] DNS record ${data.recordType ?? data.record_type ?? ""} updated for ${subLabel}. New value: ${data.recordContent ?? data.record_content ?? ""}`;
+    case "dns_deleted":
+      return `[${appName}] DNS record ${data.recordType ?? data.record_type ?? ""} deleted from ${subLabel}.`;
     case "subdomain_down":
-      return `[${appName}] ALERT: ${data.name}.${data.domain} is DOWN (HTTP ${data.statusCode}). Check: ${baseUrl}/dashboard/uptime`;
+      return `[${appName}] ALERT: ${subLabel} is DOWN (HTTP ${data.statusCode ?? "0"}). Check: ${baseUrl}/dashboard/uptime`;
     case "account_banned":
-      return `[${appName}] Your account has been suspended. Please contact support to resolve this. ${baseUrl}/contact`;
+      return `[${appName}] Your account has been suspended. Please contact support to resolve this: ${baseUrl}/contact`;
+    case "account_unbanned":
+      return `[${appName}] Your account suspension has been lifted. Sign in at ${baseUrl}/dashboard`;
     case "plan_changed":
-      return `[${appName}] Plan updated to ${data.plan}. View: ${baseUrl}/dashboard/upgrade`;
+      return `[${appName}] Plan updated to ${data.plan}. View: ${baseUrl}/dashboard/billing`;
+    case "subscription_due":
+      return `[${appName}] Reminder: your ${data.plan} subscription is due (${data.dueDate || "soon"}). Renew: ${baseUrl}/dashboard/upgrade`;
     case "report_status":
       return `[${appName}] Report #${data.reportId} status: ${data.status}. View: ${baseUrl}/dashboard/reports`;
     case "api_key_created":
-      return `[${appName}] A new API key "${data.name}" was created. If this wasn't you, revoke it at ${baseUrl}/dashboard/api-keys`;
+      return `[${appName}] A new API key "${data.keyName ?? data.name ?? ""}" was created. Revoke if unexpected: ${baseUrl}/dashboard/api-keys`;
+    case "api_key_deleted":
+      return `[${appName}] API key "${data.keyName ?? data.name ?? ""}" was deleted from your account.`;
   }
 }
 
 export async function notify(
   userId: string,
   event: EmailEvent,
-  emailData: Record<string, string | number | boolean | undefined>,
+  emailData: EmailData,
   webhookData?: Record<string, unknown>,
 ): Promise<void> {
   const [contact, prefsOk] = await Promise.all([
@@ -96,12 +123,16 @@ export async function notify(
   ]);
 
   const isPhoneUser = contact.email !== null && isPlaceholderEmail(contact.email);
-
   const tasks: Promise<boolean>[] = [];
 
   if (prefsOk) {
     if (!isPhoneUser && contact.email) {
-      tasks.push(sendNotificationEmail(contact.email, event, emailData));
+      tasks.push(
+        sendNotificationEmail(contact.email, event, emailData, {
+          recipientUserId: userId,
+          mode: "notification",
+        }),
+      );
     }
 
     if (contact.phone) {
@@ -111,7 +142,7 @@ export async function notify(
           .from("user_notification_preferences")
           .select("notify_by_sms")
           .eq("user_id", userId)
-          .single();
+          .maybeSingle();
         shouldSms = (smsPref as Record<string, boolean> | null)?.notify_by_sms === true;
       }
       if (shouldSms) {
@@ -122,7 +153,12 @@ export async function notify(
 
   const whEvent = emailToWebhookEvent[event];
   if (whEvent) {
-    tasks.push(deliverWebhooks(userId, whEvent, webhookData || emailData as Record<string, unknown>).then(() => true));
+    const basePayload = webhookData || (emailData as Record<string, unknown>);
+    const deliver = [deliverWebhooks(userId, whEvent, basePayload)];
+    if (whEvent === "dns.created") deliver.push(deliverWebhooks(userId, "dns.record.created", basePayload));
+    if (whEvent === "dns.updated") deliver.push(deliverWebhooks(userId, "dns.record.updated", basePayload));
+    if (whEvent === "dns.deleted") deliver.push(deliverWebhooks(userId, "dns.record.deleted", basePayload));
+    tasks.push(Promise.all(deliver).then(() => true));
   }
 
   await Promise.all(tasks);

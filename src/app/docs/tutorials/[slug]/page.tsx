@@ -120,16 +120,18 @@ function slugifyHeading(text: string): string {
 function Heading({
   level,
   children,
+  getUniqueId,
 }: {
   level: number;
   children?: React.ReactNode;
+  getUniqueId: (rawText: string) => string;
 }) {
   const rawText = Array.isArray(children)
     ? children.map((c) => (typeof c === "string" ? c : "")).join("")
     : typeof children === "string"
       ? children
       : "";
-  const id = slugifyHeading(rawText);
+  const id = getUniqueId(rawText);
 
   if (level === 1) {
     return (
@@ -184,11 +186,21 @@ function Heading({
   );
 }
 
-const markdownComponents: Components = {
-  h1: ({ children }) => <Heading level={1}>{children}</Heading>,
-  h2: ({ children }) => <Heading level={2}>{children}</Heading>,
-  h3: ({ children }) => <Heading level={3}>{children}</Heading>,
-  h4: ({ children }) => <Heading level={4}>{children}</Heading>,
+function createMarkdownComponents(): Components {
+  const headingCounts = new Map<string, number>();
+  const getUniqueId = (rawText: string) => {
+    const base = slugifyHeading(rawText);
+    if (!base) return "";
+    const count = (headingCounts.get(base) ?? 0) + 1;
+    headingCounts.set(base, count);
+    return count === 1 ? base : `${base}-${count}`;
+  };
+
+  return {
+    h1: ({ children }) => <Heading level={1} getUniqueId={getUniqueId}>{children}</Heading>,
+    h2: ({ children }) => <Heading level={2} getUniqueId={getUniqueId}>{children}</Heading>,
+    h3: ({ children }) => <Heading level={3} getUniqueId={getUniqueId}>{children}</Heading>,
+    h4: ({ children }) => <Heading level={4} getUniqueId={getUniqueId}>{children}</Heading>,
   p: ({ children }) => (
     <p className="mt-4 text-[15px] leading-7 text-foreground/85">{children}</p>
   ),
@@ -271,6 +283,7 @@ const markdownComponents: Components = {
   ),
   hr: () => <hr className="my-8 border-border" />,
 };
+}
 
 export default async function TutorialPage({
   params,
@@ -319,7 +332,7 @@ export default async function TutorialPage({
       <div className="min-w-0">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
-          components={markdownComponents}
+          components={createMarkdownComponents()}
         >
           {content}
         </ReactMarkdown>

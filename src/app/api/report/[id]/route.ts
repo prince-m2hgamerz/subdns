@@ -38,7 +38,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   const { data: existing } = await supabase
     .from("reports")
-    .select("user_id")
+    .select("user_id, subject")
     .eq("id", id)
     .single();
 
@@ -50,7 +50,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     .single();
 
   if (status && existing) {
-    try { await notify(existing.user_id, "report_status", { reportId: id, status }); } catch {}
+    try {
+      await notify(existing.user_id, "report_status", {
+        reportId: id,
+        reportSubject: existing.subject,
+        status,
+      });
+    } catch {}
   }
 
   return NextResponse.json({ report: camelCaseKeys(updated) });

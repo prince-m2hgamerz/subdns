@@ -25,6 +25,7 @@ import {
   CreditCard,
   HeartPulse,
   MessageSquare,
+  Mail,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/logo";
@@ -32,6 +33,7 @@ import { Logo } from "@/components/logo";
 const navItems = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
   { href: "/admin/users", label: "Users", icon: Users },
+  { href: "/admin/emails", label: "Email System", icon: Mail },
   { href: "/admin/kyc", label: "KYC Verifications", icon: UserCheck },
   { href: "/admin/subdomains", label: "Subdomains", icon: Globe },
   { href: "/admin/dns", label: "DNS Records", icon: Server },

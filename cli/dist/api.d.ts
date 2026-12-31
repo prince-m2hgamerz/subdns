@@ -1,7 +1,16 @@
-export declare class ApiError extends Error {
+export declare class CliApiError extends Error {
     status: number;
-    constructor(message: string, status: number);
+    details?: unknown;
+    constructor(message: string, status: number, details?: unknown);
 }
-export declare function get<T>(path: string, timeoutMs?: number): Promise<T>;
-export declare function post<T>(path: string, body: Record<string, unknown>): Promise<T>;
-export declare function del<T>(path: string): Promise<T>;
+export declare const api: {
+    get: <T>(path: string, opts?: {
+        allowUnauth?: boolean;
+    }) => Promise<T>;
+    post: <T>(path: string, body?: unknown) => Promise<T>;
+    patch: <T>(path: string, body?: unknown) => Promise<T>;
+    put: <T>(path: string, body?: unknown) => Promise<T>;
+    delete: <T = {
+        success?: boolean;
+    }>(path: string) => Promise<T>;
+};

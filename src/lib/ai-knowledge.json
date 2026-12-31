@@ -29,7 +29,7 @@
   "plans": {
     "_source": "src/lib/plans.ts",
     "BRONZE": {
-      "maxSubdomains": 10,
+      "maxSubdomains": 5,
       "maxDnsRecords": 50,
       "maxApiKeys": 3,
       "maxCustomDomains": 1,
@@ -38,7 +38,7 @@
       "priority": 0,
       "price": 0,
       "features": [
-        "Up to 10 subdomains",
+        "Up to 5 subdomains",
         "50 DNS records",
         "All DNS record types",
         "Cloudflare proxy (orange cloud)",
@@ -47,16 +47,16 @@
       ]
     },
     "SILVER": {
-      "maxSubdomains": 50,
+      "maxSubdomains": 30,
       "maxDnsRecords": 500,
       "maxApiKeys": 10,
       "maxCustomDomains": 3,
       "maxMonitors": 10,
       "activityRetentionDays": 30,
       "priority": 1,
-      "price": 99,
+      "price": 49,
       "features": [
-        "Up to 50 subdomains",
+        "Up to 30 subdomains",
         "500 DNS records",
         "All DNS record types",
         "Cloudflare proxy (orange cloud)",
@@ -67,16 +67,16 @@
       ]
     },
     "GOLD": {
-      "maxSubdomains": 250,
+      "maxSubdomains": 100,
       "maxDnsRecords": 2500,
       "maxApiKeys": 25,
       "maxCustomDomains": 10,
       "maxMonitors": 50,
       "activityRetentionDays": 90,
       "priority": 2,
-      "price": 499,
+      "price": 149,
       "features": [
-        "Up to 250 subdomains",
+        "Up to 100 subdomains",
         "2,500 DNS records",
         "All DNS record types",
         "Cloudflare proxy (orange cloud)",

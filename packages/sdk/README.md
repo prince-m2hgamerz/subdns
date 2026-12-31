@@ -1,6 +1,6 @@
 # @subdns/sdk
 
-Official TypeScript SDK for the [SubDNS API](https://subdns.m2hio.in).
+Official TypeScript / JavaScript SDK for the [SubDNS API](https://subdns.m2hio.in). Zero runtime dependencies, native `fetch`, automatic retries on `429`/5xx, resource namespaces, and HMAC-SHA256 webhook verification.
 
 ## Install
 
@@ -8,116 +8,85 @@ Official TypeScript SDK for the [SubDNS API](https://subdns.m2hio.in).
 npm install @subdns/sdk
 ```
 
-## Usage
+## Quick Start
 
 ```ts
-import { SubdnsClient } from "@subdns/sdk";
+import { SubDNS } from "@subdns/sdk";
 
-const api = new SubdnsClient({ apiKey: "sk_..." });
+const subdns = new SubDNS({
+  apiKey: process.env.SUBDNS_API_KEY!, // begins with subdns_
+});
 
-// Subdomains
-const subs = await api.listSubdomains();
-const sub = await api.createSubdomain({ name: "my-project", domain: "subdns.m2hio.in" });
-await api.updateSubdomain(sub.id, { proxied: true });
-await api.deleteSubdomain(sub.id);
+// List available root domains
+const { domains, defaultDomain } = await subdns.domains.list();
 
-// DNS Records
-const record = await api.createDnsRecord({
+// Claim a subdomain
+const sub = await subdns.subdomains.create({
+  name: "my-app",
+  domain: defaultDomain ?? domains[0],
+  type: "CNAME",
+  target: "cname.vercel-dns.com",
+  proxied: false,
+});
+
+// Add a TXT verification record
+const record = await subdns.dns.create({
   subdomainId: sub.id,
-  type: "A",
-  name: "@",
-  value: "1.2.3.4",
+  type: "TXT",
+  name: "_verify",
+  content: "subdns-verification=ready",
   ttl: 300,
 });
-const prop = await api.checkDnsPropagation(record.id);
 
-// Domains
-const { domains, defaultDomain } = await api.listDomains();
-
-// API Keys
-const { key } = await api.createApiKey({ name: "ci-cd" });
-await api.deleteApiKey(keyId);
-
-// Webhooks
-const hook = await api.createWebhook({ url: "https://...", events: ["subdomain.created"] });
-const deliveries = await api.listWebhookDeliveries(hook.id);
-
-// User
-const plan = await api.getPlan();
-const profile = await api.updateProfile({ name: "Me" });
-await api.submitKyc({ fullName: "...", dateOfBirth: "...", address: "...", phone: "...", purpose: "..." });
-await api.acceptAgreement("terms_of_service");
-const activity = await api.listActivity();
+console.log(sub.id, record.id);
 ```
 
-## API
+## Namespaces & Flat Methods
 
-### `new SubdnsClient(options)`
+Both `subdns.subdomains.create(...)` and `subdns.createSubdomain(...)` are supported:
 
-| Option | Default | Description |
-|--------|---------|-------------|
-| `apiKey` | — | Your SubDNS API key |
-| `baseUrl` | `https://subdns.m2hio.in` | API base URL |
-| `fetch` | `globalThis.fetch` | Custom fetch function |
+- `subdns.domains`: `list()`
+- `subdns.subdomains`: `list()`, `get(id)`, `create(params)`, `update(id, params)`, `delete(id)`, `bulkDelete(ids)`, `ownershipCertificate(id)`
+- `subdns.dns`: `list(subdomainId)`, `create(params)`, `update(id, params)`, `delete(id)`, `bulkDelete(ids)`, `checkPropagation(id, domain)`
+- `subdns.apiKeys`: `list()`, `create(params)`, `update(id, params)`, `delete(id)`
+- `subdns.webhooks`: `list()`, `get(id)`, `create(params)`, `update(id, params)`, `delete(id)`, `test(id)`, `deliveries(webhookId?)`
+- `subdns.uptime`: `list()`, `create(params)`, `update(id, params)`, `runCheck(id)`, `delete(id)`
+- `subdns.customDomains`: `list()`, `add(params)`, `verify(id)`, `delete(id)`
+- `subdns.ddns`: `update({ hostname, ip? })`
+- `subdns.analytics`: `dns(days?)`
+- `subdns.user`: `getPlan()`, `updateProfile(params)`, `getNotificationPreferences()`, `updateNotificationPreferences(prefs)`, `getKyc()`, `submitKyc(params)`, `listAgreements()`, `acceptAgreement(type)`, `deleteAccount()`
+- `subdns.activity`: `list(page?, limit?)`
 
-### Methods
-
-| Method | Returns |
-|--------|---------|
-| `listSubdomains()` | `Subdomain[]` |
-| `getSubdomain(id)` | `Subdomain` |
-| `createSubdomain(params)` | `Subdomain` |
-| `updateSubdomain(id, params)` | `Subdomain` |
-| `deleteSubdomain(id)` | `void` |
-| `bulkDeleteSubdomains(ids)` | `{ deleted: number }` |
-| `createDnsRecord(params)` | `DnsRecord` |
-| `updateDnsRecord(id, params)` | `DnsRecord` |
-| `deleteDnsRecord(id)` | `void` |
-| `bulkDeleteDnsRecords(ids)` | `{ deleted: number }` |
-| `checkDnsPropagation(id, domain?)` | `{ propagated, status }` |
-| `listDomains()` | `{ domains, defaultDomain }` |
-| `listApiKeys()` | `{ keys }` |
-| `createApiKey(params)` | `{ key }` |
-| `updateApiKey(id, params)` | `ApiKey` |
-| `deleteApiKey(id)` | `void` |
-| `listWebhooks()` | `Webhook[]` |
-| `createWebhook(params)` | `Webhook` |
-| `updateWebhook(id, params)` | `Webhook` |
-| `deleteWebhook(id)` | `void` |
-| `testWebhook(id)` | `{ status }` |
-| `listWebhookDeliveries(webhookId?)` | `WebhookDelivery[]` |
-| `updateProfile(profile)` | `UserProfile` |
-| `getPlan()` | `UserPlan` |
-| `getNotificationPreferences()` | `NotificationPreferences` |
-| `updateNotificationPreferences(prefs)` | `NotificationPreferences` |
-| `getKyc()` | `KycInfo` |
-| `submitKyc(params)` | `KycInfo` |
-| `listAgreements()` | `Agreement[]` |
-| `acceptAgreement(type)` | `Agreement` |
-| `deleteAccount()` | `void` |
-| `listActivity(page?, limit?)` | `{ activities, pagination }` |
-
-### Errors
-
-| Class | HTTP Status |
-|-------|-------------|
-| `SubdnsError` | any |
-| `AuthenticationError` | 401 |
-| `RateLimitError` | 429 |
-| `NotFoundError` | 404 |
-| `ValidationError` | 400 |
+## Webhook Signature Verification
 
 ```ts
-import { SubdnsError, RateLimitError } from "@subdns/sdk";
+import { verifyWebhookSignature } from "@subdns/sdk";
 
-try {
-  await api.listSubdomains();
-} catch (err) {
-  if (err instanceof RateLimitError) {
-    console.log("slow down", err.resetAt);
-  }
-}
+const ok = await verifyWebhookSignature(
+  rawBody,
+  request.headers.get("x-subdns-signature-256") ?? "",
+  process.env.WEBHOOK_SECRET!,
+);
 ```
+
+## Typed Error Handling
+
+```ts
+import {
+  SubdnsError,
+  AuthenticationError,
+  RateLimitError,
+  ValidationError,
+} from "@subdns/sdk";
+```
+
+- `AuthenticationError` (`401`)
+- `ForbiddenError` (`403`)
+- `NotFoundError` (`404`)
+- `ConflictError` (`409`)
+- `ValidationError` (`400` / `422`)
+- `RateLimitError` (`429`, includes `retryAfterSeconds` / `resetAt`)
+- `SubdnsError` (base error for any HTTP or network failure)
 
 ## License
 

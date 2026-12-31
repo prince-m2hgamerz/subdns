@@ -208,18 +208,18 @@ export function PlansSection() {
                     <ul className="space-y-2.5 text-sm text-foreground/90">
                       <li className="flex items-center gap-2.5">
                         <Check className="h-4 w-4 shrink-0 text-[#3186ff]" />
-                        Bronze: {PLANS.BRONZE.maxApiKeys} API keys &amp;{" "}
-                        {PLANS.BRONZE.activityRetentionDays}-day logs
+                        {livePlans.BRONZE.name}: {livePlans.BRONZE.maxApiKeys} API keys &amp;{" "}
+                        {livePlans.BRONZE.activityRetentionDays}-day logs
                       </li>
                       <li className="flex items-center gap-2.5">
                         <Check className="h-4 w-4 shrink-0 text-[#3186ff]" />
-                        Silver: {PLANS.SILVER.maxApiKeys} API keys, webhooks &amp;{" "}
-                        {PLANS.SILVER.activityRetentionDays}-day logs
+                        {livePlans.SILVER.name}: {livePlans.SILVER.maxApiKeys} API keys, webhooks &amp;{" "}
+                        {livePlans.SILVER.activityRetentionDays}-day logs
                       </li>
                       <li className="flex items-center gap-2.5">
                         <Check className="h-4 w-4 shrink-0 text-[#3186ff]" />
-                        Gold: {PLANS.GOLD.maxApiKeys} API keys &amp;{" "}
-                        {PLANS.GOLD.activityRetentionDays}-day audit retention
+                        {livePlans.GOLD.name}: {livePlans.GOLD.maxApiKeys} API keys &amp;{" "}
+                        {livePlans.GOLD.activityRetentionDays}-day audit retention
                       </li>
                     </ul>
                   </div>

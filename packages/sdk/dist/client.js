@@ -1,162 +1,410 @@
-import { SubdnsError } from "./errors.js";
-function buildQuery(params) {
-    const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== "");
-    if (entries.length === 0)
-        return "";
-    return "?" + entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join("&");
+import { createErrorFromResponse, SubdnsError } from "./errors.js";
+const DEFAULT_BASE_URL = "https://subdns.m2hio.in";
+const RETRY_STATUS_CODES = new Set([429, 502, 503, 504]);
+function normalizeBaseUrl(raw) {
+    const trimmed = (raw || DEFAULT_BASE_URL).trim().replace(/\/+$/, "");
+    return trimmed.endsWith("/api") ? trimmed.slice(0, -4) : trimmed;
+}
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function constantTimeEqual(a, b) {
+    if (a.length !== b.length)
+        return false;
+    let mismatch = 0;
+    for (let i = 0; i < a.length; i += 1) {
+        mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    }
+    return mismatch === 0;
+}
+/**
+ * Verifies the `X-SubDNS-Signature-256` HMAC-SHA256 webhook signature header
+ * in a runtime-agnostic way (Node 20+, Edge, Cloudflare Workers, Bun, Deno).
+ */
+export async function verifyWebhookSignature(rawBody, signatureHeader, secret) {
+    if (!signatureHeader || !secret || !globalThis.crypto?.subtle) {
+        return false;
+    }
+    const normalizedSig = signatureHeader
+        .trim()
+        .replace(/^sha256=/i, "")
+        .toLowerCase();
+    const encoder = new TextEncoder();
+    const payloadBytes = typeof rawBody === "string" ? encoder.encode(rawBody) : rawBody;
+    const key = await globalThis.crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const macBuffer = await globalThis.crypto.subtle.sign("HMAC", key, payloadBytes);
+    const expectedHex = Array.from(new Uint8Array(macBuffer))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    return constantTimeEqual(expectedHex, normalizedSig);
 }
 export class SubdnsClient {
     constructor(options) {
-        this.apiKey = options.apiKey;
-        this.baseUrl = (options.baseUrl ?? "https://subdns.m2hio.in").replace(/\/+$/, "");
-        this.fetch = options.fetch ?? globalThis.fetch;
-    }
-    async request(method, path, body) {
-        const url = `${this.baseUrl}${path}`;
-        const headers = {
-            Authorization: `Bearer ${this.apiKey}`,
+        if (!options?.apiKey || !options.apiKey.trim()) {
+            throw new SubdnsError("An apiKey is required to initialize SubdnsClient", 400, "INVALID_CONFIG");
+        }
+        this.apiKey = options.apiKey.trim();
+        this.baseUrl = normalizeBaseUrl(options.baseUrl);
+        this.fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
+        this.timeoutMs = options.timeoutMs ?? 15_000;
+        this.maxRetries = Math.max(0, options.maxRetries ?? 2);
+        this.subdomains = {
+            list: () => this.listSubdomains(),
+            get: (id) => this.getSubdomain(id),
+            create: (params) => this.createSubdomain(params),
+            update: (id, params) => this.updateSubdomain(id, params),
+            delete: (id) => this.deleteSubdomain(id),
+            bulkDelete: (ids) => this.bulkDeleteSubdomains(ids),
+            ownershipCertificate: (id) => this.downloadOwnershipCertificate(id),
         };
-        if (body !== undefined) {
-            headers["Content-Type"] = "application/json";
-        }
-        const res = await this.fetch(url, {
-            method,
-            headers,
-            body: body !== undefined ? JSON.stringify(body) : undefined,
-        });
-        if (!res.ok) {
-            let errorBody;
+        this.dns = {
+            list: (subdomainId) => this.listDnsRecords(subdomainId),
+            create: (params) => this.createDnsRecord(params),
+            update: (id, params) => this.updateDnsRecord(id, params),
+            delete: (id) => this.deleteDnsRecord(id),
+            bulkDelete: (ids) => this.bulkDeleteDnsRecords(ids),
+            checkPropagation: (id, domain) => this.checkDnsPropagation(id, domain),
+        };
+        this.domains = {
+            list: () => this.listDomains(),
+        };
+        this.apiKeys = {
+            list: () => this.listApiKeys(),
+            create: (params) => this.createApiKey(params),
+            update: (id, params) => this.updateApiKey(id, params),
+            delete: (id) => this.deleteApiKey(id),
+        };
+        this.webhooks = {
+            list: () => this.listWebhooksWithMeta(),
+            get: (id) => this.getWebhook(id),
+            create: (params) => this.createWebhook(params),
+            update: (id, params) => this.updateWebhook(id, params),
+            delete: (id) => this.deleteWebhook(id),
+            test: (id) => this.testWebhook(id),
+            deliveries: (webhookId) => this.listWebhookDeliveries(webhookId),
+        };
+        this.uptime = {
+            list: () => this.listUptimeMonitors(),
+            create: (params) => this.createUptimeMonitor(params),
+            update: (id, params) => this.updateUptimeMonitor(id, params),
+            runCheck: (id) => this.runUptimeCheck(id),
+            delete: (id) => this.deleteUptimeMonitor(id),
+        };
+        this.customDomains = {
+            list: () => this.listCustomDomains(),
+            add: (params) => this.addCustomDomain(params),
+            verify: (id) => this.verifyCustomDomain(id),
+            delete: (id) => this.deleteCustomDomain(id),
+        };
+        this.ddns = {
+            update: (params) => this.updateDdns(params),
+        };
+        this.analytics = {
+            dns: (days) => this.getDnsAnalytics(days),
+        };
+        this.user = {
+            getPlan: () => this.getPlan(),
+            updateProfile: (params) => this.updateProfile(params),
+            getNotificationPreferences: () => this.getNotificationPreferences(),
+            updateNotificationPreferences: (prefs) => this.updateNotificationPreferences(prefs),
+            getKyc: () => this.getKyc(),
+            submitKyc: (params) => this.submitKyc(params),
+            listAgreements: () => this.listAgreements(),
+            acceptAgreement: (type) => this.acceptAgreement(type),
+            deleteAccount: () => this.deleteAccount(),
+        };
+        this.activity = {
+            list: (page, limit) => this.listActivity(page, limit),
+        };
+    }
+    async request(method, path, body, responseType = "json") {
+        const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+        const url = `${this.baseUrl}${normalizedPath}`;
+        let lastError;
+        for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
             try {
-                errorBody = await res.json();
+                const headers = {
+                    Authorization: `Bearer ${this.apiKey}`,
+                    Accept: responseType === "json" ? "application/json" : "*/*",
+                };
+                if (body !== undefined) {
+                    headers["Content-Type"] = "application/json";
+                }
+                const res = await this.fetchFn(url, {
+                    method,
+                    headers,
+                    body: body !== undefined ? JSON.stringify(body) : undefined,
+                    signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+                        ? AbortSignal.timeout(this.timeoutMs)
+                        : undefined,
+                });
+                if (!res.ok) {
+                    let errPayload;
+                    const contentType = res.headers.get("content-type") || "";
+                    if (contentType.includes("application/json")) {
+                        errPayload = await res.json().catch(() => ({}));
+                    }
+                    else {
+                        const text = await res.text().catch(() => "");
+                        errPayload = text ? { error: text } : {};
+                    }
+                    if (RETRY_STATUS_CODES.has(res.status) && attempt < this.maxRetries) {
+                        const retryAfter = Number(res.headers.get("retry-after") || "0");
+                        const delayMs = retryAfter > 0
+                            ? Math.min(retryAfter * 1000, 10_000)
+                            : Math.min(500 * Math.pow(2, attempt), 5_000);
+                        await sleep(delayMs);
+                        continue;
+                    }
+                    throw createErrorFromResponse(res.status, errPayload, res.headers);
+                }
+                if (res.status === 204) {
+                    return undefined;
+                }
+                if (responseType === "arrayBuffer") {
+                    return (await res.arrayBuffer());
+                }
+                if (responseType === "text") {
+                    return (await res.text());
+                }
+                return (await res.json());
             }
-            catch {
-                // ignore parse failures
+            catch (err) {
+                lastError = err;
+                if (err instanceof SubdnsError) {
+                    throw err;
+                }
+                if (attempt < this.maxRetries) {
+                    await sleep(Math.min(500 * Math.pow(2, attempt), 5_000));
+                    continue;
+                }
             }
-            const message = errorBody?.error ?? res.statusText;
-            throw new SubdnsError(message, res.status, errorBody);
         }
-        if (res.status === 204)
-            return undefined;
-        return res.json();
+        if (lastError instanceof SubdnsError)
+            throw lastError;
+        throw new SubdnsError(lastError instanceof Error ? lastError.message : "Network request failed", 0, "NETWORK_ERROR", lastError);
     }
-    // ---------------------------------------------------------------------------
-    // Subdomains
-    // ---------------------------------------------------------------------------
-    listSubdomains() {
-        return this.request("GET", "/v1/subdomains");
+    // ---- Subdomains ----
+    async listSubdomains() {
+        const res = await this.request("GET", "/api/subdomains");
+        return res.subdomains ?? [];
     }
-    getSubdomain(id) {
-        return this.request("GET", `/v1/subdomains/${id}`);
+    async getSubdomain(id) {
+        const res = await this.request("GET", `/api/subdomains/${encodeURIComponent(id)}`);
+        return (res.subdomain ?? res);
     }
-    createSubdomain(params) {
-        return this.request("POST", "/v1/subdomains", params);
+    async createSubdomain(params) {
+        const res = await this.request("POST", "/api/subdomains", params);
+        return (res.subdomain ?? res);
     }
-    updateSubdomain(id, params) {
-        return this.request("PATCH", `/v1/subdomains/${id}`, params);
+    async updateSubdomain(id, params) {
+        const res = await this.request("PATCH", `/api/subdomains/${encodeURIComponent(id)}`, params);
+        return (res.subdomain ?? res);
     }
-    deleteSubdomain(id) {
-        return this.request("DELETE", `/v1/subdomains/${id}`);
+    async deleteSubdomain(id) {
+        await this.request("DELETE", `/api/subdomains/${encodeURIComponent(id)}`);
     }
-    bulkDeleteSubdomains(ids) {
-        return this.request("POST", "/v1/subdomains/bulk-delete", { ids });
+    async bulkDeleteSubdomains(ids) {
+        return this.request("POST", "/api/subdomains/bulk-delete", { ids });
     }
-    // ---------------------------------------------------------------------------
-    // DNS Records
-    // ---------------------------------------------------------------------------
-    createDnsRecord(params) {
-        return this.request("POST", "/v1/dns", params);
+    async downloadOwnershipCertificate(id) {
+        return this.request("GET", `/api/subdomains/${encodeURIComponent(id)}/ownership-certificate`, undefined, "arrayBuffer");
     }
-    updateDnsRecord(id, params) {
-        return this.request("PATCH", `/v1/dns/${id}`, params);
+    async verifyCertificate(certId) {
+        return this.request("GET", `/api/verify?cert=${encodeURIComponent(certId)}`);
     }
-    deleteDnsRecord(id) {
-        return this.request("DELETE", `/v1/dns/${id}`);
+    // ---- DNS Records ----
+    async listDnsRecords(subdomainId) {
+        const sub = await this.getSubdomain(subdomainId);
+        return sub.dnsRecords ?? [];
     }
-    bulkDeleteDnsRecords(ids) {
-        return this.request("POST", "/v1/dns/bulk-delete", { ids });
+    async createDnsRecord(params) {
+        const content = params.content ?? params.value;
+        if (!content) {
+            throw new SubdnsError("Either content or value is required", 400, "VALIDATION_ERROR");
+        }
+        const payload = {
+            subdomainId: params.subdomainId,
+            type: params.type,
+            name: params.name,
+            content,
+            ttl: params.ttl,
+            priority: params.priority,
+            proxied: params.proxied,
+        };
+        const res = await this.request("POST", "/api/dns", payload);
+        return (res.record ?? res);
     }
-    checkDnsPropagation(id, domain) {
-        const qs = domain ? `?domain=${encodeURIComponent(domain)}` : "";
-        return this.request("GET", `/v1/dns/${id}/propagation${qs}`);
+    async updateDnsRecord(id, params) {
+        const content = params.content ?? params.value;
+        const payload = {
+            ...(content !== undefined ? { content } : {}),
+            ...(params.ttl !== undefined ? { ttl: params.ttl } : {}),
+            ...(params.priority !== undefined ? { priority: params.priority } : {}),
+            ...(params.proxied !== undefined ? { proxied: params.proxied } : {}),
+        };
+        const res = await this.request("PATCH", `/api/dns/${encodeURIComponent(id)}`, payload);
+        return (res.record ?? res);
     }
-    // ---------------------------------------------------------------------------
-    // Domains
-    // ---------------------------------------------------------------------------
-    listDomains() {
-        return this.request("GET", "/v1/domains");
+    async deleteDnsRecord(id) {
+        await this.request("DELETE", `/api/dns/${encodeURIComponent(id)}`);
     }
-    // ---------------------------------------------------------------------------
-    // API Keys
-    // ---------------------------------------------------------------------------
-    listApiKeys() {
-        return this.request("GET", "/v1/api-keys");
+    async bulkDeleteDnsRecords(ids) {
+        return this.request("POST", "/api/dns/bulk-delete", { ids });
     }
-    createApiKey(params) {
-        return this.request("POST", "/v1/api-keys", params);
+    async checkDnsPropagation(id, domain) {
+        return this.request("GET", `/api/dns/${encodeURIComponent(id)}/propagation?domain=${encodeURIComponent(domain)}`);
     }
-    updateApiKey(id, params) {
-        return this.request("PUT", `/v1/api-keys/${id}`, params);
+    // ---- Root Domains ----
+    async listDomains() {
+        return this.request("GET", "/api/domains");
     }
-    deleteApiKey(id) {
-        return this.request("DELETE", `/v1/api-keys/${id}`);
+    // ---- API Keys ----
+    async listApiKeys() {
+        const res = await this.request("GET", "/api/api-keys");
+        return res.keys ?? [];
     }
-    // ---------------------------------------------------------------------------
-    // Webhooks
-    // ---------------------------------------------------------------------------
-    listWebhooks() {
-        return this.request("GET", "/v1/webhooks");
+    async createApiKey(params) {
+        const res = await this.request("POST", "/api/api-keys", params);
+        return (res.apiKey ?? res.key ?? res);
     }
-    createWebhook(params) {
-        return this.request("POST", "/v1/webhooks", params);
+    async updateApiKey(id, params) {
+        return this.request("PUT", `/api/api-keys/${encodeURIComponent(id)}`, params);
     }
-    updateWebhook(id, params) {
-        return this.request("PATCH", `/v1/webhooks/${id}`, params);
+    async deleteApiKey(id) {
+        await this.request("DELETE", `/api/api-keys/${encodeURIComponent(id)}`);
     }
-    deleteWebhook(id) {
-        return this.request("DELETE", `/v1/webhooks/${id}`);
+    // ---- Webhooks ----
+    async listWebhooks() {
+        const res = await this.listWebhooksWithMeta();
+        return res.webhooks;
     }
-    testWebhook(id) {
-        return this.request("POST", `/v1/webhooks/${id}/test`);
+    async listWebhooksWithMeta() {
+        const res = await this.request("GET", "/api/webhooks");
+        if (Array.isArray(res)) {
+            return { webhooks: res, total: res.length, limit: res.length };
+        }
+        const list = res.webhooks ?? [];
+        return {
+            webhooks: list,
+            total: res.total ?? list.length,
+            limit: res.limit ?? 0,
+        };
     }
-    listWebhookDeliveries(webhookId) {
-        const qs = webhookId ? `?webhook_id=${encodeURIComponent(webhookId)}` : "";
-        return this.request("GET", `/v1/webhooks/deliveries${qs}`);
+    async getWebhook(id) {
+        return this.request("GET", `/api/webhooks/${encodeURIComponent(id)}`);
     }
-    // ---------------------------------------------------------------------------
-    // User
-    // ---------------------------------------------------------------------------
-    updateProfile(profile) {
-        return this.request("PATCH", "/v1/user/profile", profile);
+    async createWebhook(params) {
+        return this.request("POST", "/api/webhooks", params);
     }
-    getPlan() {
-        return this.request("GET", "/v1/user/plan");
+    async updateWebhook(id, params) {
+        return this.request("PATCH", `/api/webhooks/${encodeURIComponent(id)}`, params);
     }
-    getNotificationPreferences() {
-        return this.request("GET", "/v1/user/notification-preferences");
+    async deleteWebhook(id) {
+        await this.request("DELETE", `/api/webhooks/${encodeURIComponent(id)}`);
     }
-    updateNotificationPreferences(prefs) {
-        return this.request("PUT", "/v1/user/notification-preferences", prefs);
+    async testWebhook(id) {
+        return this.request("POST", `/api/webhooks/${encodeURIComponent(id)}/test`);
     }
-    getKyc() {
-        return this.request("GET", "/v1/user/kyc");
+    async listWebhookDeliveries(webhookId) {
+        if (webhookId) {
+            return this.request("GET", `/api/webhooks/${encodeURIComponent(webhookId)}/deliveries`);
+        }
+        return this.request("GET", "/api/webhooks/deliveries");
     }
-    submitKyc(params) {
-        return this.request("POST", "/v1/user/kyc", params);
+    // ---- Uptime Monitors ----
+    async listUptimeMonitors() {
+        const res = await this.request("GET", "/api/uptime");
+        return res.data ?? [];
     }
-    listAgreements() {
-        return this.request("GET", "/v1/user/agreements");
+    async createUptimeMonitor(params) {
+        const res = await this.request("POST", "/api/uptime", params);
+        return (res.data ?? res);
     }
-    acceptAgreement(type) {
-        return this.request("POST", "/v1/user/agreements", { agreementType: type });
+    async updateUptimeMonitor(id, params) {
+        return this.request("PATCH", `/api/uptime/${encodeURIComponent(id)}`, params);
     }
-    deleteAccount() {
-        return this.request("DELETE", "/v1/user/account");
+    async runUptimeCheck(id) {
+        return this.request("POST", `/api/uptime/${encodeURIComponent(id)}`);
     }
-    // ---------------------------------------------------------------------------
-    // Activity
-    // ---------------------------------------------------------------------------
-    listActivity(page = 1, limit = 20) {
-        return this.request("GET", `/v1/activity${buildQuery({ page, limit })}`);
+    async deleteUptimeMonitor(id) {
+        await this.request("DELETE", `/api/uptime/${encodeURIComponent(id)}`);
     }
+    // ---- Custom Domains ----
+    async listCustomDomains() {
+        const res = await this.request("GET", "/api/custom-domains");
+        return res.data ?? [];
+    }
+    async addCustomDomain(params) {
+        const res = await this.request("POST", "/api/custom-domains", params);
+        return (res.data ?? res);
+    }
+    async verifyCustomDomain(id) {
+        return this.request("POST", `/api/custom-domains/${encodeURIComponent(id)}/verify`);
+    }
+    async deleteCustomDomain(id) {
+        await this.request("DELETE", `/api/custom-domains/${encodeURIComponent(id)}`);
+    }
+    // ---- DDNS & Analytics ----
+    async updateDdns(params) {
+        const qs = new URLSearchParams({ hostname: params.hostname });
+        if (params.ip)
+            qs.set("myip", params.ip);
+        const raw = await this.request("GET", `/api/ddns/update?${qs.toString()}`, undefined, "text");
+        const trimmed = raw.trim();
+        const parts = trimmed.split(/\s+/);
+        return {
+            code: parts[0] || trimmed,
+            ip: parts[1] || null,
+            raw: trimmed,
+        };
+    }
+    async getDnsAnalytics(days = 7) {
+        return this.request("GET", `/api/analytics/dns?days=${encodeURIComponent(String(days))}`);
+    }
+    // ---- User, KYC & Activity ----
+    async getPlan() {
+        return this.request("GET", "/api/user/plan");
+    }
+    async updateProfile(params) {
+        return this.request("PATCH", "/api/user/profile", params);
+    }
+    async getNotificationPreferences() {
+        return this.request("GET", "/api/user/notification-preferences");
+    }
+    async updateNotificationPreferences(prefs) {
+        return this.request("PUT", "/api/user/notification-preferences", prefs);
+    }
+    async getKyc() {
+        const res = await this.request("GET", "/api/user/kyc");
+        return res.verification ?? null;
+    }
+    async submitKyc(params) {
+        const res = await this.request("POST", "/api/user/kyc", params);
+        return (res.verification ?? res);
+    }
+    async listAgreements() {
+        const res = await this.request("GET", "/api/user/agreements");
+        return res.agreements ?? [];
+    }
+    async acceptAgreement(agreementType) {
+        const res = await this.request("POST", "/api/user/agreements", {
+            agreementType,
+        });
+        return (res.agreement ?? res);
+    }
+    async deleteAccount() {
+        await this.request("DELETE", "/api/user/account");
+    }
+    async listActivity(page = 1, limit = 25) {
+        const qs = new URLSearchParams({
+            page: String(page),
+            limit: String(limit),
+        });
+        return this.request("GET", `/api/activity?${qs.toString()}`);
+    }
+}
+/** Convenient alias for `SubdnsClient`. */
+export class SubDNS extends SubdnsClient {
 }
 //# sourceMappingURL=client.js.map

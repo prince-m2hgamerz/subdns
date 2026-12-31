@@ -1,5 +1,5 @@
 import { supabase } from "@/lib/supabase";
-import { getPlan, getUpgradablePlans } from "@/lib/plans";
+import { getLivePlan, getLiveUpgradablePlans } from "@/lib/plans-server";
 import { getActiveSubscription, checkPlanAccess } from "@/lib/subscription";
 
 export interface ToolResult {
@@ -52,7 +52,7 @@ async function getUserInfo(userId: string): Promise<ToolResult> {
     .select("*", { count: "exact", head: true })
     .eq("user_id", userId);
 
-  const plan = getPlan(user.plan);
+  const plan = await getLivePlan(user.plan);
 
   return {
     success: true,
@@ -172,7 +172,7 @@ async function checkPlanAccessTool(
       error: result.error ?? null,
       requiredPlan,
       upgradablePlans: !result.ok
-        ? getUpgradablePlans(requiredPlan).map((p) => ({
+        ? (await getLiveUpgradablePlans(requiredPlan)).map((p) => ({
             id: p.id,
             name: p.name,
             price: p.price,

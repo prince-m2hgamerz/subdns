@@ -6,6 +6,7 @@ import { ChevronDown, List } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface HeadingItem {
+  key: string;
   id: string;
   text: string;
   level: number;
@@ -24,14 +25,20 @@ function useArticleHeadings() {
         container.querySelectorAll("h2[id], h3[id]"),
       ) as HTMLElement[];
 
-      const list: HeadingItem[] = nodes.map((el) => ({
-        id: el.id,
-        text: (el.textContent || "")
-          .replace(/\s*#+\s*$/, "")
-          .replace(/^#+\s*/, "")
-          .trim(),
-        level: Number(el.tagName.replace("H", "")),
-      }));
+      const seen = new Map<string, number>();
+      const list: HeadingItem[] = nodes.map((el) => {
+        const count = (seen.get(el.id) ?? 0) + 1;
+        seen.set(el.id, count);
+        return {
+          key: count === 1 ? el.id : `${el.id}-${count}`,
+          id: el.id,
+          text: (el.textContent || "")
+            .replace(/\s*#+\s*$/, "")
+            .replace(/^#+\s*/, "")
+            .trim(),
+          level: Number(el.tagName.replace("H", "")),
+        };
+      });
       setHeadings(list);
       if (list.length > 0) setActiveId(list[0].id);
     };
@@ -84,7 +91,7 @@ export function DocsToc() {
           {headings.map((h) => {
             const active = activeId === h.id;
             return (
-              <li key={h.id}>
+              <li key={h.key}>
                 <a
                   href={`#${h.id}`}
                   onClick={() => setActiveId(h.id)}
@@ -135,7 +142,7 @@ export function DocsMobileToc() {
       {open && (
         <ul className="space-y-1 border-t border-border/80 px-3 py-2.5">
           {headings.map((h) => (
-            <li key={h.id}>
+            <li key={h.key}>
               <a
                 href={`#${h.id}`}
                 onClick={() => {

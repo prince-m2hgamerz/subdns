@@ -20,7 +20,7 @@ export async function PATCH(
 
   const { data: record } = await supabase
     .from("dns_records")
-    .select("*, subdomains!inner(user_id)")
+    .select("*, subdomains!inner(user_id, name, domain)")
     .eq("id", id)
     .eq("subdomains.user_id", userId)
     .single();
@@ -61,7 +61,20 @@ export async function PATCH(
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
 
-    try { await notify(userId, "dns_updated", { subdomain: record.name, record_type: record.type, record_content: content ?? record.content }); } catch {}
+    const subInfo = Array.isArray(record.subdomains)
+      ? (record.subdomains[0] as { name: string; domain: string } | undefined)
+      : (record.subdomains as { name: string; domain: string } | undefined);
+    const subdomainName = subInfo ? `${subInfo.name}.${subInfo.domain}` : String(record.name);
+
+    try {
+      await notify(userId, "dns_updated", {
+        subdomainId: record.subdomain_id,
+        subdomainName,
+        recordType: record.type,
+        recordName: record.name,
+        recordContent: content ?? record.content,
+      });
+    } catch {}
 
     return NextResponse.json({ record: camelCaseKeys(updated) });
   } catch (error) {
@@ -83,7 +96,7 @@ export async function DELETE(
 
   const { data: record } = await supabase
     .from("dns_records")
-    .select("*, subdomains!inner(user_id)")
+    .select("*, subdomains!inner(user_id, name, domain)")
     .eq("id", id)
     .eq("subdomains.user_id", userId)
     .single();
@@ -99,6 +112,11 @@ export async function DELETE(
 
     await supabase.from("dns_records").delete().eq("id", id);
 
+    const subInfo = Array.isArray(record.subdomains)
+      ? (record.subdomains[0] as { name: string; domain: string } | undefined)
+      : (record.subdomains as { name: string; domain: string } | undefined);
+    const subdomainName = subInfo ? `${subInfo.name}.${subInfo.domain}` : String(record.name);
+
     await logActivity({
       userId,
       event: "DNS_DELETED",
@@ -106,6 +124,16 @@ export async function DELETE(
       ip: req.headers.get("x-forwarded-for") ?? undefined,
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
+
+    try {
+      await notify(userId, "dns_deleted", {
+        subdomainId: record.subdomain_id,
+        subdomainName,
+        recordType: record.type,
+        recordName: record.name,
+        recordContent: record.content,
+      });
+    } catch {}
 
     return NextResponse.json({ success: true });
   } catch (error) {

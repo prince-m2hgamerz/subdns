@@ -1,480 +1,963 @@
 #!/usr/bin/env node
 
 import { Command } from "commander";
-import { getApiKey, setApiKey, clearApiKey, getBaseUrl, setBaseUrl, getAllConfig } from "./config.js";
-import { get, post, del, ApiError } from "./api.js";
 import chalk from "chalk";
+import * as readline from "node:readline/promises";
+import { stdin as input, stdout as output } from "node:process";
+import { api, CliApiError } from "./api.js";
+import {
+  clearApiKey,
+  getAllConfig,
+  getApiKey,
+  getBaseUrl,
+  getConfigPath,
+  getDefaultDomain,
+  setApiKey,
+  setBaseUrl,
+  setDefaultDomain,
+} from "./config.js";
 
-const program = new Command();
+const CLI_VERSION = "0.3.0";
 
-function requireAuth(): string {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    console.error(chalk.red("Error: Not logged in"));
-    console.error();
-    console.error(`  Run: subdns login <API_KEY>`);
-    console.error(`  Get your API key from https://subdns.m2hio.in/dashboard/api-keys`);
-    process.exit(1);
-  }
-  return apiKey;
+interface DnsRecordItem {
+  id: string;
+  type: string;
+  name: string;
+  content: string;
+  ttl?: number;
+  priority?: number | null;
+  proxied?: boolean;
 }
 
-function exitWithError(msg: string, suggestion?: string): never {
-  console.error(chalk.red(`Error: ${msg}`));
-  if (suggestion) {
-    console.error();
-    console.error(`  Run: ${suggestion}`);
+interface SubdomainItem {
+  id: string;
+  name: string;
+  domain: string;
+  target: string;
+  type: string;
+  proxied?: boolean;
+  dnsMode?: string;
+  nameservers?: string[] | null;
+  status: string;
+  dnsRecords?: DnsRecordItem[];
+  createdAt?: string;
+}
+
+interface WebhookItem {
+  id: string;
+  url: string;
+  events: string[];
+  is_active: boolean;
+  last_status?: number | null;
+}
+
+interface ActivityItem {
+  id?: string;
+  event: string;
+  metadata?: unknown;
+  createdAt?: string;
+  created_at?: string;
+}
+
+function maskKey(key?: string): string {
+  if (!key) return "not set";
+  if (key.length <= 12) return `${key.slice(0, 4)}...`;
+  return `${key.slice(0, 11)}...${key.slice(-4)}`;
+}
+
+function printHeader(title: string, subtitle?: string) {
+  console.log("");
+  console.log(
+    `${chalk.bold.white("SubDNS")} ${chalk.dim("CLI")} ${chalk.cyan(`v${CLI_VERSION}`)}  ${chalk.dim("·")}  ${chalk.bold(title)}`,
+  );
+  if (subtitle) {
+    console.log(chalk.dim(subtitle));
+  }
+  console.log("");
+}
+
+function renderTable(headers: string[], rows: string[][]) {
+  if (rows.length === 0) return;
+  const widths = headers.map((h, i) =>
+    Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)),
+  );
+  const sep = widths.map((w) => "-".repeat(w)).join("  ");
+  console.log(
+    chalk.dim(headers.map((h, i) => h.padEnd(widths[i])).join("  ")),
+  );
+  console.log(chalk.dim(sep));
+  for (const row of rows) {
+    console.log(row.map((cell, i) => (cell ?? "").padEnd(widths[i])).join("  "));
+  }
+}
+
+function statusBadge(status: string): string {
+  const s = (status || "").toUpperCase();
+  if (s === "ACTIVE" || s === "OK" || s === "UP") return chalk.green(s);
+  if (s === "PENDING") return chalk.yellow(s);
+  if (s === "SUSPENDED" || s === "DOWN" || s === "FAILED") return chalk.red(s);
+  return chalk.dim(s || "UNKNOWN");
+}
+
+function handleError(err: unknown): never {
+  if (err instanceof CliApiError) {
+    console.error(chalk.red(`\nError (${err.status}): ${err.message}`));
+  } else if (err instanceof Error) {
+    console.error(chalk.red(`\nError: ${err.message}`));
+  } else {
+    console.error(chalk.red(`\nUnexpected error: ${String(err)}`));
   }
   process.exit(1);
 }
 
-function formatTime(iso: string | number | Date): string {
-  return new Date(iso).toLocaleString();
+async function promptLine(question: string): Promise<string> {
+  const rl = readline.createInterface({ input, output });
+  try {
+    const answer = await rl.question(question);
+    return answer.trim();
+  } finally {
+    rl.close();
+  }
 }
 
-function findSubdomain(name: string, subdomains: Record<string, unknown>[]): Record<string, unknown> | undefined {
-  return subdomains.find(
-    (s) => (s.name as string) === name || (s.fullDomain as string) === name
+async function resolveSubdomain(idOrName: string): Promise<SubdomainItem> {
+  const query = idOrName.trim();
+  const isUuid =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(query);
+
+  if (isUuid) {
+    const res = await api.get<{ subdomain: SubdomainItem }>(`/api/subdomains/${encodeURIComponent(query)}`);
+    return res.subdomain;
+  }
+
+  const list = await api.get<{ subdomains: SubdomainItem[] }>("/api/subdomains");
+  const match = (list.subdomains || []).find(
+    (s) =>
+      s.id === query ||
+      `${s.name}.${s.domain}`.toLowerCase() === query.toLowerCase() ||
+      s.name.toLowerCase() === query.toLowerCase(),
   );
+
+  if (!match) {
+    throw new CliApiError(`Subdomain "${idOrName}" not found.`, 404);
+  }
+
+  const detail = await api.get<{ subdomain: SubdomainItem }>(
+    `/api/subdomains/${encodeURIComponent(match.id)}`,
+  );
+  return detail.subdomain;
 }
 
-const HELP_FOOTER = `
-Examples:
-  subdns login sk_abc123
-  subdns claim my-site -t myapp.vercel.app
-  subdns list
-  subdns info my-site
-  subdns dns add my-site --type A --content 1.2.3.4
-  subdns logs
-
-For more details, visit https://subdns.m2hio.in`;
+const program = new Command();
 
 program
   .name("subdns")
-  .description("Manage subdomains on SubDNS")
-  .version("0.2.0")
-  .addHelpText("after", HELP_FOOTER);
+  .description("Official SubDNS CLI — manage subdomains, DNS records, webhooks, and deployments.")
+  .version(CLI_VERSION)
+  .addHelpText(
+    "after",
+    `
+${chalk.bold("Examples:")}
+  ${chalk.dim("$")} subdns login --key subdns_your_api_key
+  ${chalk.dim("$")} subdns domains
+  ${chalk.dim("$")} subdns create my-app --type CNAME --target edge.vercel-dns.com
+  ${chalk.dim("$")} subdns dns add my-app --type TXT --name _verify --value ready
+  ${chalk.dim("$")} subdns list --json
+`,
+  );
 
-// ── login ──────────────────────────────────────────────
+// ---- Auth & Config Commands ----
 
 program
-  .command("login")
-  .description("Authenticate with an API key")
-  .argument("<key>", "API key (create one at the dashboard)")
-  .addHelpText("after", `
-Example:
-  subdns login sk_live_abc123
+  .command("login [apiKey]")
+  .description("Authenticate CLI with your SubDNS API key (begins with subdns_)")
+  .option("-k, --key <apiKey>", "SubDNS API key")
+  .option("--url <baseUrl>", "Override API base URL (e.g. http://localhost:3000)")
+  .action(async (apiKeyArg: string | undefined, opts: { key?: string; url?: string }) => {
+    try {
+      if (opts.url) {
+        setBaseUrl(opts.url);
+      }
 
-Get your key at https://subdns.m2hio.in/dashboard/api-keys`)
-  .action((key: string) => {
-    if (!key.startsWith("sk_")) {
-      console.warn(chalk.yellow("Warning: API key looks unusual — expected format: sk_..."));
+      let apiKey = (opts.key || apiKeyArg || "").trim();
+      if (!apiKey) {
+        if (!process.stdin.isTTY) {
+          throw new CliApiError("Pass --key <subdns_...> in non-interactive mode.", 400);
+        }
+        apiKey = await promptLine("Enter your SubDNS API key (subdns_...): ");
+      }
+
+      if (!apiKey) {
+        throw new CliApiError("API key cannot be empty.", 400);
+      }
+
+      if (!apiKey.startsWith("subdns_")) {
+        console.log(
+          chalk.yellow(
+            "Note: SubDNS API keys normally begin with \"subdns_\". Verifying token anyway...",
+          ),
+        );
+      }
+
+      setApiKey(apiKey);
+
+      const [planRes, domainsRes] = await Promise.all([
+        api.get<{ plan: string }>("/api/user/plan"),
+        api.get<{ domains: string[]; defaultDomain: string | null }>("/api/domains"),
+      ]);
+
+      if (domainsRes.defaultDomain || domainsRes.domains[0]) {
+        setDefaultDomain(domainsRes.defaultDomain || domainsRes.domains[0]);
+      }
+
+      printHeader("Authenticated");
+      console.log(`  ${chalk.dim("API URL:")}        ${getBaseUrl()}`);
+      console.log(`  ${chalk.dim("Plan:")}           ${chalk.cyan(planRes.plan || "BRONZE")}`);
+      console.log(`  ${chalk.dim("Default domain:")} ${domainsRes.defaultDomain || domainsRes.domains[0] || "none"}`);
+      console.log(`  ${chalk.dim("Key stored in:")}  ${getConfigPath()}`);
+      console.log("");
+    } catch (err) {
+      clearApiKey();
+      handleError(err);
     }
-    setApiKey(key);
-    console.log(chalk.green("API key saved"));
-    console.log(`  Run: subdns list`);
   });
-
-// ── logout ─────────────────────────────────────────────
 
 program
   .command("logout")
-  .description("Remove your stored API key")
+  .description("Remove stored API credentials from local CLI config")
   .action(() => {
-    if (!getApiKey()) {
-      console.log(chalk.yellow("Already logged out."));
-      return;
-    }
     clearApiKey();
-    console.log(chalk.green("Logged out"));
+    console.log(chalk.green("Logged out. Cleared saved API key."));
   });
 
-// ── status ─────────────────────────────────────────────
+program
+  .command("whoami")
+  .description("Show the active API session, plan, and default domain")
+  .option("--json", "Output JSON")
+  .action(async (opts: { json?: boolean }) => {
+    try {
+      const [planRes, domainsRes, subsRes] = await Promise.all([
+        api.get<{ plan: string }>("/api/user/plan"),
+        api.get<{ domains: string[]; defaultDomain: string | null }>("/api/domains"),
+        api.get<{ subdomains: SubdomainItem[] }>("/api/subdomains"),
+      ]);
+
+      const payload = {
+        authenticated: true,
+        baseUrl: getBaseUrl(),
+        keyPreview: maskKey(getApiKey()),
+        plan: planRes.plan || "BRONZE",
+        defaultDomain: domainsRes.defaultDomain || domainsRes.domains[0] || null,
+        availableDomains: domainsRes.domains,
+        subdomainCount: subsRes.subdomains?.length ?? 0,
+        configPath: getConfigPath(),
+      };
+
+      if (opts.json) {
+        console.log(JSON.stringify(payload, null, 2));
+        return;
+      }
+
+      printHeader("Session Info");
+      console.log(`  ${chalk.dim("Status:")}          ${chalk.green("Authenticated")}`);
+      console.log(`  ${chalk.dim("Plan:")}            ${chalk.cyan(payload.plan)}`);
+      console.log(`  ${chalk.dim("API Base URL:")}    ${payload.baseUrl}`);
+      console.log(`  ${chalk.dim("API Key:")}         ${payload.keyPreview}`);
+      console.log(`  ${chalk.dim("Default Domain:")}  ${payload.defaultDomain ?? "none"}`);
+      console.log(`  ${chalk.dim("Subdomains:")}      ${payload.subdomainCount}`);
+      console.log(`  ${chalk.dim("Config File:")}     ${payload.configPath}`);
+      console.log("");
+    } catch (err) {
+      handleError(err);
+    }
+  });
 
 program
   .command("status")
-  .description("Show auth status and API connectivity")
-  .addHelpText("after", `
-Example:
-  subdns status`)
-  .action(async () => {
-    const apiKey = getApiKey();
-    const baseUrl = getBaseUrl();
+  .description("Check authentication status and platform health")
+  .option("--json", "Output JSON")
+  .action(async (opts: { json?: boolean }) => {
+    try {
+      const key = getApiKey();
+      let plan: string | null = null;
+      let subdomainCount: number | null = null;
 
-    console.log(`subdns CLI ${chalk.dim("v0.2.0")}`);
-    console.log();
-    console.log(`  API URL:  ${baseUrl}`);
-    console.log(`  Auth:     ${apiKey ? chalk.green("OK") : chalk.red("missing")}`);
-
-    if (apiKey) {
-      process.stdout.write(`  API:      `);
-      try {
-        const data = await get<{ subdomains: unknown[] }>("/api/subdomains", 5000);
-        console.log(chalk.green("OK"));
-        console.log(`  Domains:  ${data.subdomains.length}`);
-      } catch (err) {
-        console.log(chalk.red("unreachable"));
-        const msg = err instanceof ApiError ? err.message : String(err);
-        console.log(`  Error:    ${chalk.red(msg)}`);
-        console.log();
-        console.log(`  Check SUBDNS_API_URL or your network connection`);
+      if (key) {
+        const [planRes, subsRes] = await Promise.all([
+          api.get<{ plan: string }>("/api/user/plan"),
+          api.get<{ subdomains: SubdomainItem[] }>("/api/subdomains"),
+        ]);
+        plan = planRes.plan || "BRONZE";
+        subdomainCount = subsRes.subdomains?.length ?? 0;
       }
+
+      let publicStatus: unknown = null;
+      try {
+        publicStatus = await api.get("/api/status-page", { allowUnauth: true });
+      } catch {
+        publicStatus = null;
+      }
+
+      const summary = {
+        authenticated: Boolean(key),
+        baseUrl: getBaseUrl(),
+        keyPreview: maskKey(key),
+        plan,
+        subdomainCount,
+        platform: publicStatus,
+      };
+
+      if (opts.json) {
+        console.log(JSON.stringify(summary, null, 2));
+        return;
+      }
+
+      printHeader("Status");
+      console.log(
+        `  ${chalk.dim("Auth:")}         ${key ? chalk.green("Authenticated") : chalk.yellow("Not logged in")}`,
+      );
+      console.log(`  ${chalk.dim("API URL:")}      ${summary.baseUrl}`);
+      if (plan) console.log(`  ${chalk.dim("Plan:")}         ${chalk.cyan(plan)}`);
+      if (subdomainCount !== null) {
+        console.log(`  ${chalk.dim("Subdomains:")}   ${subdomainCount}`);
+      }
+      console.log("");
+    } catch (err) {
+      handleError(err);
     }
   });
-
-// ── config ─────────────────────────────────────────────
-
-const configCmd = program
-  .command("config")
-  .description("Manage persistent configuration")
-  .addHelpText("after", `
-Examples:
-  subdns config get
-  subdns config set baseUrl http://localhost:3000
-
-Config values are stored in your OS keychain / user config directory.`);
-
-configCmd
-  .command("get")
-  .description("Show all stored configuration (secrets hidden)")
-  .argument("[key]", "Specific config key")
-  .action((key?: string) => {
-    const all = getAllConfig();
-    if (Object.keys(all).length === 0) {
-      console.log(chalk.yellow("No configuration stored."));
-      return;
-    }
-    if (key) {
-      const val = key === "apiKey" ? chalk.dim("••••••••") : all[key];
-      console.log(String(val ?? ""));
-      return;
-    }
-    for (const [k, v] of Object.entries(all)) {
-      const display = k === "apiKey" ? chalk.dim("••••••••") : String(v);
-      console.log(`  ${k}: ${display}`);
-    }
-  });
-
-configCmd
-  .command("set")
-  .description("Set a config value")
-  .argument("<key>", "Config key (apiKey or baseUrl)")
-  .argument("<value>", "Config value")
-  .addHelpText("after", `
-Valid keys:
-  apiKey   API authentication key
-  baseUrl  Base URL of the SubDNS API (default: https://subdns.m2hio.in)`)
-  .action((key: string, value: string) => {
-    switch (key) {
-      case "apiKey":
-        setApiKey(value);
-        console.log(chalk.green("API key saved"));
-        break;
-      case "baseUrl":
-        setBaseUrl(value);
-        console.log(chalk.green(`Base URL set to ${value}`));
-        break;
-      default:
-        exitWithError(`Unknown config key "${key}"`, "subdns config get");
-    }
-  });
-
-// ── claim ──────────────────────────────────────────────
 
 program
-  .command("claim")
-  .description("Claim a new subdomain")
-  .argument("<name>", "Subdomain name (prefix only, e.g. my-project)")
-  .requiredOption("-t, --target <url>", "Target URL or IP address")
-  .option("--type <type>", "Record type: CNAME (default), A, AAAA", "CNAME")
-  .option("-p, --proxied", "Proxy through Cloudflare (default)")
-  .option("--no-proxied", "DNS-only mode (no Cloudflare proxy)")
-  .addHelpText("after", `
-Examples:
-  subdns claim my-app -t myapp.vercel.app
-  subdns claim blog -t 192.0.2.1 --type A --no-proxied
-  subdns claim api -t api.example.com --type CNAME`)
-  .action(async (name: string, opts: { target: string; type: string; proxied: boolean }) => {
-    requireAuth();
-
-    if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(name)) {
-      exitWithError(`Invalid name "${name}"`, "Use only lowercase letters, numbers, and hyphens.");
+  .command("config")
+  .description("Inspect or update saved CLI configuration")
+  .option("--set-url <url>", "Persist a custom API base URL")
+  .option("--set-domain <domain>", "Persist default root domain")
+  .option("--json", "Output JSON")
+  .action((opts: { setUrl?: string; setDomain?: string; json?: boolean }) => {
+    if (opts.setUrl) setBaseUrl(opts.setUrl);
+    if (opts.setDomain) setDefaultDomain(opts.setDomain);
+    const cfg = getAllConfig();
+    if (opts.json) {
+      console.log(
+        JSON.stringify(
+          {
+            baseUrl: cfg.baseUrl,
+            defaultDomain: cfg.defaultDomain ?? null,
+            keyPreview: maskKey(cfg.apiKey),
+            configPath: getConfigPath(),
+          },
+          null,
+          2,
+        ),
+      );
+      return;
     }
+    printHeader("Configuration");
+    console.log(`  ${chalk.dim("Base URL:")}       ${cfg.baseUrl}`);
+    console.log(`  ${chalk.dim("Default Domain:")} ${cfg.defaultDomain || "auto"}`);
+    console.log(`  ${chalk.dim("API Key:")}        ${maskKey(cfg.apiKey)}`);
+    console.log(`  ${chalk.dim("Config Path:")}    ${getConfigPath()}`);
+    console.log("");
+  });
 
-    const body: Record<string, unknown> = {
-      name,
-      type: opts.type.toUpperCase(),
-      target: opts.target,
-      proxied: opts.proxied,
-    };
-
+program
+  .command("domains")
+  .description("List available root domains for subdomain registration")
+  .option("--json", "Output JSON")
+  .action(async (opts: { json?: boolean }) => {
     try {
-      const data = await post<{ subdomain: Record<string, unknown> }>("/api/subdomains", body);
-      const sd = data.subdomain;
-      console.log(chalk.green(`${sd.fullDomain} claimed`));
-      console.log(`  Target: ${sd.target}`);
-      console.log(`  Type:   ${sd.type}`);
-      console.log(`  Proxy:  ${sd.proxied ? "yes" : "no"}`);
+      const res = await api.get<{ domains: string[]; defaultDomain: string | null }>("/api/domains");
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      printHeader("Root Domains");
+      if (!res.domains.length) {
+        console.log(chalk.yellow("  No active root domains available."));
+        console.log("");
+        return;
+      }
+      renderTable(
+        ["Domain", "Default"],
+        res.domains.map((d) => [d, d === res.defaultDomain ? chalk.green("yes") : ""]),
+      );
+      console.log("");
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : String(err);
-      exitWithError(msg, "subdns list");
+      handleError(err);
     }
   });
 
-// ── list ───────────────────────────────────────────────
+// ---- Subdomain Commands ----
+
+async function handleCreateSubdomain(
+  nameArg: string | undefined,
+  opts: {
+    name?: string;
+    domain?: string;
+    type?: string;
+    target?: string;
+    proxied?: boolean;
+    delegated?: boolean;
+    ns?: string;
+    json?: boolean;
+  },
+) {
+  try {
+    const name = (nameArg || opts.name || "").trim();
+    if (!name) {
+      throw new CliApiError("Subdomain name is required (pass <name> or --name).", 400);
+    }
+
+    let domain = (opts.domain || "").trim();
+    if (!domain) {
+      const domainsRes = await api.get<{ domains: string[]; defaultDomain: string | null }>(
+        "/api/domains",
+      );
+      domain =
+        getDefaultDomain() ||
+        domainsRes.defaultDomain ||
+        domainsRes.domains[0] ||
+        "";
+    }
+
+    if (!domain) {
+      throw new CliApiError("No active root domain found. Specify --domain <domain>.", 400);
+    }
+
+    const dnsMode = opts.delegated || opts.ns ? "DELEGATED" : "STANDARD";
+    const nameservers = opts.ns
+      ? opts.ns
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+
+    if (dnsMode === "STANDARD" && !opts.target) {
+      throw new CliApiError("Specify --target <ip-or-host> (or use --delegated --ns ns1,ns2).", 400);
+    }
+
+    const res = await api.post<{ subdomain: SubdomainItem }>("/api/subdomains", {
+      name,
+      domain,
+      type: (opts.type || "CNAME").toUpperCase(),
+      target: opts.target,
+      proxied: Boolean(opts.proxied),
+      dnsMode,
+      ...(nameservers ? { nameservers } : {}),
+    });
+
+    const sub = res.subdomain;
+    if (opts.json) {
+      console.log(JSON.stringify(sub, null, 2));
+      return;
+    }
+
+    printHeader("Subdomain Claimed");
+    console.log(`  ${chalk.dim("FQDN:")}    ${chalk.cyan(`${sub.name}.${sub.domain}`)}`);
+    console.log(`  ${chalk.dim("ID:")}      ${sub.id}`);
+    console.log(`  ${chalk.dim("Mode:")}    ${sub.dnsMode || dnsMode}`);
+    console.log(`  ${chalk.dim("Target:")}  ${sub.target || (sub.nameservers || []).join(", ")}`);
+    console.log(`  ${chalk.dim("Status:")}  ${statusBadge(sub.status)}`);
+    console.log("");
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+for (const cmdName of ["create", "claim"] as const) {
+  program
+    .command(`${cmdName} [name]`)
+    .description("Claim and provision a new subdomain")
+    .option("-n, --name <name>", "Subdomain label")
+    .option("-d, --domain <domain>", "Root domain (defaults to platform default)")
+    .option("-t, --type <type>", "Record type: A, AAAA, or CNAME", "CNAME")
+    .option("--target <target>", "Target IPv4/IPv6 address or hostname")
+    .option("--proxied", "Enable Cloudflare orange-cloud edge proxy")
+    .option("--delegated", "Delegate NS control instead of single target")
+    .option("--ns <nameservers>", "Comma-separated nameservers for delegated mode")
+    .option("--json", "Output JSON")
+    .action(handleCreateSubdomain);
+}
 
 program
   .command("list")
   .alias("ls")
-  .description("List all your subdomains")
-  .addHelpText("after", `
-Examples:
-  subdns list
-  subdns ls`)
-  .action(async () => {
-    requireAuth();
+  .description("List all claimed subdomains on your account")
+  .option("--json", "Output JSON")
+  .action(async (opts: { json?: boolean }) => {
     try {
-      const data = await get<{ subdomains: Record<string, unknown>[] }>("/api/subdomains");
-      if (data.subdomains.length === 0) {
-        console.log(chalk.yellow("No subdomains found."));
-        console.log(`  Claim one: subdns claim <name> -t <target>`);
+      const res = await api.get<{ subdomains: SubdomainItem[] }>("/api/subdomains");
+      const subs = res.subdomains || [];
+
+      if (opts.json) {
+        console.log(JSON.stringify(subs, null, 2));
         return;
       }
 
-      const rows = data.subdomains.map((sd) => ({
-        domain: String(sd.fullDomain ?? sd.name ?? "?"),
-        target: String(sd.target ?? "-"),
-        type: String(sd.type ?? "-"),
-        status: String(sd.status ?? "UNKNOWN"),
-        proxied: Boolean(sd.proxied),
-      }));
+      printHeader("Your Subdomains", `${subs.length} total`);
+      if (subs.length === 0) {
+        console.log(chalk.dim("  No subdomains yet. Claim one with: subdns create my-app --target ..."));
+        console.log("");
+        return;
+      }
 
-      const c1 = Math.max(...rows.map((r) => r.domain.length), 6) + 2;
-      const c2 = Math.max(...rows.map((r) => r.target.length), 6) + 2;
-      const c3 = Math.max(...rows.map((r) => r.type.length), 4) + 2;
+      renderTable(
+        ["FQDN", "Type", "Target", "Status", "Proxied", "ID"],
+        subs.map((s) => [
+          chalk.cyan(`${s.name}.${s.domain}`),
+          s.dnsMode === "DELEGATED" ? "NS" : s.type || "CNAME",
+          s.target || (s.nameservers || []).join(", "),
+          s.status || "ACTIVE",
+          s.proxied ? "yes" : "no",
+          chalk.dim(s.id),
+        ]),
+      );
+      console.log("");
+    } catch (err) {
+      handleError(err);
+    }
+  });
 
-      const hdr = (s: string, w: number) => chalk.bold(s.padEnd(w));
-      const sep = chalk.dim("─".repeat(c1 + c2 + c3 + 15));
+program
+  .command("info <idOrName>")
+  .description("Show subdomain details and all DNS records")
+  .option("--json", "Output JSON")
+  .action(async (idOrName: string, opts: { json?: boolean }) => {
+    try {
+      const sub = await resolveSubdomain(idOrName);
+      if (opts.json) {
+        console.log(JSON.stringify(sub, null, 2));
+        return;
+      }
 
-      console.log(`  ${hdr("Domain", c1)}${hdr("Target", c2)}${hdr("Type", c3)} Proxy  Status`);
-      console.log(`  ${sep}`);
-      for (const r of rows) {
-        const statusColor = r.status === "ACTIVE" ? chalk.green : chalk.yellow;
-        const proxyMark = r.proxied ? "yes" : "no";
-        console.log(
-          `  ${statusColor(r.domain.padEnd(c1))}` +
-          `${chalk.white(r.target.padEnd(c2))}` +
-          `${r.type.padEnd(c3)}` +
-          ` ${proxyMark.padEnd(6)}` +
-          `${statusColor(r.status)}`
+      printHeader(`${sub.name}.${sub.domain}`);
+      console.log(`  ${chalk.dim("ID:")}       ${sub.id}`);
+      console.log(`  ${chalk.dim("Status:")}   ${statusBadge(sub.status)}`);
+      console.log(`  ${chalk.dim("Mode:")}     ${sub.dnsMode || "STANDARD"}`);
+      console.log(`  ${chalk.dim("Type:")}     ${sub.type}`);
+      console.log(`  ${chalk.dim("Target:")}   ${sub.target || (sub.nameservers || []).join(", ")}`);
+      console.log(`  ${chalk.dim("Proxied:")}  ${sub.proxied ? "yes" : "no"}`);
+      console.log("");
+
+      const records = sub.dnsRecords || [];
+      console.log(chalk.bold(`DNS Records (${records.length})`));
+      if (records.length === 0) {
+        console.log(chalk.dim("  No custom child DNS records attached."));
+      } else {
+        renderTable(
+          ["ID", "Type", "Name", "Content", "TTL"],
+          records.map((r) => [
+            chalk.dim(r.id),
+            chalk.yellow(r.type),
+            r.name,
+            r.content,
+            String(r.ttl ?? 1),
+          ]),
         );
       }
+      console.log("");
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : String(err);
-      exitWithError(msg, "subdns status");
+      handleError(err);
     }
   });
 
-// ── info ───────────────────────────────────────────────
+program
+  .command("update <idOrName>")
+  .description("Update subdomain target, record type, proxy status, or nameservers")
+  .option("--target <target>", "New target IP or hostname")
+  .option("-t, --type <type>", "New record type (A, AAAA, CNAME)")
+  .option("--proxied", "Enable Cloudflare proxy")
+  .option("--no-proxied", "Disable Cloudflare proxy")
+  .option("--ns <nameservers>", "Comma-separated nameservers (switches to DELEGATED)")
+  .option("--json", "Output JSON")
+  .action(
+    async (
+      idOrName: string,
+      opts: {
+        target?: string;
+        type?: string;
+        proxied?: boolean;
+        ns?: string;
+        json?: boolean;
+      },
+    ) => {
+      try {
+        const sub = await resolveSubdomain(idOrName);
+        const body: Record<string, unknown> = {};
+        if (opts.target !== undefined) body.target = opts.target;
+        if (opts.type !== undefined) body.type = opts.type.toUpperCase();
+        if (opts.proxied !== undefined) body.proxied = opts.proxied;
+        if (opts.ns) {
+          body.dnsMode = "DELEGATED";
+          body.nameservers = opts.ns
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+
+        if (Object.keys(body).length === 0) {
+          throw new CliApiError("Provide at least one field to update (--target, --type, --proxied, --ns).", 400);
+        }
+
+        const res = await api.patch<{ subdomain: SubdomainItem }>(
+          `/api/subdomains/${encodeURIComponent(sub.id)}`,
+          body,
+        );
+
+        if (opts.json) {
+          console.log(JSON.stringify(res.subdomain, null, 2));
+          return;
+        }
+        console.log(chalk.green(`Updated ${sub.name}.${sub.domain} (${sub.id})`));
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
 
 program
-  .command("info")
-  .description("Show full details for a subdomain")
-  .argument("<name>", "Subdomain name or full domain")
-  .addHelpText("after", `
-Examples:
-  subdns info my-app
-  subdns info my-app.m2hio.in`)
-  .action(async (name: string) => {
-    requireAuth();
+  .command("release <idOrName>")
+  .alias("rm")
+  .description("Delete a subdomain and release all attached DNS records")
+  .option("-y, --yes", "Skip confirmation prompt")
+  .option("--json", "Output JSON")
+  .action(async (idOrName: string, opts: { yes?: boolean; json?: boolean }) => {
     try {
-      const all = await get<{ subdomains: Record<string, unknown>[] }>("/api/subdomains");
-      const sd = findSubdomain(name, all.subdomains);
-      if (!sd) {
-        exitWithError(`Subdomain "${name}" not found`, "subdns list");
-      }
-      const data = await get<{ subdomain: Record<string, unknown> }>(`/api/subdomains/${sd.id}`);
-      const sub = data.subdomain;
-
-      console.log();
-      console.log(`  ${chalk.bold(sub.fullDomain as string)}`);
-      console.log(`  ${chalk.dim("─".repeat(Math.min(String(sub.fullDomain ?? "").length, 48)))}`);
-      for (const [key, value] of Object.entries(sub)) {
-        if (key === "fullDomain" || key === "id") continue;
-        const label = key.replace(/([A-Z])/g, " $1").replace(/^./, (s) => s.toUpperCase());
-        const display = value == null ? chalk.dim("-") : String(value);
-        console.log(`  ${label}:${" ".repeat(Math.max(1, 18 - label.length))} ${display}`);
-      }
-
-      const records = sub.dnsRecords as Record<string, unknown>[] | undefined;
-      if (records && records.length > 0) {
-        console.log();
-        console.log(`  DNS Records:`);
-        const mc = Math.max(...records.map((r) => (r.type as string).length), 4) + 2;
-        for (const rec of records) {
-          const ttl = rec.ttl != null && rec.ttl !== 1 ? `TTL: ${rec.ttl}` : "TTL: auto";
-          console.log(`    ${(rec.type as string).padEnd(mc)}${rec.content}  (${ttl})`);
+      const sub = await resolveSubdomain(idOrName);
+      if (!opts.yes) {
+        if (!process.stdin.isTTY) {
+          throw new CliApiError("Pass --yes to delete non-interactively.", 400);
+        }
+        const answer = await promptLine(
+          `Release subdomain "${sub.name}.${sub.domain}" (${sub.id})? [y/N] `,
+        );
+        if (!/^y(es)?$/i.test(answer)) {
+          console.log(chalk.dim("Cancelled."));
+          return;
         }
       }
-      console.log();
+
+      await api.delete(`/api/subdomains/${encodeURIComponent(sub.id)}`);
+      if (opts.json) {
+        console.log(JSON.stringify({ deleted: true, id: sub.id, fqdn: `${sub.name}.${sub.domain}` }));
+        return;
+      }
+      console.log(chalk.green(`Released ${sub.name}.${sub.domain} (${sub.id})`));
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : String(err);
-      exitWithError(msg);
+      handleError(err);
     }
   });
 
-// ── release ────────────────────────────────────────────
+// ---- DNS Subcommands ----
 
-program
-  .command("release")
-  .description("Release (delete) a subdomain")
-  .argument("<name>", "Subdomain name or full domain")
-  .addHelpText("after", `
-Example:
-  subdns release my-old-app
+const dnsCmd = program.command("dns").description("Manage DNS records on your subdomains");
 
-This permanently deletes the subdomain and all its DNS records.`)
-  .action(async (name: string) => {
-    requireAuth();
+dnsCmd
+  .command("list <subdomainIdOrName>")
+  .alias("ls")
+  .description("List DNS records belonging to a subdomain")
+  .option("--json", "Output JSON")
+  .action(async (subdomainIdOrName: string, opts: { json?: boolean }) => {
     try {
-      const all = await get<{ subdomains: Record<string, unknown>[] }>("/api/subdomains");
-      const sd = findSubdomain(name, all.subdomains);
-      if (!sd) {
-        exitWithError(`Subdomain "${name}" not found`, "subdns list");
+      const sub = await resolveSubdomain(subdomainIdOrName);
+      const records = sub.dnsRecords || [];
+      if (opts.json) {
+        console.log(JSON.stringify(records, null, 2));
+        return;
       }
-      const domain = String(sd.fullDomain ?? sd.name ?? name);
-      console.log(chalk.dim(`Releasing ${domain}...`));
-      await del<{ success: boolean }>(`/api/subdomains/${sd.id}`);
-      console.log(chalk.green(`${domain} released`));
+      printHeader(`DNS Records — ${sub.name}.${sub.domain}`);
+      if (records.length === 0) {
+        console.log(chalk.dim("  No child DNS records configured."));
+        console.log("");
+        return;
+      }
+      renderTable(
+        ["ID", "Type", "Name", "Content", "TTL", "Proxied"],
+        records.map((r) => [
+          chalk.dim(r.id),
+          chalk.yellow(r.type),
+          r.name,
+          r.content,
+          String(r.ttl ?? 1),
+          r.proxied ? "yes" : "no",
+        ]),
+      );
+      console.log("");
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : String(err);
-      exitWithError(msg);
+      handleError(err);
     }
   });
 
-// ── dns ────────────────────────────────────────────────
+dnsCmd
+  .command("add <subdomainIdOrName>")
+  .description("Add a DNS record (A, AAAA, CNAME, TXT, MX, NS, SRV, CAA)")
+  .requiredOption("-t, --type <type>", "Record type")
+  .option("-n, --name <name>", "Host label relative to subdomain")
+  .option("-c, --content <content>", "Record content/value")
+  .option("-v, --value <value>", "Alias for --content")
+  .option("--ttl <ttl>", "TTL in seconds (1 = Auto)", "1")
+  .option("-p, --priority <priority>", "Priority (MX / SRV)")
+  .option("--proxied", "Proxy record through Cloudflare")
+  .option("--json", "Output JSON")
+  .action(
+    async (
+      subdomainIdOrName: string,
+      opts: {
+        type: string;
+        name?: string;
+        content?: string;
+        value?: string;
+        ttl?: string;
+        priority?: string;
+        proxied?: boolean;
+        json?: boolean;
+      },
+    ) => {
+      try {
+        const sub = await resolveSubdomain(subdomainIdOrName);
+        const content = (opts.content ?? opts.value ?? "").trim();
+        if (!content) {
+          throw new CliApiError("Pass --content <value> (or --value <value>).", 400);
+        }
 
-const VALID_DNS_TYPES = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "CAA", "NS", "PTR"];
+        const payload: Record<string, unknown> = {
+          subdomainId: sub.id,
+          type: opts.type.toUpperCase(),
+          content,
+          ttl: Number(opts.ttl ?? 1) || 1,
+          proxied: Boolean(opts.proxied),
+        };
+        if (opts.name) payload.name = opts.name;
+        if (opts.priority !== undefined) payload.priority = Number(opts.priority);
 
-const dns = program
-  .command("dns")
-  .description("Manage DNS records for your subdomains")
-  .addHelpText("after", `
-Examples:
-  subdns dns add my-app --type A --content 1.2.3.4
-  subdns dns add my-app --type CNAME --content myapp.vercel.app -p
-  subdns dns rm <record-id>
+        const res = await api.post<{ record: DnsRecordItem }>("/api/dns", payload);
+        if (opts.json) {
+          console.log(JSON.stringify(res.record, null, 2));
+          return;
+        }
+        console.log(
+          chalk.green(
+            `Added ${res.record.type} record "${res.record.name}" -> ${res.record.content} (${res.record.id})`,
+          ),
+        );
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
 
-Valid types: ${VALID_DNS_TYPES.join(", ")}`);
+dnsCmd
+  .command("update <recordId>")
+  .description("Update an existing DNS record")
+  .option("-c, --content <content>", "New record value")
+  .option("-v, --value <value>", "Alias for --content")
+  .option("--ttl <ttl>", "New TTL in seconds")
+  .option("-p, --priority <priority>", "New priority")
+  .option("--proxied", "Enable Cloudflare proxy")
+  .option("--no-proxied", "Disable Cloudflare proxy")
+  .option("--json", "Output JSON")
+  .action(
+    async (
+      recordId: string,
+      opts: {
+        content?: string;
+        value?: string;
+        ttl?: string;
+        priority?: string;
+        proxied?: boolean;
+        json?: boolean;
+      },
+    ) => {
+      try {
+        const content = opts.content ?? opts.value;
+        const payload: Record<string, unknown> = {};
+        if (content !== undefined) payload.content = content;
+        if (opts.ttl !== undefined) payload.ttl = Number(opts.ttl);
+        if (opts.priority !== undefined) payload.priority = Number(opts.priority);
+        if (opts.proxied !== undefined) payload.proxied = opts.proxied;
 
-dns
-  .command("add")
-  .description("Add a DNS record to a subdomain")
-  .argument("<name>", "Subdomain name")
-  .requiredOption("--type <type>", `Record type (${VALID_DNS_TYPES.join(", ")})`)
-  .requiredOption("--content <value>", "Record value (IP, hostname, text, etc.)")
-  .option("--ttl <ttl>", "TTL in seconds (1 = auto)", "1")
-  .option("-p, --proxied", "Proxy through Cloudflare")
-  .option("--priority <priority>", "Priority (for MX / SRV)", parseInt)
-  .addHelpText("after", `
-Example:
-  subdns dns add my-site --type A --content 76.76.21.21 -p`)
-  .action(async (name: string, opts: { type: string; content: string; ttl: string; proxied?: boolean; priority?: number }) => {
-    requireAuth();
+        if (Object.keys(payload).length === 0) {
+          throw new CliApiError("Specify at least one field (--content, --ttl, --priority, --proxied).", 400);
+        }
+
+        const res = await api.patch<{ record: DnsRecordItem }>(
+          `/api/dns/${encodeURIComponent(recordId)}`,
+          payload,
+        );
+        if (opts.json) {
+          console.log(JSON.stringify(res.record, null, 2));
+          return;
+        }
+        console.log(chalk.green(`Updated DNS record ${recordId}`));
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
+
+dnsCmd
+  .command("rm <recordId>")
+  .alias("delete")
+  .description("Delete a DNS record by ID")
+  .option("-y, --yes", "Skip confirmation prompt")
+  .option("--json", "Output JSON")
+  .action(async (recordId: string, opts: { yes?: boolean; json?: boolean }) => {
     try {
-      const all = await get<{ subdomains: Record<string, unknown>[] }>("/api/subdomains");
-      const sd = findSubdomain(name, all.subdomains);
-      if (!sd) {
-        exitWithError(`Subdomain "${name}" not found`, "subdns list");
+      if (!opts.yes && process.stdin.isTTY) {
+        const answer = await promptLine(`Delete DNS record ${recordId}? [y/N] `);
+        if (!/^y(es)?$/i.test(answer)) {
+          console.log(chalk.dim("Cancelled."));
+          return;
+        }
       }
-
-      const type = opts.type.toUpperCase();
-      if (!VALID_DNS_TYPES.includes(type)) {
-        exitWithError(`Invalid DNS type "${type}"`, `Valid types: ${VALID_DNS_TYPES.join(", ")}`);
+      await api.delete(`/api/dns/${encodeURIComponent(recordId)}`);
+      if (opts.json) {
+        console.log(JSON.stringify({ deleted: true, id: recordId }));
+        return;
       }
-
-      const body: Record<string, unknown> = {
-        subdomainId: sd.id,
-        type,
-        content: opts.content,
-        ttl: Math.max(1, parseInt(opts.ttl) || 1),
-      };
-      if (opts.proxied !== undefined) body.proxied = opts.proxied;
-      if (opts.priority !== undefined) body.priority = opts.priority;
-
-      const domain = String(sd.fullDomain ?? sd.name ?? name);
-      const result = await post<{ record: Record<string, unknown> }>("/api/dns", body);
-      const rec = result.record;
-      console.log(chalk.green(`${type} record added to ${domain}`));
-      console.log(`  Content: ${rec.content ?? opts.content}`);
-      console.log(`  TTL:     ${body.ttl === 1 ? "auto" : String(body.ttl)}`);
-      if (opts.proxied !== undefined) {
-        console.log(`  Proxy:   ${opts.proxied ? "yes" : "no"}`);
-      }
+      console.log(chalk.green(`Deleted DNS record ${recordId}`));
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : String(err);
-      exitWithError(msg);
+      handleError(err);
     }
   });
 
-dns
-  .command("rm")
-  .description("Remove a DNS record by its ID")
-  .argument("<id>", "DNS record ID (from subdns info)")
-  .addHelpText("after", `
-Examples:
-  subdns dns rm <record-id>
-  subdns info my-site`)
-  .action(async (id: string) => {
-    requireAuth();
+dnsCmd
+  .command("propagation <recordId>")
+  .alias("check")
+  .description("Check global DNS propagation for a hostname")
+  .requiredOption("-d, --domain <fqdn>", "Fully qualified domain to query")
+  .option("--json", "Output JSON")
+  .action(async (recordId: string, opts: { domain: string; json?: boolean }) => {
     try {
-      await del<{ success: boolean }>(`/api/dns/${id}`);
-      console.log(chalk.green("DNS record removed"));
+      const res = await api.get<Record<string, unknown>>(
+        `/api/dns/${encodeURIComponent(recordId)}/propagation?domain=${encodeURIComponent(opts.domain)}`,
+      );
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      printHeader("DNS Propagation", opts.domain);
+      console.log(JSON.stringify(res, null, 2));
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : String(err);
-      exitWithError(msg, "subdns info <name>");
+      handleError(err);
     }
   });
 
-// ── logs ───────────────────────────────────────────────
+// ---- Webhooks & Logs Commands ----
+
+const webhooksCmd = program.command("webhooks").description("Inspect and test webhooks");
+
+webhooksCmd
+  .command("list")
+  .alias("ls")
+  .description("List configured webhooks")
+  .option("--json", "Output JSON")
+  .action(async (opts: { json?: boolean }) => {
+    try {
+      const res = await api.get<{ webhooks: WebhookItem[]; total: number; limit: number }>(
+        "/api/webhooks",
+      );
+      const hooks = res.webhooks || [];
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      printHeader("Webhooks", `${hooks.length} configured`);
+      if (hooks.length === 0) {
+        console.log(chalk.dim("  No webhooks configured."));
+        console.log("");
+        return;
+      }
+      renderTable(
+        ["ID", "Active", "Events", "URL"],
+        hooks.map((h) => [
+          chalk.dim(h.id),
+          h.is_active ? chalk.green("yes") : chalk.red("no"),
+          (h.events || []).join(","),
+          h.url,
+        ]),
+      );
+      console.log("");
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+webhooksCmd
+  .command("test <webhookId>")
+  .description("Send a signed test.ping delivery to a webhook")
+  .option("--json", "Output JSON")
+  .action(async (webhookId: string, opts: { json?: boolean }) => {
+    try {
+      const res = await api.post<Record<string, unknown>>(
+        `/api/webhooks/${encodeURIComponent(webhookId)}/test`,
+      );
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      console.log(chalk.green(`Webhook test completed (status: ${String(res.status ?? 200)})`));
+    } catch (err) {
+      handleError(err);
+    }
+  });
 
 program
   .command("logs")
-  .description("View recent activity logs")
-  .option("--limit <n>", "Number of logs to show (max 100)", "20")
-  .addHelpText("after", `
-Examples:
-  subdns logs
-  subdns logs --limit 50`)
-  .action(async (opts: { limit: string }) => {
-    requireAuth();
+  .description("View recent account activity and audit logs")
+  .option("-n, --limit <limit>", "Entries per page", "20")
+  .option("-p, --page <page>", "Page number", "1")
+  .option("--json", "Output JSON")
+  .action(async (opts: { limit?: string; page?: string; json?: boolean }) => {
     try {
-      const data = await get<{ activities: Record<string, unknown>[] }>(
-        `/api/activity?limit=${Math.min(Math.max(1, parseInt(opts.limit) || 20), 100)}`
+      const limit = Number(opts.limit || 20) || 20;
+      const page = Number(opts.page || 1) || 1;
+      const res = await api.get<{ activities?: ActivityItem[]; logs?: ActivityItem[] }>(
+        `/api/activity?page=${page}&limit=${limit}`,
       );
-      if (data.activities.length === 0) {
-        console.log(chalk.yellow("No activity found."));
+      const entries = res.activities || res.logs || [];
+
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
         return;
       }
-      const rows = data.activities.map((a) => ({
-        time: formatTime((a.createdAt ?? a.created_at) as string),
-        event: String(a.event ?? a.type ?? "-"),
-        description: String(
-          typeof a.description === "string"
-            ? (() => { try { const p = JSON.parse(a.description); return p.description ?? p.name ?? a.description; } catch { return a.description; } })()
-            : a.description ?? ""
-        ),
-      }));
-      const maxEvent = Math.max(...rows.map((r) => r.event.length), 4) + 2;
-      for (const r of rows) {
-        console.log(`  ${chalk.dim(r.time)} ${r.event.padEnd(maxEvent)}${r.description}`);
+
+      printHeader("Activity Logs", `Page ${page}`);
+      if (entries.length === 0) {
+        console.log(chalk.dim("  No activity recorded yet."));
+        console.log("");
+        return;
       }
+
+      renderTable(
+        ["Time", "Event", "Metadata"],
+        entries.map((e) => {
+          const ts = e.createdAt || e.created_at || "";
+          const meta =
+            typeof e.metadata === "string"
+              ? e.metadata
+              : e.metadata
+                ? JSON.stringify(e.metadata)
+                : "";
+          return [
+            chalk.dim(ts ? new Date(ts).toISOString().replace("T", " ").slice(0, 19) : "-"),
+            chalk.cyan(e.event),
+            meta.slice(0, 72),
+          ];
+        }),
+      );
+      console.log("");
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : String(err);
-      exitWithError(msg);
+      handleError(err);
     }
   });
 
-// ── Parse ──────────────────────────────────────────────
+const normalizedArgv = process.argv.map((arg) =>
+  arg === "-key"
+    ? "--key"
+    : arg.startsWith("-key=")
+      ? `--key=${arg.slice(5)}`
+      : arg,
+);
 
-program.parse();
+program.parseAsync(normalizedArgv).catch(handleError);

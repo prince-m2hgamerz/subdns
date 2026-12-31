@@ -6,7 +6,8 @@ import { Globe, Activity as ActivityIcon, Shield, Zap } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/state";
-import { getPlan, type PlanId } from "@/lib/plans";
+import { type PlanId } from "@/lib/plans";
+import { getLivePlan } from "@/lib/plans-server";
 
 async function getStats(userId: string) {
   const [
@@ -46,7 +47,7 @@ export default async function DashboardPage() {
   }
 
   const stats = await getStats(userId);
-  const plan = getPlan(stats.currentPlan);
+  const plan = await getLivePlan(stats.currentPlan);
 
   const cards = [
     { title: "Total Subdomains", value: stats.subdomainCount, icon: Globe },

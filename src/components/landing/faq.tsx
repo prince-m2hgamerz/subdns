@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { PLANS } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 
 const faqs = [
@@ -33,7 +34,7 @@ const faqs = [
   {
     question: "Are there any usage limits?",
     answer:
-      "Free Bronze accounts include up to 10 subdomains and 50 DNS records. Silver and Gold plans expand those limits for larger projects.",
+      `Free Bronze accounts include up to ${PLANS.BRONZE.maxSubdomains} subdomains and ${PLANS.BRONZE.maxDnsRecords} DNS records. Silver and Gold plans expand those limits for larger projects.`,
   },
 ];
 

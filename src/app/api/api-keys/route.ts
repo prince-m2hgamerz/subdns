@@ -3,7 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { generateApiKey } from "@/lib/utils";
 import { logActivity } from "@/lib/activity";
 import { getUserId } from "@/lib/get-user-id";
-import { getPlan } from "@/lib/plans";
+import { getLivePlan } from "@/lib/plans-server";
 import { checkPlanAccess } from "@/lib/subscription";
 import { notify } from "@/lib/notifications";
 
@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
     .select("plan")
     .eq("id", userId)
     .single();
-  const plan = getPlan(user?.plan ?? "BRONZE");
+  const plan = await getLivePlan(user?.plan ?? "BRONZE");
 
   const access = await checkPlanAccess(userId, plan.id);
   if (!access.ok) {
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
     userAgent: req.headers.get("user-agent") || "",
   });
 
-  try { await notify(userId, "api_key_created", { name }); } catch {}
+  try { await notify(userId, "api_key_created", { keyName: name, name }); } catch {}
 
   return NextResponse.json({ key: apiKey!.key }, { status: 201 });
 }

@@ -1,31 +1,62 @@
 import Conf from "conf";
 
-const store = new Conf({ projectName: "subdns" });
+interface SubdnsCliSchema {
+  apiKey?: string;
+  baseUrl?: string;
+  defaultDomain?: string;
+}
+
+const config = new Conf<SubdnsCliSchema>({
+  projectName: "subdns",
+});
+
+const DEFAULT_BASE_URL = "https://subdns.m2hio.in";
+
+export function normalizeBaseUrl(raw?: string): string {
+  const cleaned = (raw || DEFAULT_BASE_URL).trim().replace(/\/+$/, "");
+  return cleaned.endsWith("/api") ? cleaned.slice(0, -4) : cleaned;
+}
 
 export function getApiKey(): string | undefined {
-  return store.get("apiKey") as string | undefined;
+  const envKey = process.env.SUBDNS_API_KEY?.trim();
+  if (envKey) return envKey;
+  return config.get("apiKey");
 }
 
 export function setApiKey(key: string): void {
-  store.set("apiKey", key);
+  config.set("apiKey", key.trim());
 }
 
 export function clearApiKey(): void {
-  store.delete("apiKey");
+  config.delete("apiKey");
 }
 
 export function getBaseUrl(): string {
-  return process.env.SUBDNS_API_URL ?? (store.get("baseUrl") as string) ?? "https://subdns.m2hio.in";
+  const envUrl = process.env.SUBDNS_API_URL?.trim();
+  if (envUrl) return normalizeBaseUrl(envUrl);
+  return normalizeBaseUrl(config.get("baseUrl") || DEFAULT_BASE_URL);
 }
 
 export function setBaseUrl(url: string): void {
-  store.set("baseUrl", url);
+  config.set("baseUrl", normalizeBaseUrl(url));
 }
 
-export function getAllConfig(): Record<string, unknown> {
-  return store.store as Record<string, unknown>;
+export function getDefaultDomain(): string | undefined {
+  return config.get("defaultDomain");
 }
 
-export function getConfig(key: string): unknown {
-  return store.get(key);
+export function setDefaultDomain(domain: string): void {
+  config.set("defaultDomain", domain.trim());
+}
+
+export function getConfigPath(): string {
+  return config.path;
+}
+
+export function getAllConfig(): SubdnsCliSchema {
+  return {
+    apiKey: getApiKey(),
+    baseUrl: getBaseUrl(),
+    defaultDomain: getDefaultDomain(),
+  };
 }

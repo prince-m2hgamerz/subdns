@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
-import { PLANS, type PlanId } from "@/lib/plans";
+import { getLivePlan } from "@/lib/plans-server";
 import path from "path";
 import fs from "fs";
 import PDFDocument from "pdfkit";
@@ -69,7 +69,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ orde
       .eq("id", userId)
       .single();
 
-    const planName = PLANS[sub.plan as PlanId]?.name ?? sub.plan;
+    const planName = (await getLivePlan(sub.plan)).name;
     const amount = sub.order_amount;
     const gstRate = 18;
     const gstAmount = Math.round(amount * gstRate / 100);

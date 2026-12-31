@@ -1,207 +1,183 @@
-"use client";
-
-import { useState } from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
-import { Terminal } from "lucide-react";
 import { CodeBlock } from "@/components/docs/code-block";
-import { cn } from "@/lib/utils";
+import { DocsPager } from "@/components/docs/pager";
 
-type PkgManager = "npm" | "pnpm" | "yarn" | "npx";
-
-const INSTALL_SNIPPETS: Record<PkgManager, string> = {
-  npx: "npx subdns login",
-  npm: "npm install -g @subdns/cli",
-  pnpm: "pnpm add -g @subdns/cli",
-  yarn: "yarn global add @subdns/cli",
+export const metadata: Metadata = {
+  title: "CLI Reference — SubDNS Docs",
+  description:
+    "Install and use @subdns/cli v0.3.0 to claim subdomains, manage DNS records, test webhooks, and stream audit logs from any terminal or CI pipeline.",
 };
 
-const COMMAND_EXAMPLES = [
-  {
-    id: "auth",
-    title: "Authentication",
-    desc: "Authenticate interactively in your browser or supply a scoped API key in CI/CD environments.",
-    code: `# Interactive browser login
+const INSTALL_CODE = `npm install -g @subdns/cli
+subdns --version`;
+
+const AUTH_CODE = `# Interactive API key prompt
 subdns login
 
-# Non-interactive CI/CD auth via env var
-export SUBDNS_API_KEY="subdns_your_api_key"
-subdns whoami`,
-  },
-  {
-    id: "subdomains",
-    title: "Claim & Inspect Subdomains",
-    desc: "Create new subdomains on m2hio.in, check active status, or remove unused names.",
-    code: `# Claim my-app.m2hio.in
-subdns create my-app
+# Non-interactive login (e.g. CI/CD)
+subdns login --key subdns_your_api_key_here
 
-# List your claimed subdomains as JSON
-subdns list --json
+# Or authenticate directly with environment variables
+export SUBDNS_API_KEY="subdns_your_api_key_here"
+export SUBDNS_API_URL="https://subdns.m2hio.in"
 
-# Inspect full subdomain details
-subdns info my-app`,
-  },
-  {
-    id: "dns-records",
-    title: "Manage DNS Records",
-    desc: "Add, update, or remove A, AAAA, CNAME, MX, and TXT records directly from the terminal.",
-    code: `# Point apex to your server IP with Cloudflare proxy enabled
-subdns dns add my-app --type A --name @ --value 192.0.2.42 --proxied
+# Verify your active session, plan, and default root domain
+subdns whoami`;
 
-# Add a CNAME for www
-subdns dns add my-app --type CNAME --name www --value cname.vercel-dns.com
+const SUBDOMAIN_CODE = `# Inspect active root domains
+subdns domains
 
-# Add verification TXT record
-subdns dns add my-app --type TXT --name _verify --value "subdns-check=ok"
+# Claim a subdomain pointing to Vercel or your origin server
+subdns create my-app --type CNAME --target cname.vercel-dns.com
+subdns claim api-edge --type A --target 203.0.113.10 --proxied
 
-# List all records for a subdomain
-subdns dns list my-app`,
-  },
-  {
-    id: "ci-cd",
-    title: "GitHub Actions Example",
-    desc: "Automatically provision preview subdomains or update staging DNS records on push.",
-    code: `- name: Update staging DNS
-  env:
-    SUBDNS_API_KEY: \${{ secrets.SUBDNS_API_KEY }}
-  run: |
-    npx subdns dns add staging \\
-      --type CNAME \\
-      --name @ \\
-      --value \${{ steps.deploy.outputs.url }}`,
-  },
+# Delegate control to custom nameservers
+subdns create custom-ns --delegated --ns ns1.example.net,ns2.example.net
+
+# List subdomains (table or JSON for scripts)
+subdns ls
+subdns ls --json
+
+# Inspect details & child DNS records (accepts UUID or FQDN/name)
+subdns info my-app
+subdns update my-app --proxied
+subdns release my-app --yes`;
+
+const DNS_CODE = `# List DNS records on a subdomain
+subdns dns list my-app
+
+# Add A, AAAA, CNAME, TXT, MX, NS, SRV, or CAA records (--content or --value)
+subdns dns add my-app --type TXT --name _verify --content "subdns=ok" --ttl 300
+subdns dns add my-app --type MX --name @ --value mail.example.com --priority 10
+
+# Update or delete an existing DNS record
+subdns dns update <recordId> --value "updated-token" --ttl 600
+subdns dns rm <recordId> --yes
+
+# Check global DNS propagation across resolvers
+subdns dns propagation <recordId> --domain my-app.m2hio.in`;
+
+const WEBHOOKS_LOGS_CODE = `# Inspect and trigger webhooks
+subdns webhooks ls
+subdns webhooks test <webhookId>
+
+# Stream recent account audit logs
+subdns logs --limit 25 --json`;
+
+const COMMAND_TABLE = [
+  { cmd: "subdns login [--key] [--url]", desc: "Save API key (`subdns_...`) & verify session" },
+  { cmd: "subdns logout", desc: "Clear stored local CLI credentials" },
+  { cmd: "subdns whoami [--json]", desc: "Show plan, default domain, and subdomain count" },
+  { cmd: "subdns status [--json]", desc: "Check auth status and live platform health" },
+  { cmd: "subdns config [--set-url] [--set-domain]", desc: "Read or update persisted CLI config" },
+  { cmd: "subdns domains [--json]", desc: "List available active root domains" },
+  { cmd: "subdns create / claim <name>", desc: "Claim a new subdomain (`--target`, `--type`, `--proxied`)" },
+  { cmd: "subdns list / ls [--json]", desc: "List all subdomains on your account" },
+  { cmd: "subdns info <idOrName> [--json]", desc: "Show subdomain details and DNS records" },
+  { cmd: "subdns update <idOrName>", desc: "Update target, record type, proxy, or nameservers" },
+  { cmd: "subdns release <idOrName> [--yes]", desc: "Delete subdomain and its attached DNS records" },
+  { cmd: "subdns dns list <subIdOrName>", desc: "List DNS records attached to a subdomain" },
+  { cmd: "subdns dns add <subIdOrName>", desc: "Add DNS record (`--type`, `--name`, `--content`/`--value`)" },
+  { cmd: "subdns dns update <recordId>", desc: "Update content, TTL, priority, or proxy mode" },
+  { cmd: "subdns dns rm <recordId> [--yes]", desc: "Delete a DNS record by ID" },
+  { cmd: "subdns dns propagation <id> --domain", desc: "Check global DNS propagation status" },
+  { cmd: "subdns webhooks list / test <id>", desc: "Inspect webhooks and send `test.ping` events" },
+  { cmd: "subdns logs [--limit] [--page] [--json]", desc: "Print account audit activity trail" },
 ];
 
-const CLI_FLAGS = [
-  { flag: "--type, -t", desc: "DNS record type (A, AAAA, CNAME, MX, TXT, NS, SRV, CAA)" },
-  { flag: "--name, -n", desc: "Record host label (@ for apex, or subdomain prefix like www)" },
-  { flag: "--value, -v", desc: "Target IP, hostname, or TXT payload" },
-  { flag: "--ttl", desc: "TTL in seconds (use 1 for automatic Cloudflare TTL)" },
-  { flag: "--proxied", desc: "Enable Cloudflare orange-cloud proxy (A, AAAA, CNAME)" },
-  { flag: "--priority", desc: "Priority value for MX and SRV records" },
-  { flag: "--json", desc: "Emit machine-readable JSON output for scripts" },
-];
-
-export default function CliDocsPage() {
-  const [pkg, setPkg] = useState<PkgManager>("npx");
-
+export default function DocsCliPage() {
   return (
-    <article className="space-y-10">
-      <header className="space-y-4">
-        <span className="inline-flex items-center gap-2 rounded-full bg-[#bbe2ff]/55 px-3 py-1 font-mono text-xs font-medium text-[#1b4999]">
-          <Terminal className="h-3.5 w-3.5" />
-          @subdns/cli
-        </span>
-        <h1 className="text-3xl font-medium tracking-[-0.03em] text-foreground sm:text-5xl">
+    <article className="min-w-0 space-y-8">
+      <header className="space-y-3 border-b border-border pb-6">
+        <div className="inline-flex items-center gap-2 rounded-full border border-border bg-surface-subtle px-3 py-1 text-xs font-medium text-muted-foreground">
+          @subdns/cli v0.3.0
+        </div>
+        <h1 className="text-3xl font-medium tracking-tight text-foreground sm:text-4xl">
           SubDNS CLI
         </h1>
-        <p className="max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
-          Manage your subdomains and DNS records without leaving your terminal
-          or CI/CD pipeline.
+        <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
+          Manage subdomains, DNS records, delegated nameservers, webhooks, and audit logs from your terminal or CI/CD workflows.
         </p>
       </header>
 
-      <section aria-labelledby="install" className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2
-            id="install"
-            className="text-xl font-medium tracking-tight text-foreground sm:text-2xl"
-          >
-            Installation
-          </h2>
-          <div className="inline-flex rounded-full border border-border bg-surface p-1">
-            {(["npx", "npm", "pnpm", "yarn"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setPkg(m)}
-                className={cn(
-                  "rounded-full px-3 py-1 font-mono text-xs font-medium transition-colors",
-                  pkg === m
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-        </div>
-        <CodeBlock
-          code={INSTALL_SNIPPETS[pkg]}
-          language="bash"
-          filename={`Install via ${pkg}`}
-        />
-      </section>
-
-      <section aria-labelledby="commands" className="space-y-6">
-        <h2
-          id="commands"
-          className="text-xl font-medium tracking-tight text-foreground sm:text-2xl"
-        >
-          Command Workflows
+      <section className="space-y-3">
+        <h2 id="installation" className="scroll-mt-24 text-xl font-medium text-foreground">
+          Installation
         </h2>
-
-        {COMMAND_EXAMPLES.map((cmd) => (
-          <div
-            key={cmd.id}
-            className="agy-frosted-card rounded-2xl p-5 sm:p-6"
-          >
-            <h3
-              id={cmd.id}
-              className="text-lg font-medium tracking-tight text-foreground"
-            >
-              {cmd.title}
-            </h3>
-            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-              {cmd.desc}
-            </p>
-            <CodeBlock code={cmd.code} language="bash" filename={cmd.title} />
-          </div>
-        ))}
-      </section>
-
-      <section aria-labelledby="flags" className="space-y-3">
-        <h2
-          id="flags"
-          className="text-xl font-medium tracking-tight text-foreground sm:text-2xl"
-        >
-          Common Flags &amp; Environment Variables
-        </h2>
-        <div className="overflow-hidden rounded-2xl border border-border">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[460px] text-left text-sm">
-              <thead className="border-b border-border bg-surface text-xs uppercase text-muted-foreground">
-                <tr>
-                  <th className="px-4 py-3 font-medium">Flag</th>
-                  <th className="px-4 py-3 font-medium">Description</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/80">
-                {CLI_FLAGS.map((row) => (
-                  <tr key={row.flag} className="hover:bg-surface/60">
-                    <td className="px-4 py-3 font-mono text-xs font-medium text-[#3186ff]">
-                      {row.flag}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      {row.desc}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <p className="pt-2 text-sm text-muted-foreground">
-          Looking for the full tutorial walkthrough? Read the{" "}
-          <Link
-            href="/docs/tutorials/cli-guide"
-            className="font-medium text-[#3186ff] hover:underline"
-          >
-            CLI Workflows Guide
-          </Link>
-          .
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          Requires Node.js 18 or newer. Install globally with npm or run straight from the workspace{" "}
+          <code className="rounded bg-surface-subtle px-1.5 py-0.5 text-xs">cli/</code> package.
         </p>
+        <CodeBlock code={INSTALL_CODE} language="bash" filename="Install CLI" />
       </section>
+
+      <section className="space-y-3">
+        <h2 id="authentication" className="scroll-mt-24 text-xl font-medium text-foreground">
+          Authentication &amp; Environment Variables
+        </h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          Generate a <code className="rounded bg-surface-subtle px-1.5 py-0.5 text-xs">subdns_...</code> API key in{" "}
+          <Link href="/dashboard/api-keys" className="font-medium text-foreground underline underline-offset-4">
+            Dashboard → API Keys
+          </Link>
+          . Use <code className="rounded bg-surface-subtle px-1.5 py-0.5 text-xs">SUBDNS_API_KEY</code> and{" "}
+          <code className="rounded bg-surface-subtle px-1.5 py-0.5 text-xs">SUBDNS_API_URL</code> in automated pipelines without writing credentials to disk.
+        </p>
+        <CodeBlock code={AUTH_CODE} language="bash" filename="Authenticate session" />
+      </section>
+
+      <section className="space-y-3">
+        <h2 id="subdomains" className="scroll-mt-24 text-xl font-medium text-foreground">
+          Managing Subdomains
+        </h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          Subdomain commands resolve both UUIDs and subdomain names (e.g. <code className="rounded bg-surface-subtle px-1.5 py-0.5 text-xs">my-app</code> or{" "}
+          <code className="rounded bg-surface-subtle px-1.5 py-0.5 text-xs">my-app.m2hio.in</code>), and support{" "}
+          <code className="rounded bg-surface-subtle px-1.5 py-0.5 text-xs">--json</code> for shell scripting with <code className="rounded bg-surface-subtle px-1.5 py-0.5 text-xs">jq</code>.
+        </p>
+        <CodeBlock code={SUBDOMAIN_CODE} language="bash" filename="Subdomain workflows" />
+      </section>
+
+      <section className="space-y-3">
+        <h2 id="dns-records" className="scroll-mt-24 text-xl font-medium text-foreground">
+          DNS Records &amp; Propagation
+        </h2>
+        <CodeBlock code={DNS_CODE} language="bash" filename="DNS commands" />
+      </section>
+
+      <section className="space-y-3">
+        <h2 id="webhooks-logs" className="scroll-mt-24 text-xl font-medium text-foreground">
+          Webhooks &amp; Audit Logs
+        </h2>
+        <CodeBlock code={WEBHOOKS_LOGS_CODE} language="bash" filename="Webhooks & logs" />
+      </section>
+
+      <section className="space-y-3">
+        <h2 id="command-reference" className="scroll-mt-24 text-xl font-medium text-foreground">
+          Complete Command Reference
+        </h2>
+        <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+          <table className="w-full min-w-[540px] text-left text-sm">
+            <thead className="border-b border-border bg-surface-subtle/60 text-xs uppercase tracking-wider text-muted-foreground">
+              <tr>
+                <th className="px-4 py-3 font-medium">Command</th>
+                <th className="px-4 py-3 font-medium">Description</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/70">
+              {COMMAND_TABLE.map((row) => (
+                <tr key={row.cmd} className="hover:bg-surface-subtle/40">
+                  <td className="px-4 py-2.5 font-mono text-xs text-foreground">{row.cmd}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{row.desc}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <DocsPager />
     </article>
   );
 }

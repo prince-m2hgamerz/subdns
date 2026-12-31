@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
-import { PLANS, type PlanId } from "@/lib/plans";
+import { getLivePlans } from "@/lib/plans-server";
 
 export async function GET(req: NextRequest) {
   const userId = await getUserId(req);
@@ -19,10 +19,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
+  const livePlans = await getLivePlans();
+  const planNameMap = Object.fromEntries(livePlans.map((p) => [p.id, p.name]));
+
   const invoices = (data || []).map((sub) => ({
     order_id: sub.order_id,
     plan: sub.plan,
-    plan_name: PLANS[sub.plan as PlanId]?.name ?? sub.plan,
+    plan_name: planNameMap[(sub.plan || "").toUpperCase()] ?? sub.plan,
     amount: sub.order_amount,
     amount_display: `Rs ${sub.order_amount}`,
     status: sub.status,
