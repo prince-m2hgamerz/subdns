@@ -1,151 +1,101 @@
 <div align="center">
-  <img src="public\vercel.svg" alt="SubDNS Logo" width="120" />
-  <h1 align="center">SubDNS</h1>
-  <p align="center">
-    <strong>Free subdomain management platform powered by Cloudflare</strong>
+  <img src="public/brand/subdns-logo.png" alt="SubDNS Logo" width="64" />
+  <h1>SubDNS</h1>
+  <p>
+    <strong>Cloudflare-powered subdomain, DNS, and Dynamic DNS platform — Dashboard, CLI, and TypeScript/Python/Go SDKs</strong>
   </p>
-  <p align="center">
-    <a href="https://subdns.m2hio.in">Live Demo</a> ·
+  <p>
+    <a href="https://subdns.m2hio.in">Live App</a> ·
+    <a href="https://subdns.m2hio.in/docs">Docs</a> ·
     <a href="docs/tutorials/getting-started.md">Getting Started</a> ·
-    <a href="https://subdns.m2hio.in/docs">Documentation</a> ·
     <a href="CONTRIBUTING.md">Contributing</a>
   </p>
-  <p align="center">
+  <p>
     <img src="https://img.shields.io/github/license/prince-m2hgamerz/subdns" alt="License" />
     <img src="https://img.shields.io/github/stars/prince-m2hgamerz/subdns" alt="Stars" />
     <img src="https://img.shields.io/github/issues/prince-m2hgamerz/subdns" alt="Issues" />
     <img src="https://img.shields.io/badge/PRs-welcome-brightgreen" alt="PRs Welcome" />
   </p>
+  <br />
+  <img src="public/images/dashboard-preview.png" alt="SubDNS Dashboard" width="880" />
 </div>
 
 ---
 
-## What is SubDNS?
+## Why SubDNS?
 
-SubDNS gives you free subdomains under configurable root domains (e.g. `m2hio.in`, `your-domain.io`) — no credit card, no domain purchase, no Cloudflare access needed. Claim a subdomain, pick your root domain, add the URL to your hosting provider (Vercel, Netlify, Railway, etc.), and you're live.
-
-### How It Works
+Developers shipping side projects, staging previews, or homelab services shouldn't need to buy a domain or share root Cloudflare API keys just to wire a subdomain. **SubDNS** lets users claim subdomains under your shared root domains (like `m2hio.in`) with multi-zone Cloudflare DNS, automatic edge SSL, Dynamic DNS (`/api/nic/update`), signed webhooks, and strict per-account isolation.
 
 ```mermaid
 sequenceDiagram
-    actor U as You
-    participant D as SubDNS Dashboard
-    participant CF as Cloudflare API
-    participant H as Your Host (Vercel)
+    actor U as Developer
+    participant S as SubDNS (Dashboard / CLI / SDK)
+    participant CF as Cloudflare Multi-Zone API
+    participant H as Host (Vercel / Railway / Fly.io)
 
-    U->>D: Claim "pvchat", pick root domain
-    D->>CF: Create DNS record in zone
-    CF-->>D: Record created
-    D-->>U: pvchat.m2hio.in is yours
-    U->>H: Add subdomain URL to settings
-    Note over U,H: Live in minutes
+    U->>S: Claim "myapp" on m2hio.in
+    S->>CF: Provision DNS record in target zone
+    CF-->>S: Record active + proxy/SSL ready
+    S-->>U: myapp.m2hio.in live
+    U->>H: Attach custom hostname myapp.m2hio.in
 ```
 
-**Key insight:** SubDNS handles the DNS. You register the URL on your hosting provider.
-
 ---
 
-## Features
+## 30-Second Quick Start
 
-### 🆓 Free Subdomains
-Claim up to 10 subdomains across multiple root domains at zero cost. No credit card required.
-
-### 🌐 Cloudflare Powered
-DNS records are created via Cloudflare API across multiple zones — automatic SSL, DDoS protection, and global CDN.
-
-### 🖥️ Web Dashboard
-Manage everything from a beautiful, dark-mode dashboard inspired by Vercel and Linear.
-
-### 🌐 Root Domain Selection
-Admins can add multiple root domains; users choose which one to use when creating a subdomain.
-
-### ⌨️ CLI Tool
-Manage subdomains from your terminal with `@subdns/cli`.
-
-### 🔌 REST API
-Programmatic access for CI/CD pipelines and automation.
-
-### 📋 DNS Record Types
-Full DNS support: A, AAAA, CNAME, TXT, MX, SRV, CAA records.
-
-### 🔒 SSL Automatic
-Every proxied subdomain gets automatic SSL certificates via Cloudflare.
-
-### 📊 Activity Logging
-Full audit trail of every action — who did what and when.
-
----
-
-## Quick Start
+### Via CLI (`@subdns/cli`)
 
 ```bash
-# Via web dashboard
-# 1. Go to https://subdns.m2hio.in
-# 2. Sign up and verify your email
-# 3. Click "New Subdomain"
-# 4. Pick a root domain (e.g. m2hio.in), and enter name + target
-# 5. Done! Add your-subdomain.<domain> to your hosting provider
-
-# Or via CLI
 npm install -g @subdns/cli
-subdns login YOUR_API_KEY
-subdns claim myapp --target myapp.vercel.app --domain m2hio.in
+subdns login --key subdns_your_api_key
+subdns create myapp --type CNAME --target myapp.vercel.app --domain m2hio.in
 ```
 
-📖 **Full tutorial:** [Getting Started Guide](docs/tutorials/getting-started.md)
+### Via TypeScript SDK (`@subdns/sdk`)
 
----
+```ts
+import { SubDNS } from "@subdns/sdk";
 
-## Supported Platforms
+const subdns = new SubDNS({ apiKey: process.env.SUBDNS_API_KEY! });
 
-| Platform | Instructions |
-|----------|-------------|
-| [Vercel](https://vercel.com) | Settings → Domains → Add your subdomain URL |
-| [Netlify](https://netlify.com) | Site Settings → Domain Management → Custom Domains |
-| [Railway](https://railway.app) | Settings → Custom Domains → Add your subdomain URL |
-| [GitHub Pages](https://pages.github.com) | Repo Settings → Pages → Custom domain |
-| [Cloudflare Pages](https://cloudflare.com) | Custom Domains → Set up custom domain |
-| [Fly.io](https://fly.io) | `flyctl certs create your-subdomain.<domain>` |
-| [Render](https://render.com) | Settings → Custom Domain → Add your subdomain URL |
-| [Koyeb](https://koyeb.com) | App Settings → Domains → Add Domain |
-| [Heroku](https://heroku.com) | `heroku domains:add your-subdomain.<domain>` |
+const { subdomain } = await subdns.subdomains.create({
+  name: "myapp",
+  domain: "m2hio.in",
+  type: "CNAME",
+  target: "myapp.vercel.app",
+  proxied: true,
+});
+```
 
-📖 **Full guide:** [Platform Guide](docs/tutorials/platform-guide.md)
-
----
-
-## CLI Usage
+### Via Dynamic DNS (`curl` / Routers)
 
 ```bash
-# Installation
-npm install -g @subdns/cli
-
-# Commands
-subdns login <api-key>        # Authenticate
-subdns claim <name> [options] # Claim a subdomain
-subdns list                   # List your subdomains
-subdns info <name>            # Show subdomain details
-subdns release <name>         # Delete a subdomain
-subdns dns add <name>         # Add a DNS record
-subdns dns rm <id>            # Remove a DNS record
-subdns logs                   # View activity logs
-subdns logout                 # Remove stored API key
+curl -u "user:YOUR_API_KEY" \
+  "https://subdns.m2hio.in/api/nic/update?hostname=home.m2hio.in&myip=203.0.113.10"
 ```
-
-📖 **Full guide:** [CLI Guide](docs/tutorials/cli-guide.md)
 
 ---
 
-## API
+## Core Capabilities
 
-```bash
-curl -X POST https://subdns.m2hio.in/api/subdomains \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "myapp", "target": "myapp.vercel.app"}'
-```
+- **Multi-Zone Cloudflare DNS**: Manage `A`, `AAAA`, `CNAME`, `TXT`, `MX`, `SRV`, `CAA`, and delegated `NS` records across multiple root domains, plus live DNS propagation checks.
+- **Developer Tooling**: Official CLI ([`@subdns/cli`](cli/README.md)), TypeScript SDK ([`packages/sdk`](packages/sdk/README.md)), Python SDK ([`packages/sdk-python`](packages/sdk-python/README.md)), Go SDK ([`packages/sdk-go`](packages/sdk-go/README.md)), and REST API (`/docs/api`).
+- **Dynamic DNS (DDNS)**: Both REST (`/api/ddns/update`) and standard `/api/nic/update` protocols for homelabs, NAS boxes, and routers.
+- **Webhooks & Uptime Monitors**: HMAC-SHA256 signed event webhooks and automated HTTP uptime checks with SSRF-pinned IP validation and redirect blocking.
+- **Abuse & Security Controls**: Heuristic + AI subdomain screening, NextAuth JWT + live account status validation, per-plan quota enforcement (Bronze `₹0` / Silver `₹49` / Gold `₹149`), and strict CSP/rate-limit middleware.
 
-📖 **API Reference:** Available at [subdns.m2hio.in/docs/api](https://subdns.m2hio.in/docs/api)
+---
+
+## Supported Hosting Targets
+
+| Platform | Configuration |
+|----------|---------------|
+| **Vercel / Netlify / Render** | Create `CNAME` → provider target, attach `your-app.<domain>` in host domain settings |
+| **GitHub Pages** | Create `CNAME` → `<user>.github.io` and set custom domain in repository Pages settings |
+| **Fly.io / Railway / VPS** | Point `A`/`AAAA` or `CNAME` records and issue TLS via host CLI or Cloudflare proxy |
+
+More examples in [Platform Guide](docs/tutorials/platform-guide.md) and [CLI Reference](docs/tutorials/cli-guide.md).
 
 ---
 
@@ -153,107 +103,63 @@ curl -X POST https://subdns.m2hio.in/api/subdomains \
 
 | Layer | Technology |
 |-------|-----------|
-| **Framework** | Next.js 16 (App Router) |
-| **UI** | React 19 + Tailwind CSS v4 |
-| **Auth** | next-auth (credentials, JWT) |
-| **Database** | PostgreSQL + Supabase |
-| **DNS** | Cloudflare API (multi-zone) |
-| **Cache** | Upstash Redis (with in-memory fallback) |
-| **CLI** | Commander.js + chalk |
-| **Deployment** | Docker, docker-compose |
-
----
-
-## Project Structure
-
-```
-subdns/
-├── cli/                 # CLI tool (@subdns/cli)
-│   └── src/             # TypeScript source
-├── docs/                # Documentation
-│   └── tutorials/       # Getting started, platform guides
-├── prisma/              # Database schema & migrations
-├── public/              # Static assets & card images
-├── src/
-│   ├── app/             # Next.js App Router
-│   │   ├── (static)/    # Landing page, features, pricing
-│   │   ├── admin/       # Admin panel
-│   │   ├── api/         # REST API routes
-│   │   ├── auth/        # Login & registration
-│   │   ├── dashboard/   # User dashboard
-│   │   └── docs/        # Documentation pages
-│   ├── components/      # React components
-│   │   ├── dashboard/   # Dashboard UI components
-│   │   ├── landing/     # Landing page components
-│   │   └── ui/          # Reusable UI primitives
-│   ├── lib/             # Core libraries
-│   └── types/           # TypeScript type definitions
-└── SubDNS/              # Obsidian vault (dev notes)
-```
+| **Framework** | Next.js 16 (App Router) + React 19 + TypeScript |
+| **Styling** | Tailwind CSS v4 |
+| **Auth** | NextAuth.js (Credentials, Google/GitHub OAuth, Phone OTP) + Scoped API Keys |
+| **Database** | PostgreSQL + Supabase (`data/migrations/` & `supabase/migrations/`) |
+| **DNS** | Cloudflare v4 Multi-Zone API |
+| **Rate Limit & Cache** | Upstash Redis (with automatic in-memory fallback for local dev) |
+| **Payments** | Cashfree PG (subscriptions & signed webhooks) |
 
 ---
 
 ## Local Development
 
 ```bash
-# Prerequisites: Node.js 20+, PostgreSQL 16+
+# Prerequisites: Node.js 20+, PostgreSQL 16+ (or Supabase project), Cloudflare account
 git clone https://github.com/prince-m2hgamerz/subdns.git
 cd subdns
 npm install
-cp .env.example .env.local   # Fill in your credentials
-npx prisma migrate dev
-npm run dev                  # http://localhost:3000
+cp .env.example .env.local
+# Apply SQL migrations in supabase/migrations/ and data/migrations/ (001-020)
+npm run dev
+```
+
+Verify everything locally:
+
+```bash
+npm run lint
+npm run typecheck
+npm run build
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full project layout and PR guidelines.
+
+---
+
+## Repository Layout
+
+```
+subdns/
+├── cli/                 # @subdns/cli
+├── packages/
+│   ├── sdk/             # @subdns/sdk (TypeScript)
+│   ├── sdk-python/      # Python SDK
+│   └── sdk-go/          # Go SDK
+├── data/migrations/     # PostgreSQL migrations (001-020)
+├── supabase/            # Supabase migrations & config
+├── docs/tutorials/      # Guides & tutorials
+├── scripts/             # E2E, billing, notification & security regression tests
+└── src/
+    ├── app/             # Pages & REST API route handlers
+    ├── components/      # UI, dashboard, docs & admin components
+    └── lib/             # Cloudflare, auth, billing, SSRF & limit helpers
 ```
 
 ---
 
-## Deploy to Vercel
+## Contributing & License
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fprince-m2hgamerz%2Fsubdns)
-
-1. Fork this repo and import it into [Vercel](https://vercel.com/new)
-2. Set a **PostgreSQL** database (Neon, Supabase, etc.) and add `DATABASE_URL` to your Vercel environment variables
-3. Add the remaining env vars (see `.env.example`)
-4. Deploy — Vercel detects Next.js automatically
-
----
-
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for details.
-
-- [Code of Conduct](CODE_OF_CONDUCT.md)
-- [Bug Reports](.github/ISSUE_TEMPLATE/bug_report.md)
-- [Feature Requests](.github/ISSUE_TEMPLATE/feature_request.md)
-- [Security Policy](SECURITY.md)
-
----
-
-## License
+Contributions, bug reports, and feature ideas are welcome — check [open issues](https://github.com/prince-m2hgamerz/subdns/issues) (including [`good first issue`](https://github.com/prince-m2hgamerz/subdns/labels/good%20first%20issue)) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 [MIT](LICENSE) © 2026 [m2hio](https://github.com/prince-m2hgamerz)
-
----
-
-## Show Your Support
-
-- ⭐ Star the repo
-- 🐛 [Report bugs](https://github.com/prince-m2hgamerz/subdns/issues)
-- 💡 [Suggest features](https://github.com/prince-m2hgamerz/subdns/issues)
-- 📢 Share with your developer friends
-
----
-
-## Sponsor & Support
-
-<div align="center">
-  <table>
-    <tr>
-      <td align="center">
-        <h3>Support This Project</h3>
-        <p>If you find <strong>subdns</strong> helpful, consider supporting ongoing development!</p>
-        <a href="https://paypal.me/m2hgamerz">
-          <img src="https://img.shields.io/badge/Sponsor%20via%20PayPal-paypal.me%2Fm2hgamerz-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Sponsor via PayPal" />
-        </a>
-      </td>
-    </tr>
-  </table>
-</div>

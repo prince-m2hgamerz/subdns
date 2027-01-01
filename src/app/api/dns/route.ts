@@ -5,6 +5,7 @@ import { logActivity } from "@/lib/activity";
 import { getUserId } from "@/lib/get-user-id";
 import { camelCaseKeys } from "@/lib/transform";
 import { getEffectiveUserPlan } from "@/lib/subscription";
+import { planLimitResponse } from "@/lib/limit-errors";
 import { notify } from "@/lib/notifications";
 
 export async function POST(req: NextRequest) {
@@ -41,22 +42,37 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Subdomain not found" }, { status: 404 });
   }
 
-  const effective = await getEffectiveUserPlan(userId);
+  const [{ data: rootDomain }, effective, { count: recordCount }] = await Promise.all([
+    supabase
+      .from("root_domains")
+      .select("zone_id")
+      .eq("domain", subdomain.domain)
+      .maybeSingle(),
+    getEffectiveUserPlan(userId),
+    supabase
+      .from("dns_records")
+      .select("*, subdomains!inner(user_id)", { count: "exact", head: true })
+      .eq("subdomains.user_id", userId),
+  ]);
   const plan = effective.plan;
-
-  const { count: recordCount } = await supabase
-    .from("dns_records")
-    .select("*, subdomains!inner(user_id)", { count: "exact", head: true })
-    .eq("subdomains.user_id", userId);
+  const zoneId = rootDomain?.zone_id || undefined;
 
   if ((recordCount ?? 0) >= plan.maxDnsRecords) {
-    return NextResponse.json({ error: `DNS record limit (${plan.maxDnsRecords}) reached. Upgrade your plan.` }, { status: 429 });
+    return planLimitResponse({
+      resource: "DNS Records",
+      item: "dns_record",
+      service: "DNS Management",
+      current: recordCount ?? plan.maxDnsRecords,
+      limit: plan.maxDnsRecords,
+      planName: plan.name,
+    });
   }
 
   const isDuplicate = await detectDuplicateRecords(
     type,
     name ?? subdomain.name,
-    content
+    content,
+    zoneId,
   );
 
   if (isDuplicate) {
@@ -71,7 +87,7 @@ export async function POST(req: NextRequest) {
       proxied,
       ttl,
       ...(priority !== undefined ? { priority } : {}),
-    });
+    }, zoneId);
 
     const { data: record } = await supabase
       .from("dns_records")

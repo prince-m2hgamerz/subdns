@@ -4,6 +4,7 @@ import { generateApiKey } from "@/lib/utils";
 import { logActivity } from "@/lib/activity";
 import { getUserId } from "@/lib/get-user-id";
 import { getEffectiveUserPlan } from "@/lib/subscription";
+import { planLimitResponse } from "@/lib/limit-errors";
 import { notify } from "@/lib/notifications";
 
 export async function GET(req: NextRequest) {
@@ -12,6 +13,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const effective = await getEffectiveUserPlan(userId);
   const { data: keys } = await supabase
     .from("api_keys")
     .select("id, name, key, scopes, description, expires_at, last_used, created_at")
@@ -29,7 +31,11 @@ export async function GET(req: NextRequest) {
     createdAt: k.created_at,
   }));
 
-  return NextResponse.json({ keys: mapped });
+  return NextResponse.json({
+    keys: mapped,
+    limit: effective.plan.maxApiKeys,
+    plan: effective.plan.name,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -52,7 +58,14 @@ export async function POST(req: NextRequest) {
     .eq("user_id", userId);
 
   if ((apiKeyCount ?? 0) >= plan.maxApiKeys) {
-    return NextResponse.json({ error: `API key limit (${plan.maxApiKeys}) reached. Upgrade your plan.` }, { status: 429 });
+    return planLimitResponse({
+      resource: "API Keys",
+      item: "api_key",
+      service: "Developer API Keys",
+      current: apiKeyCount ?? plan.maxApiKeys,
+      limit: plan.maxApiKeys,
+      planName: plan.name,
+    });
   }
 
   const key = `subdns_${generateApiKey()}`;

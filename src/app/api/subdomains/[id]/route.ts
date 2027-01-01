@@ -86,11 +86,11 @@ export async function PATCH(
       nameservers = nsResult.nameservers;
 
       if (subdomain.cloudflare_id) {
-        await deleteDnsRecord(subdomain.cloudflare_id);
+        await deleteDnsRecord(subdomain.cloudflare_id, zoneId);
       }
       for (const record of subdomain.dns_records || []) {
         if (record.cloudflare_id) {
-          await deleteDnsRecord(record.cloudflare_id as string);
+          await deleteDnsRecord(record.cloudflare_id as string, zoneId);
         }
       }
       await supabase.from("dns_records").delete().eq("subdomain_id", id);
@@ -118,7 +118,7 @@ export async function PATCH(
     } else if (switchingToStandard) {
       for (const record of subdomain.dns_records || []) {
         if (record.cloudflare_id) {
-          await deleteDnsRecord(record.cloudflare_id as string);
+          await deleteDnsRecord(record.cloudflare_id as string, zoneId);
         }
       }
       await supabase.from("dns_records").delete().eq("subdomain_id", id);
@@ -160,7 +160,7 @@ export async function PATCH(
         content: target ?? subdomain.target,
         proxied: proxied ?? subdomain.proxied,
         ttl: 1,
-      });
+      }, zoneId);
     }
 
     const updates: Record<string, unknown> = {};
@@ -225,14 +225,22 @@ export async function DELETE(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  const { data: rootDomain } = await supabase
+    .from("root_domains")
+    .select("zone_id")
+    .eq("domain", subdomain.domain)
+    .maybeSingle();
+
+  const zoneId = rootDomain?.zone_id || undefined;
+
   try {
     if (subdomain.cloudflare_id) {
-      await deleteDnsRecord(subdomain.cloudflare_id);
+      await deleteDnsRecord(subdomain.cloudflare_id, zoneId);
     }
 
     for (const record of subdomain.dns_records) {
       if (record.cloudflare_id) {
-        await deleteDnsRecord(record.cloudflare_id);
+        await deleteDnsRecord(record.cloudflare_id, zoneId);
       }
     }
 

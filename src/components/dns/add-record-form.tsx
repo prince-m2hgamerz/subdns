@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { toast } from "@/components/ui/use-toast";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -47,6 +48,8 @@ export function AddRecordForm({
   const [priority, setPriority] = useState("");
   const [proxied, setProxied] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [upgradeUrl, setUpgradeUrl] = useState<string | null>(null);
 
   const [srvService, setSrvService] = useState("");
   const [srvProtocol, setSrvProtocol] = useState("_tcp");
@@ -80,6 +83,8 @@ export function AddRecordForm({
     }
 
     setLoading(true);
+    setFormError("");
+    setUpgradeUrl(null);
     try {
       const res = await fetch("/api/dns", {
         method: "POST",
@@ -96,7 +101,10 @@ export function AddRecordForm({
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || `Failed to add record (${res.status})`);
+        const errMsg = data.error || `Failed to add record (${res.status})`;
+        setFormError(errMsg);
+        setUpgradeUrl(data.upgradeUrl || (res.status === 429 || res.status === 403 ? "/dashboard/upgrade" : null));
+        throw new Error(errMsg);
       }
       toast({ title: "Record added", variant: "success" });
       setContent("");
@@ -251,6 +259,17 @@ export function AddRecordForm({
               <div className="flex items-center gap-2">
                 <Checkbox id="add-proxied" checked={proxied} onCheckedChange={(v) => setProxied(v === true)} />
                 <Label htmlFor="add-proxied" className="cursor-pointer">Proxy through Cloudflare (orange cloud)</Label>
+              </div>
+            )}
+
+            {formError && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-danger-muted px-3.5 py-2.5 text-sm text-danger">
+                <span>{formError}</span>
+                {upgradeUrl && (
+                  <Link href={upgradeUrl} className="font-medium underline underline-offset-2">
+                    Upgrade Plan
+                  </Link>
+                )}
               </div>
             )}
 

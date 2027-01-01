@@ -45,6 +45,7 @@ export default function UptimePage() {
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [createError, setCreateError] = useState("");
+  const [upgradeUrl, setUpgradeUrl] = useState<string | null>(null);
 
   const [editingMonitor, setEditingMonitor] = useState<Monitor | null>(null);
   const [editForm, setEditForm] = useState({ label: "", url: "", checkInterval: 5, timeout: 30, isActive: true });
@@ -86,6 +87,7 @@ export default function UptimePage() {
 
   const handleCreate = async () => {
     setCreateError("");
+    setUpgradeUrl(null);
     if (!validate()) return;
     setCreating(true);
     const res = await fetch("/api/uptime", {
@@ -93,7 +95,7 @@ export default function UptimePage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(form),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     setCreating(false);
     if (data.success) {
       setShowForm(false);
@@ -102,6 +104,7 @@ export default function UptimePage() {
       fetchMonitors();
     } else {
       setCreateError(data.error || "Failed to create monitor");
+      setUpgradeUrl(data.upgradeUrl || (res.status === 429 || res.status === 403 ? "/dashboard/upgrade" : null));
     }
   };
 
@@ -249,7 +252,16 @@ export default function UptimePage() {
               />
             </div>
           </div>
-          {createError && <p className="text-sm text-danger">{createError}</p>}
+          {createError && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-danger-muted px-3.5 py-2.5 text-sm text-danger">
+              <span>{createError}</span>
+              {upgradeUrl && (
+                <Link href={upgradeUrl} className="font-medium underline underline-offset-2">
+                  Upgrade Plan
+                </Link>
+              )}
+            </div>
+          )}
           <div className="flex gap-2 pt-2">
             <Button size="sm" onClick={handleCreate} disabled={creating}>
               {creating ? "Creating..." : "Create Monitor"}

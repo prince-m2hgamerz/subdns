@@ -34,8 +34,10 @@ export default function NewSubdomainPage() {
 
   const [agreedRules, setAgreedRules] = useState(false);
   const [agreedEnforcement, setAgreedEnforcement] = useState(false);
+  const [acceptedAgreements, setAcceptedAgreements] = useState<Set<string>>(new Set());
 
   const [error, setError] = useState("");
+  const [upgradeUrl, setUpgradeUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [createdId, setCreatedId] = useState<string | null>(null);
 
@@ -46,6 +48,16 @@ export default function NewSubdomainPage() {
         if (data.domains?.length) {
           setAvailableDomains(data.domains);
           setDomain(data.defaultDomain ?? data.domains[0]);
+        }
+      })
+      .catch(() => {});
+
+    fetch("/api/user/agreements")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const list = (data?.agreements ?? []) as Array<{ agreement_type?: string }>;
+        if (list.length > 0) {
+          setAcceptedAgreements(new Set(list.map((a) => a.agreement_type).filter(Boolean) as string[]));
         }
       })
       .catch(() => {});
@@ -145,9 +157,11 @@ export default function NewSubdomainPage() {
   async function handleSubmit() {
     if (!agreedRules || !agreedEnforcement) {
       setError("You must agree to both rules before launching");
+      setUpgradeUrl(null);
       return;
     }
     setError("");
+    setUpgradeUrl(null);
     setLoading(true);
     try {
       const kycRes = await fetch("/api/user/kyc", {
@@ -161,13 +175,18 @@ export default function NewSubdomainPage() {
         setLoading(false);
         return;
       }
+      const nextAccepted = new Set(acceptedAgreements);
       for (const agreementType of ["aup", "terms_of_service"]) {
-        await fetch("/api/user/agreements", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ agreementType }),
-        }).catch(() => {});
+        if (!nextAccepted.has(agreementType)) {
+          const agRes = await fetch("/api/user/agreements", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ agreementType }),
+          }).catch(() => null);
+          if (agRes?.ok) nextAccepted.add(agreementType);
+        }
       }
+      setAcceptedAgreements(nextAccepted);
       const res = await fetch("/api/subdomains", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -184,6 +203,7 @@ export default function NewSubdomainPage() {
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         setError(data.error || `Failed to create subdomain (${res.status})`);
+        setUpgradeUrl(data.upgradeUrl || (res.status === 429 || res.status === 403 ? "/dashboard/upgrade" : null));
         setLoading(false);
         return;
       }
@@ -241,8 +261,13 @@ export default function NewSubdomainPage() {
       </div>
 
       {error && (
-        <div className="rounded-2xl bg-danger-muted px-4 py-3 text-sm text-danger">
-          {error}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-danger-muted px-4 py-3 text-sm text-danger">
+          <span>{error}</span>
+          {upgradeUrl && (
+            <Link href={upgradeUrl} className="font-medium underline underline-offset-2">
+              Upgrade Plan
+            </Link>
+          )}
         </div>
       )}
 

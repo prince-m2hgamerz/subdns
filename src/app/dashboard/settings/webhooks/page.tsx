@@ -55,6 +55,7 @@ export default function WebhookSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [upgradeUrl, setUpgradeUrl] = useState<string | null>(null);
   const [editingWebhook, setEditingWebhook] = useState<Webhook | null>(null);
   const [editUrl, setEditUrl] = useState("");
   const [editSecret, setEditSecret] = useState("");
@@ -95,6 +96,7 @@ export default function WebhookSettingsPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setUpgradeUrl(null);
     setSaving(true);
 
     try {
@@ -111,8 +113,9 @@ export default function WebhookSettingsPage() {
         setSecret("");
         setSelectedEvents(["subdomain.created", "dns.created"]);
       } else {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         setError(data.error || "Failed to create webhook");
+        setUpgradeUrl(data.upgradeUrl || (res.status === 429 || res.status === 403 ? "/dashboard/upgrade" : null));
       }
     } finally {
       setSaving(false);
@@ -333,8 +336,15 @@ export default function WebhookSettingsPage() {
                 </div>
               </div>
               {error && (
-                <div className="flex items-center gap-2 text-sm text-danger">
-                  <AlertCircle className="h-4 w-4" /> {error}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-danger-muted px-3.5 py-2.5 text-sm text-danger">
+                  <span className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0" /> {error}
+                  </span>
+                  {upgradeUrl && (
+                    <Link href={upgradeUrl} className="font-medium underline underline-offset-2">
+                      Upgrade Plan
+                    </Link>
+                  )}
                 </div>
               )}
               <div className="flex gap-2">

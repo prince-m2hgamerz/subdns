@@ -29,6 +29,15 @@ export async function PATCH(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  const subInfo = Array.isArray(record.subdomains)
+    ? (record.subdomains[0] as { name: string; domain: string } | undefined)
+    : (record.subdomains as { name: string; domain: string } | undefined);
+
+  const { data: rootDomain } = subInfo?.domain
+    ? await supabase.from("root_domains").select("zone_id").eq("domain", subInfo.domain).maybeSingle()
+    : { data: null };
+  const zoneId = rootDomain?.zone_id || undefined;
+
   try {
     if (record.cloudflare_id) {
       await updateDnsRecord(record.cloudflare_id, {
@@ -38,7 +47,7 @@ export async function PATCH(
         proxied: proxied ?? record.proxied,
         ttl: ttl ?? record.ttl ?? 1,
         ...(priority !== undefined ? { priority } : {}),
-      });
+      }, zoneId);
     }
 
     const { data: updated } = await supabase
@@ -61,9 +70,6 @@ export async function PATCH(
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
 
-    const subInfo = Array.isArray(record.subdomains)
-      ? (record.subdomains[0] as { name: string; domain: string } | undefined)
-      : (record.subdomains as { name: string; domain: string } | undefined);
     const subdomainName = subInfo ? `${subInfo.name}.${subInfo.domain}` : String(record.name);
 
     try {
@@ -105,16 +111,21 @@ export async function DELETE(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  const subInfo = Array.isArray(record.subdomains)
+    ? (record.subdomains[0] as { name: string; domain: string } | undefined)
+    : (record.subdomains as { name: string; domain: string } | undefined);
+
+  const { data: rootDomain } = subInfo?.domain
+    ? await supabase.from("root_domains").select("zone_id").eq("domain", subInfo.domain).maybeSingle()
+    : { data: null };
+  const zoneId = rootDomain?.zone_id || undefined;
+
   try {
     if (record.cloudflare_id) {
-      await deleteDnsRecord(record.cloudflare_id);
+      await deleteDnsRecord(record.cloudflare_id, zoneId);
     }
 
     await supabase.from("dns_records").delete().eq("id", id);
-
-    const subInfo = Array.isArray(record.subdomains)
-      ? (record.subdomains[0] as { name: string; domain: string } | undefined)
-      : (record.subdomains as { name: string; domain: string } | undefined);
     const subdomainName = subInfo ? `${subInfo.name}.${subInfo.domain}` : String(record.name);
 
     await logActivity({

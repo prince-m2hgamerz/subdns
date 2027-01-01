@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
 import { checkPlanFeature } from "@/lib/subscription";
+import { planLimitResponse } from "@/lib/limit-errors";
 import { getMonitors, createMonitor } from "@/lib/uptime";
 
 export async function GET(req: NextRequest) {
@@ -41,7 +42,18 @@ export async function POST(req: NextRequest) {
 
   const gate = await checkPlanFeature(userId, "uptime");
   if (!gate.ok) {
-    return NextResponse.json({ success: false, error: gate.error }, { status: 403 });
+    return NextResponse.json(
+      {
+        success: false,
+        error: gate.error,
+        code: gate.code,
+        resource: gate.resource,
+        item: gate.item,
+        service: gate.service,
+        upgradeUrl: gate.upgradeUrl,
+      },
+      { status: 403 },
+    );
   }
 
   const { count } = await supabase
@@ -50,13 +62,16 @@ export async function POST(req: NextRequest) {
     .eq("user_id", userId);
 
   if ((count ?? 0) >= gate.plan.maxUptimeMonitors) {
-    return NextResponse.json(
-      {
-        success: false,
-        error: `Uptime monitor limit (${gate.plan.maxUptimeMonitors}) reached on your ${gate.plan.name} plan.`,
-      },
-      { status: 429 },
-    );
+    const res = planLimitResponse({
+      resource: "Uptime Monitors",
+      item: "uptime_monitor",
+      service: "Uptime Monitoring",
+      current: count ?? gate.plan.maxUptimeMonitors,
+      limit: gate.plan.maxUptimeMonitors,
+      planName: gate.plan.name,
+    });
+    const body = await res.json();
+    return NextResponse.json({ success: false, ...body }, { status: 429 });
   }
 
   const { subdomainId, label, url, checkInterval, timeout } = await req.json();

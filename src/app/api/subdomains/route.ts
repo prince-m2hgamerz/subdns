@@ -7,6 +7,7 @@ import { getUserId } from "@/lib/get-user-id";
 import { camelCaseKeys } from "@/lib/transform";
 import { getEffectiveUserPlan } from "@/lib/subscription";
 import { planSupportsFeature } from "@/lib/plans";
+import { planLimitResponse } from "@/lib/limit-errors";
 import {
   scoreSubdomainName,
   checkAbuseVelocity,
@@ -109,7 +110,15 @@ export async function POST(req: NextRequest) {
 
   if (dnsMode === "DELEGATED" && !planSupportsFeature(plan, "delegated_ns")) {
     return NextResponse.json(
-      { error: `Delegated Nameservers (NS mode) is not included in your active ${plan.name} plan. Upgrade to Silver or higher.` },
+      {
+        error: `Delegated Nameservers (NS mode) is a Silver+ feature and is not available on your active ${plan.name} plan. Upgrade at /dashboard/upgrade.`,
+        code: "PLAN_FEATURE_UNAVAILABLE",
+        resource: "Delegated Nameservers (NS mode)",
+        item: "delegated_ns",
+        service: "Subdomain DNS Delegation",
+        plan: plan.name,
+        upgradeUrl: "/dashboard/upgrade",
+      },
       { status: 403 }
     );
   }
@@ -153,10 +162,14 @@ export async function POST(req: NextRequest) {
   const limit = plan.maxSubdomains;
 
   if ((userSubdomainCount ?? 0) >= limit) {
-    return NextResponse.json(
-      { error: `Subdomain limit (${limit}) reached. Upgrade your plan.` },
-      { status: 429 }
-    );
+    return planLimitResponse({
+      resource: "Subdomains",
+      item: "subdomain",
+      service: "Subdomain Manager",
+      current: userSubdomainCount ?? limit,
+      limit,
+      planName: plan.name,
+    });
   }
 
   const zoneId = rootDomain.zone_id || undefined;

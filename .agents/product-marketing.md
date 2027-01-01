@@ -17,9 +17,9 @@ SubDNS is a free subdomain management platform. Claim subdomains under `m2hio.in
 
 **Key Differentiators:**
 - **Free forever** — no credit card, no time limit, no tricks
-- **Developer-first** — CLI tool and REST API for programmatic control
+- **Developer-first** — CLI tool (`@subdns/cli`), TypeScript/Python/Go SDKs, and REST API + DDNS
 - **Zero setup** — Cloudflare edge, automatic SSL, DDoS protection included
-- **Multiple tiers** — Free → Pro ($9/mo) → Team ($29/mo) → Enterprise (custom)
+- **Multiple tiers** — Bronze (₹0) → Silver (₹49/mo) → Gold (₹149/mo)
 
 ---
 
@@ -34,23 +34,21 @@ SubDNS is a free subdomain management platform. Claim subdomains under `m2hio.in
 ### Secondary: Small Teams & Startups
 - Need subdomains for staging/preview environments (e.g., `staging.project.m2hio.in`)
 - Multiple devs needing quick, throwaway subdomains
-- Need activity logs, webhooks, and collaboration
+- Need activity logs, webhooks, uptime monitoring, and custom domains
 
-### Tertiary: Enterprise / Large Orgs
-- Need custom domain (white-label), SSO, dedicated infrastructure
-- Compliance requirements (SOC 2, GDPR)
-- Team workspaces with granular permissions
+### Tertiary: Self-Hosters & Homelabs
+- Dynamic DNS (`/api/ddns/update` and RFC `/api/nic/update`) for routers and cron jobs
+- Isolated Cloudflare-backed DNS management without sharing root zone tokens
 
 ---
 
 ## Pricing
 
 | Tier | Price | Subdomains | DNS Records | Key Features |
-|------|-------|------------|-------------|-------------|
-| Free | $0 | 5 | 50 | Cloudflare proxy, REST API |
-| Pro | $9/mo | 50 | 500 | CLI access, 30-day logs, webhooks, email support |
-| Team | $29/mo | 250 | 2,500 | Workspaces, 90-day logs, priority support |
-| Enterprise | Custom | Unlimited | Unlimited | SSO, white-label, dedicated infra, SLA |
+|------|-------|------------|-------------|--------------|
+| Bronze | ₹0 | 5 | 50 | Cloudflare proxy, 3 API keys, REST API, 7-day logs |
+| Silver | ₹49/mo | 25 | 250 | 10 API keys, Webhooks, Custom Domains (BYOD), Uptime Monitors, Delegated NS, PDF Ownership Certs |
+| Gold | ₹149/mo | 100 | 1,000 | 50 API keys, 25 webhooks, 20 custom domains, 50 uptime monitors, Priority Support, 365-day logs |
 
 ---
 

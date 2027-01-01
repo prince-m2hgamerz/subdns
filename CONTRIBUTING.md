@@ -73,9 +73,9 @@ This project and everyone participating in it is governed by our [Code of Conduc
 ### Prerequisites
 
 - **Node.js** 20+
-- **PostgreSQL** 16+
-- **Cloudflare** account (for DNS API)
-- **(Optional)** Redis for caching
+- **PostgreSQL** 16+ (or Supabase project)
+- **Cloudflare** account (API Email + Global API Key or API Token + Zone ID)
+- **(Optional)** Upstash Redis for shared rate limiting & caching (falls back to in-memory locally)
 
 ### Local Setup
 
@@ -91,18 +91,18 @@ This project and everyone participating in it is governed by our [Code of Conduc
    cp .env.example .env.local
    ```
 
-3. Update `.env.local` with your credentials:
+3. Fill in `.env.local` (minimum required to run locally):
    ```env
-   DATABASE_URL=postgresql://localhost:5432/subdns
+   SUPABASE_URL=https://your-project.supabase.co
+   SUPABASE_SERVICE_ROLE=your-service-role-key
+   NEXTAUTH_URL=http://localhost:3000
    NEXTAUTH_SECRET=your-secret
+   CLOUDFLARE_API_EMAIL=your-email
    CLOUDFLARE_API_KEY=your-key
    CLOUDFLARE_ZONE_ID=your-zone
    ```
 
-4. Run database migrations:
-   ```bash
-   npx prisma migrate dev
-   ```
+4. Apply the SQL migrations from `supabase/migrations/` and `data/migrations/` (`001`–`020`) to your PostgreSQL / Supabase database.
 
 5. Start the dev server:
    ```bash
@@ -111,13 +111,17 @@ This project and everyone participating in it is governed by our [Code of Conduc
 
 6. Visit [http://localhost:3000](http://localhost:3000)
 
-### CLI Development
+### CLI & SDK Development
 
 ```bash
+# CLI (@subdns/cli)
 cd cli
 npm install
 npm run build
 node dist/index.js --help
+
+# TypeScript SDK (@subdns/sdk)
+npm run build:sdk
 ```
 
 ## Project Structure
@@ -125,17 +129,19 @@ node dist/index.js --help
 ```
 subdns/
 ├── cli/              # CLI tool (@subdns/cli)
+├── packages/
+│   ├── sdk/          # TypeScript SDK (@subdns/sdk)
+│   ├── sdk-python/   # Python SDK
+│   └── sdk-go/       # Go SDK
+├── data/migrations/  # PostgreSQL SQL migrations (001-020)
+├── supabase/         # Supabase SQL migrations & functions
 ├── docs/             # Documentation & tutorials
-├── prisma/           # Database schema & migrations
 ├── public/           # Static assets
-├── src/
-│   ├── app/          # Next.js App Router pages & API
-│   ├── components/   # React components
-│   ├── lib/          # Core libraries
-│   └── types/        # TypeScript types
-├── SubDNS/           # Obsidian vault
-├── docker/           # Docker config
-└── data/             # App settings
+└── src/
+    ├── app/          # Next.js 16 App Router pages & REST API
+    ├── components/   # React components
+    ├── lib/          # Core libraries (Cloudflare, auth, limits, billing)
+    └── types/        # TypeScript types
 ```
 
 ## Questions?

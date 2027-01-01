@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
     .maybeSingle();
 
   if (existing) {
-    return NextResponse.json({ error: "Agreement already accepted" }, { status: 409 });
+    return NextResponse.json({ agreement: existing, alreadyAccepted: true }, { status: 200 });
   }
 
   const { data: agreement } = await supabase
