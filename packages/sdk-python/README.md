@@ -42,3 +42,11 @@ print("Provisioned:", sub["id"], record["id"])
 ```python
 is_valid = verify_webhook_signature(raw_body, request.headers["X-SubDNS-Signature-256"], webhook_secret)
 ```
+
+## Starter example
+
+`examples/quickstart.py` claims a subdomain, creates and updates a TXT record, and handles rate-limit, permission, and API errors without putting credentials in source:
+
+```bash
+SUBDNS_API_KEY=... python examples/quickstart.py
+```

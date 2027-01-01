@@ -37,3 +37,11 @@ func main() {
 	fmt.Println("Created:", sub.ID)
 }
 ```
+
+## Starter example
+
+`examples/quickstart/main.go` claims a subdomain, creates and updates a TXT record, and handles rate-limit, permission, and API errors without putting credentials in source:
+
+```bash
+SUBDNS_API_KEY=... go run ./examples/quickstart
+```

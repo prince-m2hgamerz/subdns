@@ -161,6 +161,15 @@ type CreateDNSRecordRequest struct {
 	Proxied     bool   `json:"proxied"`
 }
 
+type UpdateDNSRecordRequest struct {
+	Type     string `json:"type,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Content  string `json:"content,omitempty"`
+	TTL      *int   `json:"ttl,omitempty"`
+	Priority *int   `json:"priority,omitempty"`
+	Proxied  *bool  `json:"proxied,omitempty"`
+}
+
 type DomainsResponse struct {
 	Domains       []string `json:"domains"`
 	DefaultDomain *string  `json:"defaultDomain"`
@@ -307,6 +316,16 @@ func (c *Client) CreateDNSRecord(ctx context.Context, req CreateDNSRecordRequest
 
 func (c *Client) DeleteDNSRecord(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/api/dns/"+url.PathEscape(id), nil, nil)
+}
+
+func (c *Client) UpdateDNSRecord(ctx context.Context, id string, req UpdateDNSRecordRequest) (*DNSRecord, error) {
+	var res struct {
+		Record DNSRecord `json:"record"`
+	}
+	if err := c.do(ctx, http.MethodPatch, "/api/dns/"+url.PathEscape(id), req, &res); err != nil {
+		return nil, err
+	}
+	return &res.Record, nil
 }
 
 func (c *Client) ListWebhooks(ctx context.Context) ([]Webhook, error) {
