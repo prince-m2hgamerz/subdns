@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { Copy, Check, Trash2, Plus, Pencil, Key } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -43,15 +44,25 @@ export default function ApiKeysPage() {
   const [editDescription, setEditDescription] = useState("");
   const [editScopes, setEditScopes] = useState<string[]>([]);
   const [copiedIndex, setCopiedIndex] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [upgradeUrl, setUpgradeUrl] = useState<string | null>(null);
+  const [keyLimit, setKeyLimit] = useState<number | null>(null);
+  const [planName, setPlanName] = useState<string | null>(null);
 
   const fetchKeys = useCallback(async () => {
     try {
       const res = await fetch("/api/api-keys");
-      if (!res.ok) throw new Error("Failed");
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || `Failed to load Developer API Keys (${res.status})`);
+        setUpgradeUrl(data.upgradeUrl ?? null);
+        return;
+      }
       setKeys(data.keys ?? []);
+      if (typeof data.limit === "number") setKeyLimit(data.limit);
+      if (typeof data.plan === "string") setPlanName(data.plan);
     } catch {
-      // ignore
+      setError("Failed to load Developer API Keys.");
     } finally {
       setLoading(false);
     }
@@ -60,11 +71,21 @@ export default function ApiKeysPage() {
   useEffect(() => {
     let active = true;
     fetch("/api/api-keys")
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed"))))
-      .then((data) => {
-        if (active) setKeys(data.keys ?? []);
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!active) return;
+        if (!res.ok) {
+          setError(data.error || `Failed to load Developer API Keys (${res.status})`);
+          setUpgradeUrl(data.upgradeUrl ?? null);
+          return;
+        }
+        setKeys(data.keys ?? []);
+        if (typeof data.limit === "number") setKeyLimit(data.limit);
+        if (typeof data.plan === "string") setPlanName(data.plan);
       })
-      .catch(() => {})
+      .catch(() => {
+        if (active) setError("Failed to load Developer API Keys.");
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -76,6 +97,8 @@ export default function ApiKeysPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!keyName) return;
+    setError("");
+    setUpgradeUrl(null);
 
     try {
       const body: Record<string, unknown> = { name: keyName };
@@ -89,9 +112,13 @@ export default function ApiKeysPage() {
         body: JSON.stringify(body),
       });
 
-      if (!res.ok) throw new Error("Failed");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || `Failed to create API key (${res.status})`);
+        setUpgradeUrl(data.upgradeUrl || (res.status === 429 || res.status === 403 ? "/dashboard/upgrade" : null));
+        return;
+      }
 
-      const data = await res.json();
       setNewKey(data.key);
       setKeyName("");
       setKeyDescription("");
@@ -100,30 +127,42 @@ export default function ApiKeysPage() {
       setShowCreate(false);
       void fetchKeys();
     } catch {
-      // ignore
+      setError("Failed to create API key.");
     }
   };
 
   const handleUpdate = async (id: string) => {
+    setError("");
     try {
-      await fetch(`/api/api-keys/${id}`, {
+      const res = await fetch(`/api/api-keys/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: editName, description: editDescription, scopes: editScopes }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || `Failed to update API key (${res.status})`);
+        return;
+      }
       setEditingKey(null);
       void fetchKeys();
     } catch {
-      // ignore
+      setError("Failed to update API key.");
     }
   };
 
   const handleDelete = async (id: string) => {
+    setError("");
     try {
-      await fetch(`/api/api-keys/${id}`, { method: "DELETE" });
+      const res = await fetch(`/api/api-keys/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || `Failed to delete API key (${res.status})`);
+        return;
+      }
       void fetchKeys();
     } catch {
-      // ignore
+      setError("Failed to delete API key.");
     }
   };
 
@@ -153,7 +192,10 @@ export default function ApiKeysPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-medium tracking-tight text-foreground">API Keys</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Manage keys for programmatic access</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Manage keys for programmatic access
+            {keyLimit !== null && ` (${keys.length}/${keyLimit} used${planName ? ` on ${planName}` : ""})`}
+          </p>
         </div>
         <Button
           variant="primary"
@@ -163,6 +205,17 @@ export default function ApiKeysPage() {
           <Plus className="h-4 w-4" /> Create Key
         </Button>
       </div>
+
+      {error && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-danger-muted px-4 py-3 text-sm text-danger">
+          <span>{error}</span>
+          {upgradeUrl && (
+            <Link href={upgradeUrl} className={buttonVariants({ variant: "primary", size: "sm" })}>
+              Upgrade Plan
+            </Link>
+          )}
+        </div>
+      )}
 
       {showCreate && (
         <Card>

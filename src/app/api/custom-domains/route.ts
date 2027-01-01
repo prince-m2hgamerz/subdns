@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
 import { checkPlanFeature } from "@/lib/subscription";
+import { planLimitResponse } from "@/lib/limit-errors";
 import { getCustomDomains, addCustomDomain } from "@/lib/custom-domains";
 
 export async function GET(req: NextRequest) {
@@ -52,7 +53,17 @@ export async function POST(req: NextRequest) {
 
   const gate = await checkPlanFeature(userId, "custom_domains");
   if (!gate.ok) {
-    return NextResponse.json({ error: gate.error }, { status: 403 });
+    return NextResponse.json(
+      {
+        error: gate.error,
+        code: gate.code,
+        resource: gate.resource,
+        item: gate.item,
+        service: gate.service,
+        upgradeUrl: gate.upgradeUrl,
+      },
+      { status: 403 },
+    );
   }
 
   const { count } = await supabase
@@ -61,10 +72,14 @@ export async function POST(req: NextRequest) {
     .eq("user_id", userId);
 
   if ((count ?? 0) >= gate.plan.maxCustomDomains) {
-    return NextResponse.json(
-      { error: `Custom domain limit (${gate.plan.maxCustomDomains}) reached on your ${gate.plan.name} plan.` },
-      { status: 429 },
-    );
+    return planLimitResponse({
+      resource: "Custom Domains (BYOD)",
+      item: "custom_domain",
+      service: "Custom Domains",
+      current: count ?? gate.plan.maxCustomDomains,
+      limit: gate.plan.maxCustomDomains,
+      planName: gate.plan.name,
+    });
   }
 
   const { domain, subdomainId } = await req.json();

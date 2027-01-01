@@ -118,7 +118,17 @@ const FEATURE_LABELS: Record<PlanFeature, { label: string; minPlan: string }> = 
 export async function checkPlanFeature(
   userId: string,
   feature: PlanFeature,
-): Promise<{ ok: boolean; error?: string; plan: Plan; status: number }> {
+): Promise<{
+  ok: boolean;
+  error?: string;
+  code?: string;
+  resource?: string;
+  item?: string;
+  service?: string;
+  upgradeUrl?: string;
+  plan: Plan;
+  status: number;
+}> {
   const effective = await getEffectiveUserPlan(userId);
   if (planSupportsFeature(effective.plan, feature)) {
     return { ok: true, plan: effective.plan, status: 200 };
@@ -129,6 +139,11 @@ export async function checkPlanFeature(
     ok: false,
     plan: effective.plan,
     status: 403,
-    error: `${meta.label} is not included in your active ${effective.plan.name} plan. Upgrade to ${meta.minPlan} or higher.`,
+    code: "PLAN_FEATURE_UNAVAILABLE",
+    resource: meta.label,
+    item: feature,
+    service: meta.label,
+    upgradeUrl: "/dashboard/upgrade",
+    error: `${meta.label} (${meta.minPlan}+ feature) is not available on your active ${effective.plan.name} plan (limit: 0). Upgrade to ${meta.minPlan} or higher at /dashboard/upgrade.`,
   };
 }

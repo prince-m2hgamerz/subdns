@@ -119,6 +119,18 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Content-Security-Policy": CSP_DIRECTIVES.join("; "),
 };
 
+function resolveApiServiceName(path: string): { service: string; item: string } {
+  if (path.startsWith("/api/api-keys")) return { service: "Developer API Keys", item: "api_key_requests" };
+  if (path.startsWith("/api/subdomains")) return { service: "Subdomain Manager", item: "subdomain_requests" };
+  if (path.startsWith("/api/dns")) return { service: "DNS Management", item: "dns_requests" };
+  if (path.startsWith("/api/webhooks")) return { service: "Webhook Notifications", item: "webhook_requests" };
+  if (path.startsWith("/api/uptime")) return { service: "Uptime Monitoring", item: "uptime_requests" };
+  if (path.startsWith("/api/custom-domains")) return { service: "Custom Domains", item: "custom_domain_requests" };
+  if (path.startsWith("/api/auth/")) return { service: "Authentication", item: "auth_requests" };
+  if (path.startsWith("/api/agent/")) return { service: "AI Assistant", item: "agent_requests" };
+  return { service: "SubDNS API", item: path };
+}
+
 export async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
 
@@ -137,20 +149,32 @@ export async function proxy(req: NextRequest) {
 
   if (path.startsWith("/api/")) {
     const ip = getTrustedClientIp(req.headers);
-    const isAuthWrite =
-      path.startsWith("/api/auth/") && STATE_CHANGING_METHODS.has(req.method);
+    const isWrite = STATE_CHANGING_METHODS.has(req.method);
+    const isAuthWrite = path.startsWith("/api/auth/") && isWrite;
     const isWebhookOrCron =
       path === "/api/payment/webhook" || path.startsWith("/api/cron/");
 
     if (!isWebhookOrCron) {
-      const limit = isAuthWrite ? 20 : 60;
-      const scope = isAuthWrite ? "proxy-auth" : "proxy-api";
+      const limit = isAuthWrite ? 20 : isWrite ? 60 : 180;
+      const scope = isAuthWrite ? "proxy-auth" : isWrite ? "proxy-api-write" : "proxy-api-read";
       const rl = await applyRateLimit(req, scope, limit, 60, ip);
       if (!rl.allowed) {
-        return new NextResponse(JSON.stringify({ error: "Too Many Requests" }), {
-          status: 429,
-          headers: { "Content-Type": "application/json", ...rl.headers },
-        });
+        const meta = resolveApiServiceName(path);
+        const retryAfter = rl.headers["Retry-After"] || "60";
+        return new NextResponse(
+          JSON.stringify({
+            error: `Rate limit reached on ${meta.service} (${path}): limit ${limit} requests/minute exceeded. Wait ~${retryAfter}s before retrying.`,
+            code: "RATE_LIMIT_REACHED",
+            service: meta.service,
+            item: meta.item,
+            limit,
+            retryAfterSeconds: Number(retryAfter),
+          }),
+          {
+            status: 429,
+            headers: { "Content-Type": "application/json", ...rl.headers },
+          },
+        );
       }
     }
   }

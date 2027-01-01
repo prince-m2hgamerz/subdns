@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getUserId } from "@/lib/get-user-id";
 import { checkPlanFeature, getEffectiveUserPlan } from "@/lib/subscription";
+import { planLimitResponse } from "@/lib/limit-errors";
 import { assertSafePublicTarget } from "@/lib/url-safety";
 
 export async function GET(req: NextRequest) {
@@ -34,7 +35,17 @@ export async function POST(req: NextRequest) {
 
   const gate = await checkPlanFeature(userId, "webhooks");
   if (!gate.ok) {
-    return NextResponse.json({ error: gate.error }, { status: 403 });
+    return NextResponse.json(
+      {
+        error: gate.error,
+        code: gate.code,
+        resource: gate.resource,
+        item: gate.item,
+        service: gate.service,
+        upgradeUrl: gate.upgradeUrl,
+      },
+      { status: 403 },
+    );
   }
 
   const { url, events, secret, max_retries } = await req.json();
@@ -59,10 +70,14 @@ export async function POST(req: NextRequest) {
     .eq("user_id", userId);
 
   if (count !== null && count >= limit) {
-    return NextResponse.json(
-      { error: `You have reached the maximum of ${limit} webhooks on your ${gate.plan.name} plan.` },
-      { status: 429 },
-    );
+    return planLimitResponse({
+      resource: "Webhooks",
+      item: "webhook",
+      service: "Webhook Notifications",
+      current: count,
+      limit,
+      planName: gate.plan.name,
+    });
   }
 
   const { data, error } = await supabase

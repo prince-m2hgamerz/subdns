@@ -12,21 +12,31 @@ async function cfFetch<T>(
   options: RequestInit = {},
   zoneId?: string
 ): Promise<CfResponse<T>> {
-  const zone = zoneId || process.env.CLOUDFLARE_ZONE_ID;
-  const email = process.env.CLOUDFLARE_API_EMAIL;
-  const key = process.env.CLOUDFLARE_API_KEY;
+  const zone = (zoneId || process.env.CLOUDFLARE_ZONE_ID || "").trim();
+  const token = (process.env.CLOUDFLARE_API_TOKEN || "").trim();
+  const email = (process.env.CLOUDFLARE_API_EMAIL || "").trim();
+  const key = (process.env.CLOUDFLARE_API_KEY || "").trim();
 
-  if (!email || !key || !zone) {
+  const useBearer = Boolean(token);
+  const useGlobalKey = Boolean(email && key);
+
+  if (!useBearer && !useGlobalKey) {
     throw new Error("Cloudflare credentials not configured");
   }
+  if (!path.startsWith("/") && !zone) {
+    throw new Error("Cloudflare zone ID not configured");
+  }
 
-  const url = `${CF_API}${path.startsWith("/") ? "" : "/zones/"}${zone}${path.startsWith("/") ? path : `/${path}`}`;
+  const url = `${CF_API}${path.startsWith("/") ? "" : `/zones/${zone}/`}${path.startsWith("/") ? path.slice(0) : path}`;
+
+  const authHeaders: Record<string, string> = useBearer
+    ? { Authorization: `Bearer ${token}` }
+    : { "X-Auth-Email": email, "X-Auth-Key": key };
 
   const res = await fetch(url, {
     ...options,
     headers: {
-      "X-Auth-Email": email,
-      "X-Auth-Key": key,
+      ...authHeaders,
       "Content-Type": "application/json",
       ...options.headers,
     },
@@ -48,6 +58,20 @@ async function cfFetch<T>(
   }
 
   return data;
+}
+
+export async function findZoneIdByDomain(domain: string): Promise<string | null> {
+  const clean = domain.trim().toLowerCase();
+  if (!clean) return null;
+  try {
+    const res = await cfFetch<Array<{ id: string; name: string; status: string }>>(
+      `/zones?name=${encodeURIComponent(clean)}`
+    );
+    const active = res.result?.find((z) => z.name.toLowerCase() === clean);
+    return active?.id ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export interface DnsRecord {

@@ -11,6 +11,7 @@
     "build:sdk": "npm -w @subdns/sdk run build",
     "start": "next start",
     "lint": "eslint",
+    "typecheck": "tsc --noEmit",
     "postinstall": "echo 'done'"
   },
   "dependencies": {

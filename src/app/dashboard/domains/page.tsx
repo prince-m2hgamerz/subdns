@@ -40,6 +40,8 @@ export default function CustomDomainsPage() {
   const [subdomains, setSubdomains] = useState<SubdomainOption[]>([]);
   const [showAddForm, setShowAddForm] = useState(false);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [upgradeUrl, setUpgradeUrl] = useState<string | null>(null);
 
   const fetchDomains = useCallback(async () => {
     try {
@@ -92,6 +94,8 @@ export default function CustomDomainsPage() {
 
   async function handleAdd() {
     if (!newDomain.trim()) return;
+    setError("");
+    setUpgradeUrl(null);
     setAdding(true);
     try {
       const res = await fetch("/api/custom-domains", {
@@ -109,7 +113,8 @@ export default function CustomDomainsPage() {
         await fetchDomains();
       } else {
         const data = await res.json().catch(() => ({}));
-        alert(data.error || `Failed to add domain (${res.status})`);
+        setError(data.error || `Failed to add custom domain (${res.status})`);
+        setUpgradeUrl(data.upgradeUrl || (res.status === 429 || res.status === 403 ? "/dashboard/upgrade" : null));
       }
     } finally {
       setAdding(false);
@@ -117,6 +122,7 @@ export default function CustomDomainsPage() {
   }
 
   async function handleVerify(id: string) {
+    setError("");
     setVerifyingId(id);
     try {
       const res = await fetch(`/api/custom-domains/${id}/verify`, {
@@ -124,7 +130,7 @@ export default function CustomDomainsPage() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        alert(data.error || `Verification failed (${res.status})`);
+        setError(data.error || `Verification failed (${res.status})`);
       }
       await fetchDomains();
     } finally {
@@ -198,6 +204,17 @@ export default function CustomDomainsPage() {
             </Link>
           </CardContent>
         </Card>
+      )}
+
+      {error && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-danger-muted px-4 py-3 text-sm text-danger">
+          <span>{error}</span>
+          {upgradeUrl && (
+            <Link href={upgradeUrl} className={buttonVariants({ variant: "primary", size: "sm" })}>
+              Upgrade Plan
+            </Link>
+          )}
+        </div>
       )}
 
       {showAddForm && (
