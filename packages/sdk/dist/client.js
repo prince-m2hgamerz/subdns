@@ -276,7 +276,11 @@ export class SubdnsClient {
     }
     async createApiKey(params) {
         const res = await this.request("POST", "/api/api-keys", params);
-        return (res.apiKey ?? res.key ?? res);
+        if (res.apiKey)
+            return res.apiKey;
+        if (res.key && typeof res.key === "object")
+            return res.key;
+        return res;
     }
     async updateApiKey(id, params) {
         return this.request("PUT", `/api/api-keys/${encodeURIComponent(id)}`, params);

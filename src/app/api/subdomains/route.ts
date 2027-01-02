@@ -29,6 +29,7 @@ export async function GET(req: NextRequest) {
   const readPerm = await authorizeTokenScope(auth.context, {
     resource: "subdomains",
     operation: "READ",
+    collectionList: true,
   }, req);
   if (!readPerm.allowed) {
     return NextResponse.json({ error: readPerm.error }, { status: readPerm.status });

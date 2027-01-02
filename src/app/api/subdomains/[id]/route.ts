@@ -276,13 +276,24 @@ export async function DELETE(
   }
 
   try {
+    const cfIdsToDelete = new Set<string>();
     if (subdomain.cloudflare_id) {
-      await deleteDnsRecord(subdomain.cloudflare_id, zoneId);
+      cfIdsToDelete.add(subdomain.cloudflare_id);
+    }
+    for (const record of subdomain.dns_records || []) {
+      if (record.cloudflare_id) {
+        cfIdsToDelete.add(record.cloudflare_id);
+      }
     }
 
-    for (const record of subdomain.dns_records) {
-      if (record.cloudflare_id) {
-        await deleteDnsRecord(record.cloudflare_id, zoneId);
+    for (const cfId of cfIdsToDelete) {
+      try {
+        await deleteDnsRecord(cfId, zoneId);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/record does not exist|not found/i.test(msg)) {
+          throw err;
+        }
       }
     }
 

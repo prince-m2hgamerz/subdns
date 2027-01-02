@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
 
   const scope = await authorizeTokenScope(
     auth.context,
-    { resource: "certificates", operation: "READ" },
+    { resource: "certificates", operation: "READ", collectionList: true },
     req,
   );
   if (!scope.allowed) {

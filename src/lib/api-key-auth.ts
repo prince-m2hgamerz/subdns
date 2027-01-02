@@ -258,6 +258,7 @@ function legacyScopeAllows(
 export interface ScopeCheckRequest {
   resource: TokenResourceKind;
   operation: DnsOperation;
+  collectionList?: boolean;
   zoneId?: string | null;
   domain?: string | null;
   hostname?: string | null;
@@ -308,8 +309,12 @@ export async function authorizeTokenScope(
     return deny(`Operation "${check.operation}" is not permitted for this API key`);
   }
 
+  const isCollectionRead =
+    (check.collectionList === true && check.operation === "READ") ||
+    check.resource === "webhooks";
+
   // 3. Zone restriction
-  if (policy.allowedZones?.length) {
+  if (!isCollectionRead && policy.allowedZones?.length) {
     const targetZone = check.zoneId?.trim();
     if (!targetZone || !policy.allowedZones.includes(targetZone)) {
       return deny(`Zone "${targetZone || "unknown"}" is not allowed for this API key`);
@@ -318,7 +323,7 @@ export async function authorizeTokenScope(
 
   // 4. Root domain restriction
   const normalizedDomain = check.domain ? normalizeDnsName(check.domain) : "";
-  if (policy.allowedDomains?.length) {
+  if (!isCollectionRead && policy.allowedDomains?.length) {
     if (!normalizedDomain || !policy.allowedDomains.includes(normalizedDomain)) {
       return deny(`Domain "${normalizedDomain || "unknown"}" is not allowed for this API key`);
     }

@@ -195,7 +195,11 @@ class _ApiKeysResource:
         if expires_at is not None:
             payload["expiresAt"] = expires_at
         res = self._client._request("POST", "/api/api-keys", body=payload)
-        return dict(res.get("apiKey") or res.get("key") or res)
+        if isinstance(res.get("apiKey"), dict):
+            return dict(res["apiKey"])
+        if isinstance(res.get("key"), dict):
+            return dict(res["key"])
+        return dict(res)
 
     def delete(self, key_id: str) -> None:
         self._client._request(

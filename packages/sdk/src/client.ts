@@ -532,12 +532,14 @@ export class SubdnsClient {
   }
 
   async createApiKey(params: CreateApiKeyParams): Promise<ApiKey> {
-    const res = await this.request<{ apiKey?: ApiKey; key?: ApiKey }>(
+    const res = await this.request<{ apiKey?: ApiKey; key?: ApiKey | string }>(
       "POST",
       "/api/api-keys",
       params,
     );
-    return (res.apiKey ?? res.key ?? (res as unknown as ApiKey));
+    if (res.apiKey) return res.apiKey;
+    if (res.key && typeof res.key === "object") return res.key;
+    return res as unknown as ApiKey;
   }
 
   async updateApiKey(id: string, params: UpdateApiKeyParams): Promise<{ success: boolean }> {
