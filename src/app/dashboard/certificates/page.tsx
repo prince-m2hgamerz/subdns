@@ -59,7 +59,17 @@ interface SubdomainOption {
   id: string;
   name: string;
   domain: string;
-  full_domain: string;
+  fullDomain?: string;
+  full_domain?: string;
+  status?: string;
+}
+
+function getSubdomainFqdn(sub: SubdomainOption): string {
+  return (
+    sub.fullDomain ||
+    sub.full_domain ||
+    (sub.name && sub.domain ? `${sub.name}.${sub.domain}` : sub.name || "")
+  );
 }
 
 const STATUS_VARIANT: Record<
@@ -165,10 +175,14 @@ export default function CertificatesPage() {
   }, []);
 
   const handleSelectSubdomain = (subId: string) => {
+    const prevSub = subdomains.find((s) => s.id === selectedSubdomainId);
+    const prevFqdn = prevSub ? getSubdomainFqdn(prevSub) : "";
     setSelectedSubdomainId(subId);
     const sub = subdomains.find((s) => s.id === subId);
-    if (sub && !commonName) {
-      setCommonName(sub.full_domain);
+    if (sub && (!commonName || commonName === prevFqdn)) {
+      setCommonName(getSubdomainFqdn(sub));
+    } else if (!subId && commonName === prevFqdn) {
+      setCommonName("");
     }
   };
 
@@ -207,6 +221,7 @@ export default function CertificatesPage() {
         `ACME DNS-01 order started for ${data.certificate?.commonName}. _acme-challenge TXT record provisioned — click "Verify & Issue" once propagated.`,
       );
       setShowCreate(false);
+      setSelectedSubdomainId("");
       setCommonName("");
       setSanDomainsText("");
       await loadData();
@@ -399,12 +414,24 @@ export default function CertificatesPage() {
                   onChange={(e) => handleSelectSubdomain(e.target.value)}
                   className="flex h-10 w-full rounded-xl border border-border-strong bg-input px-3.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <option value="">Select a subdomain (optional if entering FQDN)</option>
-                  {subdomains.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.full_domain}
-                    </option>
-                  ))}
+                  <option value="" className="bg-input text-foreground">
+                    Select a subdomain (optional if entering FQDN)
+                  </option>
+                  {subdomains.map((s) => {
+                    const fqdn = getSubdomainFqdn(s);
+                    const suspended = s.status === "SUSPENDED";
+                    return (
+                      <option
+                        key={s.id}
+                        value={s.id}
+                        disabled={suspended}
+                        className="bg-input text-foreground"
+                      >
+                        {fqdn}
+                        {suspended ? " (Suspended)" : ""}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               <div className="space-y-2">
