@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { supabase } from "@/lib/supabase";
 import { getSettings } from "@/lib/settings-store";
 import { applyRateLimit } from "@/lib/rate-limit";
+import { isDisposableEmail } from "@/lib/disposable-email";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -31,6 +32,17 @@ export async function POST(req: Request) {
     if (!email || !EMAIL_REGEX.test(email)) {
       return NextResponse.json(
         { success: false, error: "Valid email address is required" },
+        { status: 400 },
+      );
+    }
+
+    if (isDisposableEmail(email)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Disposable or temporary email addresses are not permitted. Please register with a permanent email address.",
+        },
         { status: 400 },
       );
     }

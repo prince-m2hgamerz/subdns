@@ -34,6 +34,10 @@ function createTsLoader(mocks = {}) {
 
     if (!candidate) return { external: require(request) };
 
+    const relFromSrc = path.relative(path.join(ROOT, "src"), candidate).replace(/\\/g, "/");
+    const aliasKey = `@/${relFromSrc}`;
+    if (mocks[aliasKey]) return { mock: mocks[aliasKey] };
+
     for (const ext of ["", ".ts", ".tsx", ".js"]) {
       const p = candidate + ext;
       if (fs.existsSync(p) && fs.statSync(p).isFile()) return { file: p };
@@ -352,6 +356,9 @@ async function runTests() {
     },
     "@/lib/notifications": {
       notify: async () => {},
+    },
+    "@/lib/settings-store": {
+      getSettings: async () => ({ registrationOpen: "true" }),
     },
     "@/lib/activity": {
       logActivity: async (entry) => {
@@ -749,6 +756,22 @@ async function runTests() {
   });
 
   await test("Admin abuse reject & takedown suspends subdomain and removes Cloudflare records", async () => {
+    // User with pending high-risk abuse flag cannot enable Cloudflare orange-cloud proxy
+    const proxiedBlocked = await dnsRoute.POST(
+      new Request("http://localhost/api/dns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${fullUserKey}` },
+        body: JSON.stringify({
+          subdomainId: "sub-app",
+          type: "A",
+          name: "cdn.app.example.com",
+          content: "198.51.100.222",
+          proxied: true,
+        }),
+      }),
+    );
+    assert.equal(proxiedBlocked.status, 403);
+
     const tdRes = await adminAbuseRoute.PATCH(
       new Request("http://localhost/api/admin/abuse", {
         method: "PATCH",
@@ -768,6 +791,27 @@ async function runTests() {
     assert.equal(tdJson.bannedUser, true);
     assert.equal(supabase.db.subdomains.find((s) => s.id === "sub-app").status, "SUSPENDED");
     assert.equal(supabase.db.users.find((u) => u.id === "user-1").is_banned, true);
+  });
+
+  await test("Disposable email registration check blocks temp-mail domains like euploading.com", async () => {
+    const dispLib = loader.loadTs("@/lib/disposable-email");
+    assert.equal(dispLib.isDisposableEmail("laurahollis605@euploading.com"), true);
+    assert.equal(dispLib.isDisposableEmail("bot@sub.mailinator.com"), true);
+    assert.equal(dispLib.isDisposableEmail("real.developer@gmail.com"), false);
+
+    const registerRoute = loader.loadTs("@/app/api/auth/register/route");
+    const regRes = await registerRoute.POST(
+      new Request("http://localhost/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Bot",
+          email: "bot@euploading.com",
+          password: "StrongPassword123!",
+        }),
+      }),
+    );
+    assert.equal(regRes.status, 400);
   });
 
   console.log(`\nAll ${passed} community feedback security, lock, dry-run & lease checks passed!\n`);

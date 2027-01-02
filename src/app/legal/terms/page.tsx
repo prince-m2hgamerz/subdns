@@ -10,7 +10,7 @@ export default function TermsPage() {
     <div className="space-y-8">
       <div>
         <h1 className="display-lg text-foreground">Terms of Service</h1>
-        <p className="mt-2 text-sm text-subtle-foreground">Last updated: July 4, 2026</p>
+        <p className="mt-2 text-sm text-subtle-foreground">Last updated: January 2, 2027</p>
       </div>
 
       <section className="space-y-4">
@@ -23,10 +23,10 @@ export default function TermsPage() {
       <section className="space-y-4">
         <h2 className="text-xl font-medium text-foreground">2. Service Description</h2>
         <p className="leading-relaxed text-muted-foreground">
-          SubDNS provides free subdomain registration and DNS management services powered by Cloudflare. Users may claim subdomains under participating root domains and manage DNS records through a web dashboard or REST API. The Service is provided on a &ldquo;as available&rdquo; basis and we do not guarantee uninterrupted or error-free operation. We reserve the right to modify, suspend, or discontinue any aspect of the Service at any time with reasonable notice.
+          SubDNS provides subdomain registration and DNS management software across a free tier (Bronze) and paid subscription tiers (Silver and Gold), powered by upstream authoritative DNS infrastructure (including Cloudflare). Paid subscriptions pay for SubDNS platform quotas, API/CLI/SDK access, uptime monitors, webhooks, DNS record leases, and ACME DNS-01 certificate automation rather than unauthorized reselling of third-party CDN or proxy services. The Service is provided on an &ldquo;as available&rdquo; basis and we do not guarantee uninterrupted or error-free operation.
         </p>
         <p className="leading-relaxed text-muted-foreground">
-          SubDNS does not provide web hosting. The Service is strictly limited to DNS resolution and subdomain management. You are responsible for procuring and maintaining your own hosting infrastructure for any content served through your subdomains.
+          SubDNS does not provide web hosting. The Service is limited to DNS resolution and subdomain management. You are responsible for procuring and maintaining your own hosting infrastructure for any content served through your subdomains.
         </p>
       </section>
 
@@ -54,9 +54,9 @@ export default function TermsPage() {
       </section>
 
       <section className="space-y-4">
-        <h2 className="text-xl font-medium text-foreground">5. Acceptable Use</h2>
+        <h2 className="text-xl font-medium text-foreground">5. Acceptable Use &amp; Upstream Infrastructure Compliance</h2>
         <p className="leading-relaxed text-muted-foreground">
-          The following activities are prohibited: distributing malware, phishing, hosting illegal content, DNS abuse, trademark infringement, and any activity that disrupts the Service or its infrastructure. A complete list of prohibited activities is detailed in our Acceptable Use Policy, which is incorporated into these terms by reference. Violation of the Acceptable Use Policy constitutes a breach of these Terms of Service.
+          The following activities are prohibited: distributing malware, phishing, hosting illegal content, DNS abuse, pointing public DNS records to internal/loopback/metadata IP addresses or abuse forwarders, trademark infringement, and any activity that disrupts the Service or its infrastructure. A complete list of prohibited activities is detailed in our Acceptable Use Policy, which is incorporated into these terms by reference. You must also comply with the Acceptable Use Policy and applicable Service Terms of our upstream DNS provider (Cloudflare). We automatically block high-risk targets and may immediately suspend subdomains or share Trust &amp; Safety abuse information with Cloudflare when investigating reported violations.
         </p>
       </section>
 

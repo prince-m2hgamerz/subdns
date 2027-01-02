@@ -10,7 +10,7 @@ export default function PrivacyPage() {
     <div className="space-y-8">
       <div>
         <h1 className="display-lg text-foreground">Privacy Policy</h1>
-        <p className="mt-2 text-sm text-subtle-foreground">Last updated: July 4, 2026</p>
+        <p className="mt-2 text-sm text-subtle-foreground">Last updated: January 2, 2027</p>
       </div>
 
       <section className="space-y-4">
@@ -51,10 +51,10 @@ export default function PrivacyPage() {
       <section className="space-y-4">
         <h2 className="text-xl font-medium text-foreground">4. Data Sharing</h2>
         <p className="leading-relaxed text-muted-foreground">
-          We do not sell your personal data. DNS records and subdomain information are publicly visible as required by the nature of the Domain Name System. We may share data with Cloudflare (our DNS provider) as necessary to operate the service. We may also share data with payment processors for billing purposes, and with analytics providers who process data under strict data processing agreements.
+          We do not sell your personal data. DNS records and subdomain information are publicly visible as required by the nature of the Domain Name System. We share necessary zone and DNS routing data with Cloudflare (our upstream DNS and edge proxy provider) to operate the service. When orange-cloud proxy routing is enabled on a subdomain, HTTP/TLS traffic transits Cloudflare&apos;s network, where Cloudflare processes visitor IP addresses, request headers, and security telemetry as a data processor under Cloudflare&apos;s Privacy Policy; subdomain owners are responsible for their own end-user privacy disclosures. We may also share data with payment processors for billing purposes, and with analytics providers under data processing agreements.
         </p>
         <p className="leading-relaxed text-muted-foreground">
-          We will disclose your personal information if required by law, legal process, or governmental request, or when we believe in good faith that disclosure is necessary to protect our rights, your safety, or the safety of others. We will notify you of such disclosure where permitted by law.
+          We may disclose account, DNS, and abuse telemetry to Cloudflare Trust &amp; Safety or law enforcement when investigating suspected phishing, malware, fraud, or legal process, and will notify you where permitted by law.
         </p>
       </section>
 

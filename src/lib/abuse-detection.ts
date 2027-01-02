@@ -416,3 +416,24 @@ export function inspectDnsTargetSafety(params: {
       : {}),
   };
 }
+
+/**
+ * Checks if a user has unresolved or rejected high-risk abuse flags,
+ * preventing orange-cloud proxy usage on flagged accounts to protect Cloudflare zones.
+ */
+export async function hasUnresolvedAbuseFlags(userId: string): Promise<boolean> {
+  try {
+    const { data } = await supabase
+      .from("abuse_flags")
+      .select("id, review_status, score")
+      .eq("user_id", userId)
+      .in("review_status", ["pending", "rejected"]);
+
+    const rows = Array.isArray(data) ? data : [];
+    return rows.some(
+      (r) => r.review_status === "rejected" || Number(r.score ?? 0) >= 30,
+    );
+  } catch {
+    return false;
+  }
+}

@@ -15,7 +15,7 @@ import {
   classifyCloudflareRecordOwnership,
   computeLeaseUpdateFields,
 } from "@/lib/dns-ownership";
-import { inspectDnsTargetSafety } from "@/lib/abuse-detection";
+import { hasUnresolvedAbuseFlags, inspectDnsTargetSafety } from "@/lib/abuse-detection";
 import { camelCaseKeys } from "@/lib/transform";
 import { getEffectiveUserPlan } from "@/lib/subscription";
 import { planLimitResponse } from "@/lib/limit-errors";
@@ -137,6 +137,16 @@ export async function POST(req: NextRequest) {
     } catch {}
     return NextResponse.json(
       { error: targetSafety.reason || "DNS record target blocked by security moderation." },
+      { status: 403 },
+    );
+  }
+
+  if (proxied && (await hasUnresolvedAbuseFlags(userId))) {
+    return NextResponse.json(
+      {
+        error:
+          "Cloudflare orange-cloud proxy is disabled while your account has pending or rejected abuse flags.",
+      },
       { status: 403 },
     );
   }

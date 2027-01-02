@@ -6,6 +6,7 @@ import bcrypt from "bcryptjs";
 import { supabase } from "./supabase";
 import { getCached, invalidateCache } from "./redis";
 import { notify } from "./notifications";
+import { isDisposableEmail } from "./disposable-email";
 
 export const authOptions: NextAuthOptions = {
   secret:
@@ -131,13 +132,15 @@ export const authOptions: NextAuthOptions = {
         return true;
       }
 
-      if (!user.email) return false;
+      if (!user.email || isDisposableEmail(user.email)) return false;
 
       const { data: existing } = await supabase
         .from("users")
-        .select("id")
+        .select("id, is_banned")
         .eq("email", user.email)
         .maybeSingle();
+
+      if (existing?.is_banned) return false;
 
       let userId = existing?.id;
 

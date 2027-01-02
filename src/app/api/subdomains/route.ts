@@ -14,6 +14,7 @@ import {
   scoreTargetDomain,
   computeVerdict,
   inspectDnsTargetSafety,
+  hasUnresolvedAbuseFlags,
 } from "@/lib/abuse-detection";
 import { getSettings } from "@/lib/settings-store";
 import { classifyAbuse } from "@/lib/abuse-llm";
@@ -248,6 +249,16 @@ export async function POST(req: NextRequest) {
         { status: 403 },
       );
     }
+  }
+
+  if (dnsMode !== "DELEGATED" && proxied && (await hasUnresolvedAbuseFlags(userId))) {
+    return NextResponse.json(
+      {
+        error:
+          "Cloudflare orange-cloud proxy is disabled while your account has pending or rejected abuse flags.",
+      },
+      { status: 403 },
+    );
   }
 
   const nameSignals = scoreSubdomainName(name, domain, target || null);
