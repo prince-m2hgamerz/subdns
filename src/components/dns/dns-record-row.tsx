@@ -27,6 +27,7 @@ export function DnsRecordRow({
   record,
   subdomainName,
   domain,
+  rootDomain,
   selected,
   onToggleSelect,
   onEdit,
@@ -35,6 +36,7 @@ export function DnsRecordRow({
   record: DnsRecord;
   subdomainName: string;
   domain: string;
+  rootDomain?: string;
   selected: boolean;
   onToggleSelect: (id: string) => void;
   onEdit: () => void;
@@ -51,11 +53,15 @@ export function DnsRecordRow({
 
   const handleProxyToggle = async () => {
     setToggling(true);
+    const nextProxied = !record.proxied;
     try {
       const res = await fetch(`/api/dns/${record.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ proxied: !record.proxied }),
+        body: JSON.stringify({
+          proxied: nextProxied,
+          ...(nextProxied ? { ttl: 1 } : {}),
+        }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -80,11 +86,18 @@ export function DnsRecordRow({
     if (!confirm(`Delete this ${record.type} record?`)) return;
     try {
       const res = await fetch(`/api/dns/${record.id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `Failed to delete record (${res.status})`);
+      }
       toast({ title: "Record deleted", variant: "success" });
       onDelete();
-    } catch {
-      toast({ title: "Error", description: "Failed to delete record", variant: "destructive" });
+    } catch (err) {
+      toast({
+        title: "Delete failed",
+        description: err instanceof Error ? err.message : "Failed to delete record",
+        variant: "destructive",
+      });
     }
   };
 
@@ -218,6 +231,7 @@ export function DnsRecordRow({
         <EditRecordForm
           record={record}
           subdomainName={subdomainName}
+          domain={rootDomain || domain.replace(`${subdomainName}.`, "")}
           onSaved={() => { setEditing(false); onEdit(); }}
           onCancel={() => setEditing(false)}
         />

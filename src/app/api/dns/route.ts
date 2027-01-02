@@ -1,15 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import {
-  createDnsRecord,
-  detectDuplicateRecords,
-  listDnsRecords,
-  updateDnsRecord,
-  validateDnsRecord,
-} from "@/lib/cloudflare";
+import * as cloudflare from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
-import { resolveOwnedSubdomainTarget } from "@/lib/dns-validation";
+import { normalizeDnsName, resolveOwnedSubdomainTarget } from "@/lib/dns-validation";
 import {
   buildDnsDryRunDiff,
   classifyCloudflareRecordOwnership,
@@ -57,7 +51,25 @@ export async function POST(req: NextRequest) {
   }
 
   const normalizedType = String(type).trim().toUpperCase();
-  const validation = await validateDnsRecord(normalizedType, content);
+  const parsedPriority =
+    priority !== undefined && priority !== null && priority !== ""
+      ? Number(priority)
+      : undefined;
+  if (parsedPriority !== undefined && (!Number.isInteger(parsedPriority) || parsedPriority < 0 || parsedPriority > 65535)) {
+    return NextResponse.json(
+      { error: "Priority must be an integer between 0 and 65535" },
+      { status: 400 },
+    );
+  }
+  const effectiveProxied =
+    normalizedType === "A" || normalizedType === "AAAA" || normalizedType === "CNAME"
+      ? Boolean(proxied)
+      : false;
+  const effectiveTtl = effectiveProxied ? 1 : (Number(ttl) || 1);
+
+  const validation = await cloudflare.validateDnsRecord(normalizedType, content, {
+    priority: parsedPriority ?? null,
+  });
   if (!validation.valid) {
     return NextResponse.json(
       { error: validation.error || `Invalid ${normalizedType} record value` },
@@ -102,7 +114,20 @@ export async function POST(req: NextRequest) {
       .eq("subdomains.user_id", userId),
   ]);
   const plan = effective.plan;
-  const zoneId = rootDomain?.zone_id || undefined;
+  const zoneId =
+    rootDomain?.zone_id ||
+    (await cloudflare.findZoneIdByDomain?.(subdomain.domain)) ||
+    undefined;
+
+  if (
+    normalizedType === "NS" &&
+    hostResolution.relativeName === normalizeDnsName(subdomain.name)
+  ) {
+    return NextResponse.json(
+      { error: "NS records on the subdomain apex are managed via Delegated mode. Enter a child name instead." },
+      { status: 400 },
+    );
+  }
 
   const perm = await authorizeTokenScope(auth.context, {
     resource: "dns",
@@ -175,7 +200,7 @@ export async function POST(req: NextRequest) {
       .from("dns_records")
       .select("id, cloudflare_id, managed_by_subdns")
       .eq("subdomain_id", subdomainId),
-    listDnsRecords({ type: normalizedType, name: hostResolution.fqdn }, zoneId).catch(() => ({
+    cloudflare.listDnsRecords({ type: normalizedType, name: hostResolution.fqdn }, zoneId).catch(() => ({
       result: [],
     })),
   ]);
@@ -254,7 +279,7 @@ export async function POST(req: NextRequest) {
   const isDuplicate =
     matchingCfList.some((r) => r.content === content) ||
     (!matchingCf
-      ? await detectDuplicateRecords(
+      ? await cloudflare.detectDuplicateRecords(
           normalizedType,
           hostResolution.relativeName,
           content,
@@ -295,27 +320,27 @@ export async function POST(req: NextRequest) {
   try {
     let cfId = "";
     if (matchingCf && ownershipStatus === "unmanaged" && adopt) {
-      await updateDnsRecord(
+      await cloudflare.updateDnsRecord(
         matchingCf.id,
         {
           type: normalizedType,
           name: hostResolution.relativeName,
           content,
-          proxied,
-          ttl,
-          ...(priority !== undefined ? { priority } : {}),
+          proxied: effectiveProxied,
+          ttl: effectiveTtl,
+          ...(parsedPriority !== undefined ? { priority: parsedPriority } : {}),
         },
         zoneId,
       );
       cfId = matchingCf.id;
     } else {
-      const cfRecord = await createDnsRecord({
+      const cfRecord = await cloudflare.createDnsRecord({
         type: normalizedType,
         name: hostResolution.relativeName,
         content,
-        proxied,
-        ttl,
-        ...(priority !== undefined ? { priority } : {}),
+        proxied: effectiveProxied,
+        ttl: effectiveTtl,
+        ...(parsedPriority !== undefined ? { priority: parsedPriority } : {}),
       }, zoneId);
       cfId = cfRecord.result?.id ?? "";
     }
@@ -324,9 +349,9 @@ export async function POST(req: NextRequest) {
       type: normalizedType,
       name: hostResolution.relativeName,
       content,
-      ttl,
-      priority,
-      proxied,
+      ttl: effectiveTtl,
+      priority: parsedPriority ?? null,
+      proxied: effectiveProxied,
       status: "ACTIVE",
       cloudflare_id: cfId,
       subdomain_id: subdomainId,
@@ -351,6 +376,9 @@ export async function POST(req: NextRequest) {
         .insert(baseInsert)
         .select("*")
         .single();
+      if (fallback.error) {
+        return NextResponse.json({ error: fallback.error.message }, { status: 500 });
+      }
       record = fallback.data;
     }
 

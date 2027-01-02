@@ -1,3 +1,9 @@
+import {
+  formatTxtForCloudflare,
+  validateDnsRecordInput,
+  type DnsValidationResult,
+} from "./dns-validation";
+
 const CF_API = "https://api.cloudflare.com/client/v4";
 
 interface CfResponse<T> {
@@ -74,6 +80,13 @@ export async function findZoneIdByDomain(domain: string): Promise<string | null>
   }
 }
 
+export function isCloudflareRecordMissingError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || "");
+  return /record does not exist|could not find|not found|could not route to|81044|7003/i.test(
+    msg,
+  );
+}
+
 export interface DnsRecord {
   id: string;
   type: string;
@@ -82,21 +95,88 @@ export interface DnsRecord {
   proxied: boolean;
   ttl: number;
   priority?: number;
+  data?: Record<string, unknown>;
+  comment?: string;
   created_on: string;
   modified_on: string;
+}
+
+const CF_PROXIABLE_TYPES = new Set(["A", "AAAA", "CNAME"]);
+
+function prepareCloudflareDnsPayload(params: {
+  type?: string;
+  name?: string;
+  content?: string;
+  ttl?: number;
+  proxied?: boolean;
+  priority?: number;
+  data?: Record<string, unknown>;
+  comment?: string;
+}): Record<string, unknown> {
+  const upperType = params.type ? String(params.type).trim().toUpperCase() : undefined;
+  const payload: Record<string, unknown> = {};
+
+  if (upperType) payload.type = upperType;
+  if (params.name !== undefined) payload.name = params.name;
+
+  const allowProxy = upperType ? CF_PROXIABLE_TYPES.has(upperType) : true;
+  if (params.proxied !== undefined) {
+    payload.proxied = allowProxy ? Boolean(params.proxied) : false;
+  }
+
+  if (payload.proxied === true) {
+    payload.ttl = 1;
+  } else if (params.ttl !== undefined) {
+    payload.ttl = params.ttl;
+  }
+
+  if (params.comment !== undefined) {
+    payload.comment = params.comment;
+  }
+
+  if (params.data !== undefined) {
+    payload.data = params.data;
+    return payload;
+  }
+
+  if (params.content !== undefined) {
+    if (upperType === "TXT") {
+      payload.content = formatTxtForCloudflare(params.content);
+    } else if (upperType === "SRV" || upperType === "CAA") {
+      const checked = validateDnsRecordInput(upperType, params.content, {
+        priority: params.priority ?? null,
+      });
+      if (checked.valid && checked.cfData) {
+        payload.data = checked.cfData;
+      } else {
+        payload.content = params.content;
+      }
+    } else {
+      payload.content = params.content;
+    }
+  }
+
+  if (params.priority !== undefined && payload.data === undefined) {
+    payload.priority = params.priority;
+  }
+
+  return payload;
 }
 
 export async function createDnsRecord(params: {
   type: string;
   name: string;
-  content: string;
+  content?: string;
   ttl?: number;
   proxied?: boolean;
   priority?: number;
+  data?: Record<string, unknown>;
+  comment?: string;
 }, zoneId?: string) {
+  const body = prepareCloudflareDnsPayload(params);
   return cfFetch<DnsRecord>("dns_records", {
     method: "POST",
-    body: JSON.stringify(params),
+    body: JSON.stringify(body),
   }, zoneId);
 }
 
@@ -109,12 +189,15 @@ export async function updateDnsRecord(
     ttl?: number;
     proxied?: boolean;
     priority?: number;
+    data?: Record<string, unknown>;
+    comment?: string;
   },
   zoneId?: string
 ) {
+  const body = prepareCloudflareDnsPayload(params);
   return cfFetch<DnsRecord>(`dns_records/${recordId}`, {
     method: "PATCH",
-    body: JSON.stringify(params),
+    body: JSON.stringify(body),
   }, zoneId);
 }
 
@@ -204,38 +287,10 @@ export async function checkDnsPropagation(domain: string): Promise<{
 
 export async function validateDnsRecord(
   type: string,
-  value: string
-): Promise<{ valid: boolean; error?: string }> {
-  const patterns: Record<string, RegExp> = {
-    A: /^(\d{1,3}\.){3}\d{1,3}$/,
-    AAAA: /^([0-9a-fA-F]{0,4}:){1,7}[0-9a-fA-F]{0,4}$/,
-    CNAME: /^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$/,
-    TXT: /^.{1,255}$/,
-    MX: /^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$/,
-    SRV: /^(\d+\s+){3}\S+$/,
-    CAA: /^(\d+\s+\w+\s+"[^"]+")$/,
-  };
-
-  const pattern = patterns[type];
-  if (!pattern) {
-    return { valid: false, error: `Unsupported record type: ${type}` };
-  }
-
-  if (!pattern.test(value)) {
-    return {
-      valid: false,
-      error: `Invalid ${type} record format`,
-    };
-  }
-
-  if (type === "A") {
-    const parts = value.split(".");
-    if (parts.some((p) => parseInt(p) > 255)) {
-      return { valid: false, error: "IP address octets must be 0-255" };
-    }
-  }
-
-  return { valid: true };
+  value: string,
+  extra?: { priority?: number | null },
+): Promise<DnsValidationResult> {
+  return validateDnsRecordInput(type, value, extra);
 }
 
 

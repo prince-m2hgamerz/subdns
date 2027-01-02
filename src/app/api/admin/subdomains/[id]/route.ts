@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/admin-auth-guard";
-import { deleteDnsRecord } from "@/lib/cloudflare";
+import { deleteDnsRecord, findZoneIdByDomain } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
+import { isCloudflareRecordMissingError } from "@/lib/dns-validation";
+import { deleteSubdomainRows } from "@/lib/subdomain-delete";
 import { restoreSubdomainFromSuspension } from "@/lib/url-reputation";
 
 export async function PATCH(
@@ -129,18 +131,36 @@ export async function DELETE(
     return NextResponse.json({ error: "Subdomain not found" }, { status: 404 });
   }
 
-  if (subdomain.cloudflare_id) {
-    try { await deleteDnsRecord(subdomain.cloudflare_id); } catch { }
-  }
+  const { data: rootDomain } = await supabase
+    .from("root_domains")
+    .select("zone_id")
+    .eq("domain", subdomain.domain)
+    .maybeSingle();
+  const zoneId =
+    rootDomain?.zone_id ||
+    (await findZoneIdByDomain(subdomain.domain).catch(() => null)) ||
+    undefined;
 
-  for (const record of subdomain.dns_records) {
-    if (record.cloudflare_id) {
-      try { await deleteDnsRecord(record.cloudflare_id); } catch { }
+  const cfIds = new Set<string>();
+  if (subdomain.cloudflare_id) cfIds.add(subdomain.cloudflare_id);
+  for (const record of subdomain.dns_records || []) {
+    if (record.cloudflare_id) cfIds.add(record.cloudflare_id);
+  }
+  for (const cfId of cfIds) {
+    try {
+      await deleteDnsRecord(cfId, zoneId);
+    } catch (err) {
+      if (!isCloudflareRecordMissingError(err)) {
+        const message = err instanceof Error ? err.message : "Failed to delete Cloudflare record";
+        return NextResponse.json({ error: message }, { status: 502 });
+      }
     }
   }
 
-  await supabase.from("dns_records").delete().eq("subdomain_id", id);
-  await supabase.from("subdomains").delete().eq("id", id);
+  const dbDel = await deleteSubdomainRows([id]);
+  if (!dbDel.ok) {
+    return NextResponse.json({ error: dbDel.error }, { status: 500 });
+  }
 
   await logActivity({
     userId: auth.userId!,

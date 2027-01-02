@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { createDnsRecord } from "@/lib/cloudflare";
+import * as cloudflare from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { isValidSubdomain, isReservedName } from "@/lib/utils";
+import { validateDnsRecordInput } from "@/lib/dns-validation";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import { camelCaseKeys } from "@/lib/transform";
 import { getEffectiveUserPlan } from "@/lib/subscription";
@@ -163,7 +164,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Selected root domain is not active" }, { status: 400 });
   }
 
-  const zoneId = rootDomain.zone_id || undefined;
+  const zoneId =
+    rootDomain.zone_id ||
+    (await cloudflare.findZoneIdByDomain?.(domain)) ||
+    undefined;
   const createPerm = await authorizeTokenScope(auth.context, {
     resource: "subdomains",
     operation: "CREATE",
@@ -233,6 +237,14 @@ export async function POST(req: NextRequest) {
   }
 
   if (dnsMode !== "DELEGATED" && target) {
+    const valCheck = validateDnsRecordInput(String(type).toUpperCase(), String(target));
+    if (!valCheck.valid) {
+      return NextResponse.json(
+        { error: valCheck.error || `Invalid ${String(type).toUpperCase()} target` },
+        { status: 400 },
+      );
+    }
+
     const targetSafety = inspectDnsTargetSafety({
       type,
       name,
@@ -394,7 +406,7 @@ export async function POST(req: NextRequest) {
 
     if (isDelegated) {
       for (const ns of nameservers) {
-        const cfRecord = await createDnsRecord({
+        const cfRecord = await cloudflare.createDnsRecord({
           type: "NS",
           name,
           content: ns,
@@ -405,7 +417,7 @@ export async function POST(req: NextRequest) {
         }
       }
     } else {
-      const cfRecord = await createDnsRecord({
+      const cfRecord = await cloudflare.createDnsRecord({
         type,
         name,
         content: target,

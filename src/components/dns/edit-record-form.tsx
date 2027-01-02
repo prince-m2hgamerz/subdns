@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Loader2 } from "lucide-react";
-import { PresetSelector } from "./preset-selector";
 import type { DnsRecord } from "./types";
 
 const TTL_OPTIONS = [
@@ -35,6 +34,7 @@ const TTL_OPTIONS = [
 interface Props {
   record: DnsRecord;
   subdomainName: string;
+  domain?: string;
   onSaved: () => void;
   onCancel: () => void;
 }
@@ -45,13 +45,28 @@ function parseSrvContent(c: string) {
   return { priority: "10", weight: "1", port: "", target: c };
 }
 
-export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Props) {
-  const [type, setType] = useState(record.type);
+function toEditableName(recordName: string | undefined, subdomainName: string, domain?: string): string {
+  const clean = (recordName || "").trim().toLowerCase().replace(/\.+$/, "");
+  const base = domain ? `${subdomainName}.${domain}`.toLowerCase() : subdomainName.toLowerCase();
+  if (!clean || clean === subdomainName.toLowerCase() || clean === base) return "@";
+  if (domain && clean.endsWith(`.${base}`)) {
+    return clean.slice(0, -(base.length + 1));
+  }
+  if (clean.endsWith(`.${subdomainName.toLowerCase()}`)) {
+    return clean.slice(0, -(subdomainName.length + 1));
+  }
+  return clean;
+}
+
+export function EditRecordForm({ record, subdomainName, domain, onSaved, onCancel }: Props) {
+  const [type] = useState(record.type);
+  const [name, setName] = useState(() => toEditableName(record.name, subdomainName, domain));
   const [content, setContent] = useState(record.content || "");
   const [ttl, setTtl] = useState(String(record.ttl ?? "1"));
   const [priority, setPriority] = useState(String(record.priority ?? ""));
   const [proxied, setProxied] = useState(record.proxied ?? false);
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState("");
 
   const srvParsed = parseSrvContent(content);
   const [srvService, setSrvService] = useState(type === "SRV" ? record.name?.split(".")[0] || "" : "");
@@ -64,6 +79,27 @@ export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Pro
   const showPriority = type === "MX" || isSrv;
   const showProxied = type === "A" || type === "AAAA" || type === "CNAME";
 
+  const resolvedPreviewHost = (() => {
+    const base = domain ? `${subdomainName}.${domain}` : subdomainName;
+    if (isSrv) {
+      const label = [srvService.trim(), srvProtocol.trim()].filter(Boolean).join(".");
+      return label ? `${label}.${base}` : base;
+    }
+    const clean = name.trim().replace(/\.+$/, "");
+    if (!clean || clean === "@" || clean === subdomainName || clean === base) return base;
+    if (clean.endsWith(`.${base}`) || clean.endsWith(`.${subdomainName}`)) {
+      return clean.endsWith(`.${base}`) ? clean : `${clean}.${domain || ""}`.replace(/\.$/, "");
+    }
+    return `${clean}.${base}`;
+  })();
+
+  const resolveApiName = () => {
+    if (isSrv) return `${srvService.trim()}.${srvProtocol}.${subdomainName}`;
+    const clean = name.trim();
+    if (!clean || clean === "@") return subdomainName;
+    return clean;
+  };
+
   const getContent = () => {
     if (isSrv) return `${priority || "10"} ${srvWeight} ${srvPort} ${srvTarget}`;
     return content;
@@ -71,12 +107,17 @@ export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Pro
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError("");
     if (!content && !isSrv) {
-      toast({ title: "Missing fields", description: "Content is required.", variant: "destructive" });
+      const msg = "Content is required.";
+      setFormError(msg);
+      toast({ title: "Missing fields", description: msg, variant: "destructive" });
       return;
     }
     if (isSrv && !srvPort) {
-      toast({ title: "Missing field", description: "Port is required for SRV records.", variant: "destructive" });
+      const msg = "Port is required for SRV records.";
+      setFormError(msg);
+      toast({ title: "Missing field", description: msg, variant: "destructive" });
       return;
     }
 
@@ -87,10 +128,10 @@ export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Pro
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           type,
-          name: isSrv ? `${srvService}.${srvProtocol}.${subdomainName}` : record.name,
+          name: resolveApiName(),
           content: getContent(),
-          ttl: parseInt(ttl) || 1,
-          ...(showPriority && priority ? { priority: parseInt(priority) } : {}),
+          ttl: showProxied && proxied ? 1 : (parseInt(ttl) || 1),
+          ...(showPriority && priority !== "" ? { priority: parseInt(priority) } : {}),
           proxied: showProxied ? proxied : false,
         }),
       });
@@ -102,6 +143,7 @@ export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Pro
       onSaved();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Failed to update record";
+      setFormError(message);
       toast({ title: "Error", description: message, variant: "destructive" });
     } finally {
       setLoading(false);
@@ -116,39 +158,24 @@ export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Pro
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="mt-2 space-y-5">
-          <PresetSelector
-            subdomainName={subdomainName}
-            onSelect={(p) => {
-              setType(p.type);
-              setContent(p.content);
-              setTtl(String(p.ttl ?? "1"));
-              setPriority(p.priority != null ? String(p.priority) : "");
-              setProxied(p.proxied);
-            }}
-          />
-
-          <hr className="border-border" />
-
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label>Type</Label>
-              <Select value={type} onValueChange={setType}>
+              <Select value={type} disabled>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "CAA"].map((t) => (
-                    <SelectItem key={t} value={t}>
-                      <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0">{t}</Badge>
-                    </SelectItem>
-                  ))}
+                  <SelectItem value={type}>
+                    <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0">{type}</Badge>
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
             <div className="space-y-2">
               <Label>TTL</Label>
-              <Select value={ttl} onValueChange={setTtl}>
+              <Select value={showProxied && proxied ? "1" : ttl} onValueChange={setTtl} disabled={showProxied && proxied}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -160,6 +187,22 @@ export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Pro
               </Select>
             </div>
           </div>
+
+          {!isSrv && (
+            <div className="space-y-2">
+              <Label htmlFor="edit-record-name">Name (use @ for subdomain root)</Label>
+              <Input
+                id="edit-record-name"
+                placeholder="Use @ for root"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="font-mono"
+              />
+              <p className="text-xs text-muted-foreground">
+                Full hostname: <span className="font-mono text-foreground">{resolvedPreviewHost}</span>
+              </p>
+            </div>
+          )}
 
           {isSrv && (
             <>
@@ -237,6 +280,12 @@ export function EditRecordForm({ record, subdomainName, onSaved, onCancel }: Pro
             <div className="flex items-center gap-2">
               <Checkbox id="edit-proxied" checked={proxied} onCheckedChange={(v) => setProxied(v === true)} />
               <Label htmlFor="edit-proxied" className="cursor-pointer">Proxy through Cloudflare (orange cloud)</Label>
+            </div>
+          )}
+
+          {formError && (
+            <div className="rounded-xl bg-danger-muted px-3.5 py-2.5 text-sm text-danger">
+              {formError}
             </div>
           )}
 

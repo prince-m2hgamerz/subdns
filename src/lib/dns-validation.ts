@@ -126,3 +126,407 @@ export function resolveOwnedSubdomainTarget(
 
   return { ok: true, relativeName, fqdn };
 }
+
+const TXT_ENCODER = new TextEncoder();
+
+export function utf8ByteLength(value: string): number {
+  return TXT_ENCODER.encode(value).length;
+}
+
+export function isValidIpv4(value: string): boolean {
+  const trimmed = value.trim();
+  const parts = trimmed.split(".");
+  if (parts.length !== 4) return false;
+  return parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+}
+
+export function isValidIpv6(value: string): boolean {
+  const ip = value.trim().replace(/^\[|\]$/g, "").toLowerCase();
+  if (!ip || !ip.includes(":")) return false;
+  if (/[^0-9a-f:.]/.test(ip)) return false;
+
+  const doubleColonParts = ip.split("::");
+  if (doubleColonParts.length > 2) return false;
+
+  const expandSide = (side: string, allowIpv4Tail: boolean): number | null => {
+    if (!side) return 0;
+    const tokens = side.split(":");
+    let count = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.includes(".")) {
+        if (!allowIpv4Tail || i !== tokens.length - 1 || !isValidIpv4(tok)) {
+          return null;
+        }
+        count += 2;
+      } else if (/^[0-9a-f]{1,4}$/.test(tok)) {
+        count += 1;
+      } else {
+        return null;
+      }
+    }
+    return count;
+  };
+
+  if (doubleColonParts.length === 2) {
+    const leftCount = expandSide(doubleColonParts[0], false);
+    const rightCount = expandSide(doubleColonParts[1], true);
+    if (leftCount === null || rightCount === null) return false;
+    return leftCount + rightCount < 8;
+  }
+
+  const totalGroups = expandSide(ip, true);
+  return totalGroups === 8;
+}
+
+/**
+ * Validates DNS hostname targets (CNAME, MX, NS, SRV, HTTPS, SVCB, PTR, NAPTR).
+ * Allows underscores (e.g. `_domainkey`, `_sip`) and an optional single trailing dot (`.`).
+ */
+export function isValidDnsHostnameTarget(
+  value: string,
+  options?: { allowSingleLabel?: boolean },
+): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || /[\s/\\@*]|\.\./.test(trimmed)) return false;
+
+  // Reject bare IPv4/IPv6 literals as hostname targets
+  if (isValidIpv4(trimmed) || isValidIpv6(trimmed) || trimmed.includes(":")) {
+    return false;
+  }
+
+  // Allow optional single trailing dot
+  const clean = trimmed.endsWith(".") ? trimmed.slice(0, -1) : trimmed;
+  if (!clean || clean.length > 253) return false;
+
+  const labels = clean.toLowerCase().split(".");
+  if (!options?.allowSingleLabel && labels.length < 2) return false;
+
+  return labels.every((label) => {
+    if (!label || label.length > 63) return false;
+    return DNS_LABEL_REGEX.test(label);
+  });
+}
+
+/**
+ * Parses Cloudflare-style quoted TXT segments (`"chunk1" "chunk2"`).
+ * Returns null if the string is not formatted as multiple quoted segments.
+ */
+export function parseQuotedTxtSegments(value: string): string[] | null {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('"') || !trimmed.endsWith('"')) return null;
+
+  const segments: string[] = [];
+  let i = 0;
+  while (i < trimmed.length) {
+    while (i < trimmed.length && /\s/.test(trimmed[i])) i++;
+    if (i >= trimmed.length) break;
+    if (trimmed[i] !== '"') return null;
+    i++;
+    let current = "";
+    let closed = false;
+    while (i < trimmed.length) {
+      const ch = trimmed[i];
+      if (ch === "\\" && i + 1 < trimmed.length) {
+        current += trimmed[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        closed = true;
+        i++;
+        break;
+      }
+      current += ch;
+      i++;
+    }
+    if (!closed) return null;
+    segments.push(current);
+  }
+  return segments.length > 0 ? segments : null;
+}
+
+/**
+ * Splits arbitrary TXT text into UTF-8 byte-safe strings of up to 255 bytes each.
+ */
+export function splitTxtInto255ByteChunks(value: string): string[] {
+  const existingSegments = parseQuotedTxtSegments(value);
+  if (
+    existingSegments &&
+    existingSegments.length > 1 &&
+    existingSegments.every((seg) => utf8ByteLength(seg) <= 255)
+  ) {
+    return existingSegments;
+  }
+
+  const normalized =
+    existingSegments && existingSegments.length === 1
+      ? existingSegments[0]
+      : value;
+
+  if (!normalized) return [];
+
+  const chunks: string[] = [];
+  let current = "";
+  let currentBytes = 0;
+
+  for (const ch of normalized) {
+    const chBytes = TXT_ENCODER.encode(ch).length;
+    if (currentBytes + chBytes > 255) {
+      chunks.push(current);
+      current = ch;
+      currentBytes = chBytes;
+    } else {
+      current += ch;
+      currentBytes += chBytes;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+function escapeTxtChunk(chunk: string): string {
+  return chunk.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+/**
+ * Formats TXT record content for Cloudflare:
+ * - Values <= 255 UTF-8 bytes remain a single string (unless already multi-quoted)
+ * - Longer values are split into quoted <= 255-byte strings (`"part1" "part2"`)
+ */
+export function formatTxtForCloudflare(rawValue: string): string {
+  const trimmed = rawValue.trim();
+  const existingSegments = parseQuotedTxtSegments(trimmed);
+  if (
+    existingSegments &&
+    existingSegments.every((seg) => utf8ByteLength(seg) <= 255)
+  ) {
+    if (existingSegments.length === 1) {
+      return existingSegments[0];
+    }
+    return existingSegments.map((seg) => `"${escapeTxtChunk(seg)}"`).join(" ");
+  }
+
+  if (utf8ByteLength(trimmed) <= 255) {
+    return trimmed;
+  }
+
+  const chunks = splitTxtInto255ByteChunks(trimmed);
+  return chunks.map((chunk) => `"${escapeTxtChunk(chunk)}"`).join(" ");
+}
+
+export function unformatTxtFromCloudflare(storedValue: string): string {
+  const segments = parseQuotedTxtSegments(storedValue);
+  if (!segments) return storedValue;
+  return segments.join("");
+}
+
+export function parseSrvValue(
+  rawValue: string,
+  fallbackPriority?: number | null,
+):
+  | {
+      ok: true;
+      priority: number;
+      weight: number;
+      port: number;
+      target: string;
+      formatted: string;
+    }
+  | { ok: false; error: string } {
+  const parts = rawValue.trim().split(/\s+/).filter(Boolean);
+  let prioStr: string;
+  let weightStr: string;
+  let portStr: string;
+  let targetRaw: string;
+
+  if (parts.length === 4) {
+    [prioStr, weightStr, portStr, targetRaw] = parts;
+  } else if (parts.length === 3 && fallbackPriority !== undefined && fallbackPriority !== null) {
+    prioStr = String(fallbackPriority);
+    [weightStr, portStr, targetRaw] = parts;
+  } else {
+    return { ok: false, error: "SRV record must specify priority, weight, port, and target" };
+  }
+
+  if (!/^\d+$/.test(prioStr) || !/^\d+$/.test(weightStr) || !/^\d+$/.test(portStr)) {
+    return { ok: false, error: "SRV priority, weight, and port must be whole numbers" };
+  }
+
+  const priority = Number(prioStr);
+  const weight = Number(weightStr);
+  const port = Number(portStr);
+
+  if (priority < 0 || priority > 65535) {
+    return { ok: false, error: "SRV priority must be between 0 and 65535" };
+  }
+  if (weight < 0 || weight > 65535) {
+    return { ok: false, error: "SRV weight must be between 0 and 65535" };
+  }
+  if (port < 1 || port > 65535) {
+    return { ok: false, error: "SRV port must be between 1 and 65535" };
+  }
+
+  const targetClean = targetRaw.trim();
+  if (targetClean !== "." && !isValidDnsHostnameTarget(targetClean)) {
+    return { ok: false, error: "SRV target must be a valid hostname" };
+  }
+
+  return {
+    ok: true,
+    priority,
+    weight,
+    port,
+    target: targetClean,
+    formatted: `${priority} ${weight} ${port} ${targetClean}`,
+  };
+}
+
+export function parseCaaValue(rawValue: string):
+  | {
+      ok: true;
+      flags: number;
+      tag: "issue" | "issuewild" | "iodef";
+      value: string;
+      formatted: string;
+    }
+  | { ok: false; error: string } {
+  const match = rawValue.trim().match(/^(\d+)\s+(issue|issuewild|iodef)\s+(?:"([^"]*)"|(\S+))$/i);
+  if (!match) {
+    return { ok: false, error: 'CAA record format: <flags> <issue|issuewild|iodef> "<value>"' };
+  }
+
+  const flags = Number(match[1]);
+  if (!Number.isInteger(flags) || flags < 0 || flags > 255) {
+    return { ok: false, error: "CAA flags must be between 0 and 255" };
+  }
+
+  const tag = match[2].toLowerCase() as "issue" | "issuewild" | "iodef";
+  const value = (match[3] ?? match[4] ?? "").trim();
+  if (!value) {
+    return { ok: false, error: "CAA value cannot be empty" };
+  }
+  if ((tag === "issue" || tag === "issuewild") && value !== ";" && !isValidDnsHostnameTarget(value)) {
+    return { ok: false, error: "CAA CA domain must be a valid hostname or ';'" };
+  }
+  if (tag === "iodef" && !/^(mailto:|https?:\/\/)/i.test(value)) {
+    return { ok: false, error: "CAA iodef value must start with mailto:, http://, or https://" };
+  }
+
+  return {
+    ok: true,
+    flags,
+    tag,
+    value,
+    formatted: `${flags} ${tag} "${value}"`,
+  };
+}
+
+export interface DnsValidationResult {
+  valid: boolean;
+  error?: string;
+  cfContent?: string;
+  cfData?: Record<string, unknown>;
+  priority?: number;
+}
+
+export function isCloudflareRecordMissingError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || "");
+  return /record does not exist|could not find|not found|could not route to|81044|7003/i.test(
+    msg,
+  );
+}
+
+export function validateDnsRecordInput(
+  type: string,
+  value: string,
+  extra?: { priority?: number | null },
+): DnsValidationResult {
+  const upperType = String(type || "").trim().toUpperCase();
+  const raw = String(value ?? "");
+  const trimmed = raw.trim();
+
+  if (!trimmed) {
+    return { valid: false, error: `${upperType || "DNS"} record value is required` };
+  }
+
+  switch (upperType) {
+    case "A": {
+      if (!isValidIpv4(trimmed)) {
+        return { valid: false, error: "Invalid IPv4 address (expected 4 octets 0-255, e.g. 203.0.113.10)" };
+      }
+      return { valid: true, cfContent: trimmed };
+    }
+    case "AAAA": {
+      if (!isValidIpv6(trimmed)) {
+        return { valid: false, error: "Invalid IPv6 address (expected valid hex groups, e.g. 2001:db8::1)" };
+      }
+      return { valid: true, cfContent: trimmed.replace(/^\[|\]$/g, "") };
+    }
+    case "CNAME": {
+      if (!isValidDnsHostnameTarget(trimmed)) {
+        return { valid: false, error: "Invalid CNAME target: enter a valid hostname (underscores and trailing dots allowed; no IP addresses or URLs)" };
+      }
+      return { valid: true, cfContent: trimmed };
+    }
+    case "MX": {
+      if (!isValidDnsHostnameTarget(trimmed)) {
+        return { valid: false, error: "Invalid MX mail server: enter a valid hostname (underscores and trailing dots allowed)" };
+      }
+      if (extra?.priority !== undefined && extra.priority !== null) {
+        if (!Number.isInteger(extra.priority) || extra.priority < 0 || extra.priority > 65535) {
+          return { valid: false, error: "MX priority must be between 0 and 65535" };
+        }
+      }
+      return { valid: true, cfContent: trimmed };
+    }
+    case "NS": {
+      if (!isValidDnsHostnameTarget(trimmed)) {
+        return { valid: false, error: "Invalid NS nameserver: enter a valid hostname" };
+      }
+      return { valid: true, cfContent: trimmed };
+    }
+    case "TXT": {
+      if (trimmed.includes("\0")) {
+        return { valid: false, error: "TXT record cannot contain null bytes" };
+      }
+      if (utf8ByteLength(trimmed) > 4096) {
+        return { valid: false, error: "TXT record exceeds maximum 4096-byte length" };
+      }
+      const cfContent = formatTxtForCloudflare(trimmed);
+      return { valid: true, cfContent };
+    }
+    case "SRV": {
+      const parsed = parseSrvValue(trimmed, extra?.priority);
+      if (!parsed.ok) {
+        return { valid: false, error: parsed.error };
+      }
+      return {
+        valid: true,
+        priority: parsed.priority,
+        cfData: {
+          priority: parsed.priority,
+          weight: parsed.weight,
+          port: parsed.port,
+          target: parsed.target,
+        },
+      };
+    }
+    case "CAA": {
+      const parsed = parseCaaValue(trimmed);
+      if (!parsed.ok) {
+        return { valid: false, error: parsed.error };
+      }
+      return {
+        valid: true,
+        cfData: {
+          flags: parsed.flags,
+          tag: parsed.tag,
+          value: parsed.value,
+        },
+      };
+    }
+    default:
+      return { valid: false, error: `Unsupported record type: ${upperType}` };
+  }
+}

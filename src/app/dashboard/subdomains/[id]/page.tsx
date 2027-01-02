@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/state";
+import { toast } from "@/components/ui/use-toast";
 import { AddRecordForm } from "@/components/dns/add-record-form";
 import { DnsRecordRow } from "@/components/dns/dns-record-row";
 import type { Subdomain } from "@/components/dns/types";
@@ -21,8 +22,10 @@ export default function SubdomainDetailPage() {
   const [subdomain, setSubdomain] = useState<Subdomain | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [deletingSubdomain, setDeletingSubdomain] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
   const toggleSelect = (recordId: string) => {
@@ -79,17 +82,24 @@ export default function SubdomainDetailPage() {
     if (!confirm(`Delete ${selectedIds.size} selected DNS record${selectedIds.size > 1 ? "s" : ""}?`)) return;
 
     setBulkDeleting(true);
+    setActionError("");
     try {
       const res = await fetch("/api/dns/bulk-delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: Array.from(selectedIds) }),
       });
-      if (!res.ok) throw new Error("Failed to delete");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `Failed to delete selected records (${res.status})`);
+      }
       setSelectedIds(new Set());
+      toast({ title: "Selected records deleted", variant: "success" });
       await fetchSubdomain();
-    } catch {
-      setError("Failed to delete selected records");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to delete selected records";
+      setActionError(msg);
+      toast({ title: "Delete failed", description: msg, variant: "destructive" });
     } finally {
       setBulkDeleting(false);
     }
@@ -122,24 +132,34 @@ export default function SubdomainDetailPage() {
 
   const handleDeleteSubdomain = async () => {
     if (!confirm("Delete this subdomain and all its DNS records?")) return;
+    setDeletingSubdomain(true);
+    setActionError("");
     try {
       const res = await fetch(`/api/subdomains/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `Failed to delete subdomain (${res.status})`);
+      }
+      toast({ title: "Subdomain deleted", variant: "success" });
       router.push("/dashboard/subdomains");
       router.refresh();
-    } catch {
-      setError("Failed to delete subdomain");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to delete subdomain";
+      setActionError(msg);
+      toast({ title: "Delete failed", description: msg, variant: "destructive" });
+    } finally {
+      setDeletingSubdomain(false);
     }
   };
 
   const handleDownloadOwnershipCert = async () => {
     setDownloading(true);
-    setError("");
+    setActionError("");
     try {
       const res = await fetch(`/api/subdomains/${id}/ownership-certificate`);
       if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Failed to generate certificate");
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `Failed to generate certificate (${res.status})`);
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -149,7 +169,9 @@ export default function SubdomainDetailPage() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to download certificate");
+      const msg = err instanceof Error ? err.message : "Failed to download certificate";
+      setActionError(msg);
+      toast({ title: "Download failed", description: msg, variant: "destructive" });
     } finally {
       setDownloading(false);
     }
@@ -203,11 +225,24 @@ export default function SubdomainDetailPage() {
           <Button variant="secondary" size="sm" onClick={exportZone}>
             <Download className="h-4 w-4" /> Export
           </Button>
-          <Button variant="destructive" size="sm" onClick={handleDeleteSubdomain}>
-            <Trash2 className="h-4 w-4" /> Delete
+          <Button variant="destructive" size="sm" onClick={handleDeleteSubdomain} disabled={deletingSubdomain}>
+            <Trash2 className="h-4 w-4" /> {deletingSubdomain ? "Deleting..." : "Delete"}
           </Button>
         </div>
       </div>
+
+      {actionError && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-danger-muted px-4 py-3 text-sm text-danger">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError("")}
+            className="text-xs font-medium underline underline-offset-2"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {subdomain.dnsMode === "DELEGATED" && subdomain.nameservers && subdomain.nameservers.length > 0 && (
         <Card>
@@ -237,7 +272,12 @@ export default function SubdomainDetailPage() {
             <CardTitle className="flex items-center gap-2 text-base">
               <Globe className="h-4 w-4" /> DNS Records
             </CardTitle>
-            <AddRecordForm subdomainId={id} subdomainName={subdomain.name} onAdded={fetchSubdomain} />
+            <AddRecordForm
+              subdomainId={id}
+              subdomainName={subdomain.name}
+              domain={subdomain.domain}
+              onAdded={fetchSubdomain}
+            />
           </CardHeader>
           <CardContent className="p-0">
             {subdomain.dnsRecords.length === 0 ? (
@@ -273,6 +313,7 @@ export default function SubdomainDetailPage() {
                     record={record}
                     subdomainName={subdomain.name}
                     domain={`${subdomain.name}.${subdomain.domain}`}
+                    rootDomain={subdomain.domain}
                     selected={selectedIds.has(record.id)}
                     onToggleSelect={toggleSelect}
                     onEdit={fetchSubdomain}

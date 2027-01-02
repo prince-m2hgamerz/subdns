@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { updateDnsRecord, deleteDnsRecord } from "@/lib/cloudflare";
+import * as cloudflare from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
-import { resolveOwnedSubdomainTarget } from "@/lib/dns-validation";
+import {
+  isCloudflareRecordMissingError,
+  normalizeDnsName,
+  resolveOwnedSubdomainTarget,
+  validateDnsRecordInput,
+} from "@/lib/dns-validation";
 import { buildDnsDryRunDiff, computeLeaseUpdateFields } from "@/lib/dns-ownership";
 import { inspectDnsTargetSafety } from "@/lib/abuse-detection";
 import { camelCaseKeys } from "@/lib/transform";
@@ -23,6 +28,8 @@ export async function PATCH(
   const urlObj = new URL(req.url);
   const body = await req.json();
   const {
+    type: requestedType,
+    name: requestedName,
     content,
     ttl,
     priority,
@@ -47,6 +54,17 @@ export async function PATCH(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  const recordType = String(record.type).toUpperCase();
+  if (
+    requestedType !== undefined &&
+    String(requestedType).trim().toUpperCase() !== recordType
+  ) {
+    return NextResponse.json(
+      { error: "DNS record type cannot be changed when editing; delete and recreate the record instead." },
+      { status: 400 },
+    );
+  }
+
   const subInfo = Array.isArray(record.subdomains)
     ? (record.subdomains[0] as { name: string; domain: string; status?: string } | undefined)
     : (record.subdomains as { name: string; domain: string; status?: string } | undefined);
@@ -61,16 +79,36 @@ export async function PATCH(
   const { data: rootDomain } = subInfo?.domain
     ? await supabase.from("root_domains").select("zone_id").eq("domain", subInfo.domain).maybeSingle()
     : { data: null };
-  const zoneId = rootDomain?.zone_id || undefined;
+  const zoneId =
+    rootDomain?.zone_id ||
+    (subInfo?.domain ? await cloudflare.findZoneIdByDomain?.(subInfo.domain) : null) ||
+    undefined;
 
-  const resolvedHost = subInfo
-    ? resolveOwnedSubdomainTarget(record.name, subInfo.name, subInfo.domain)
-    : null;
-  const fqdn = resolvedHost?.ok
-    ? resolvedHost.fqdn
-    : subInfo
-      ? `${subInfo.name}.${subInfo.domain}`
-      : String(record.name);
+  let nextName = String(record.name);
+  let fqdn = subInfo ? `${subInfo.name}.${subInfo.domain}` : String(record.name);
+
+  if (requestedName !== undefined && subInfo) {
+    const nextHost = resolveOwnedSubdomainTarget(requestedName, subInfo.name, subInfo.domain);
+    if (!nextHost.ok) {
+      return NextResponse.json({ error: nextHost.error }, { status: nextHost.status });
+    }
+    if (
+      recordType === "NS" &&
+      nextHost.relativeName === normalizeDnsName(subInfo.name)
+    ) {
+      return NextResponse.json(
+        { error: "NS records on the subdomain apex are managed via Delegated mode. Enter a child name instead." },
+        { status: 400 },
+      );
+    }
+    nextName = nextHost.relativeName;
+    fqdn = nextHost.fqdn;
+  } else if (subInfo) {
+    const resolvedHost = resolveOwnedSubdomainTarget(record.name, subInfo.name, subInfo.domain);
+    if (resolvedHost.ok) {
+      fqdn = resolvedHost.fqdn;
+    }
+  }
 
   const perm = await authorizeTokenScope(auth.context, {
     resource: "dns",
@@ -78,17 +116,51 @@ export async function PATCH(
     zoneId: zoneId ?? null,
     domain: subInfo?.domain ?? null,
     hostname: fqdn,
-    recordType: String(record.type).toUpperCase(),
+    recordType,
   }, req);
   if (!perm.allowed) {
     return NextResponse.json({ error: perm.error }, { status: perm.status });
   }
 
-  const nextContent = content ?? record.content;
+  const nextContent = content !== undefined ? String(content) : String(record.content);
+  const nextPriority =
+    priority !== undefined
+      ? (priority === null || priority === "" ? null : Number(priority))
+      : (record.priority ?? null);
+  if (
+    nextPriority !== null &&
+    (!Number.isInteger(nextPriority) || nextPriority < 0 || nextPriority > 65535)
+  ) {
+    return NextResponse.json(
+      { error: "Priority must be an integer between 0 and 65535" },
+      { status: 400 },
+    );
+  }
+
+  if (
+    content !== undefined ||
+    priority !== undefined ||
+    requestedName !== undefined
+  ) {
+    const validation = validateDnsRecordInput(recordType, nextContent, {
+      priority: nextPriority,
+    });
+    if (!validation.valid) {
+      return NextResponse.json(
+        { error: validation.error || `Invalid ${recordType} record value` },
+        { status: 400 },
+      );
+    }
+  }
+
+  const isProxiable = recordType === "A" || recordType === "AAAA" || recordType === "CNAME";
+  const effectiveProxied = isProxiable ? Boolean(proxied ?? record.proxied) : false;
+  const effectiveTtl = effectiveProxied ? 1 : (Number(ttl ?? record.ttl ?? 1) || 1);
+
   const targetSafety = inspectDnsTargetSafety({
-    type: String(record.type).toUpperCase(),
-    name: String(record.name),
-    content: String(nextContent),
+    type: recordType,
+    name: nextName,
+    content: nextContent,
     targetDomain: subInfo?.domain,
   });
   if (!targetSafety.allowed) {
@@ -108,15 +180,16 @@ export async function PATCH(
 
   if (dryRun) {
     const unchanged =
+      nextName === record.name &&
       nextContent === record.content &&
-      (ttl === undefined || ttl === record.ttl) &&
-      (proxied === undefined || proxied === record.proxied);
+      effectiveTtl === (record.ttl ?? 1) &&
+      effectiveProxied === Boolean(record.proxied);
     return NextResponse.json(
       buildDnsDryRunDiff({
         action: unchanged ? "unchanged" : "update",
         ownershipStatus: record.managed_by_subdns === false ? "unmanaged" : "owned",
         fqdn,
-        type: String(record.type).toUpperCase(),
+        type: recordType,
         before: {
           cloudflareId: record.cloudflare_id,
           content: record.content,
@@ -124,9 +197,9 @@ export async function PATCH(
           proxied: record.proxied,
         },
         after: {
-          content: String(nextContent),
-          ttl: ttl ?? record.ttl,
-          proxied: proxied ?? record.proxied,
+          content: nextContent,
+          ttl: effectiveTtl,
+          proxied: effectiveProxied,
           leaseExpiresAt:
             (leaseUpdates.lease_expires_at as string | undefined) ??
             record.lease_expires_at ??
@@ -138,40 +211,76 @@ export async function PATCH(
   }
 
   try {
-    if (record.cloudflare_id && (content !== undefined || ttl !== undefined || priority !== undefined || proxied !== undefined)) {
-      await updateDnsRecord(record.cloudflare_id, {
-        type: record.type,
-        name: record.name,
+    let nextCloudflareId = record.cloudflare_id as string | null;
+    const shouldSyncCloudflare =
+      content !== undefined ||
+      requestedName !== undefined ||
+      ttl !== undefined ||
+      priority !== undefined ||
+      proxied !== undefined;
+
+    if (shouldSyncCloudflare) {
+      const cfParams = {
+        type: recordType,
+        name: nextName,
         content: nextContent,
-        proxied: proxied ?? record.proxied,
-        ttl: ttl ?? record.ttl ?? 1,
-        ...(priority !== undefined ? { priority } : {}),
-      }, zoneId);
+        proxied: effectiveProxied,
+        ttl: effectiveTtl,
+        ...(nextPriority !== null ? { priority: nextPriority } : {}),
+      };
+
+      if (nextCloudflareId) {
+        try {
+          await cloudflare.updateDnsRecord(nextCloudflareId, cfParams, zoneId);
+        } catch (err) {
+          if (isCloudflareRecordMissingError(err)) {
+            const recreated = await cloudflare.createDnsRecord(cfParams, zoneId);
+            nextCloudflareId = recreated.result?.id ?? nextCloudflareId;
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        const created = await cloudflare.createDnsRecord(cfParams, zoneId);
+        nextCloudflareId = created.result?.id ?? nextCloudflareId;
+      }
     }
 
-    const coreUpdates = {
-      ...(content !== undefined && { content }),
-      ...(ttl !== undefined && { ttl }),
-      ...(priority !== undefined && { priority }),
-      ...(proxied !== undefined && { proxied }),
+    const coreUpdates: Record<string, unknown> = {
+      ...(requestedName !== undefined && { name: nextName }),
+      ...(content !== undefined && { content: nextContent }),
+      ...(ttl !== undefined || proxied !== undefined ? { ttl: effectiveTtl } : {}),
+      ...(priority !== undefined && { priority: nextPriority }),
+      ...(proxied !== undefined && { proxied: effectiveProxied }),
+      ...(nextCloudflareId && nextCloudflareId !== record.cloudflare_id ? { cloudflare_id: nextCloudflareId } : {}),
     };
 
-    const firstUpdate = await supabase
-      .from("dns_records")
-      .update({ ...coreUpdates, ...leaseUpdates })
-      .eq("id", id)
-      .select("*")
-      .single();
-    let updated = firstUpdate.data;
-
-    if (firstUpdate.error) {
-      const fallback = await supabase
+    const payloadWithLease = { ...coreUpdates, ...leaseUpdates };
+    let updated = record;
+    if (Object.keys(payloadWithLease).length > 0) {
+      const firstUpdate = await supabase
         .from("dns_records")
-        .update(coreUpdates)
+        .update(payloadWithLease)
         .eq("id", id)
         .select("*")
         .single();
-      updated = fallback.data;
+
+      if (firstUpdate.error) {
+        if (Object.keys(coreUpdates).length > 0) {
+          const fallback = await supabase
+            .from("dns_records")
+            .update(coreUpdates)
+            .eq("id", id)
+            .select("*")
+            .single();
+          if (fallback.error) {
+            return NextResponse.json({ error: fallback.error.message }, { status: 500 });
+          }
+          if (fallback.data) updated = fallback.data;
+        }
+      } else if (firstUpdate.data) {
+        updated = firstUpdate.data;
+      }
     }
 
     await logActivity({
@@ -263,10 +372,17 @@ export async function DELETE(
 
   try {
     if (record.cloudflare_id) {
-      await deleteDnsRecord(record.cloudflare_id, zoneId);
+      try {
+        await cloudflare.deleteDnsRecord(record.cloudflare_id, zoneId);
+      } catch (err) {
+        if (!isCloudflareRecordMissingError(err)) throw err;
+      }
     }
 
-    await supabase.from("dns_records").delete().eq("id", id);
+    const { error: delError } = await supabase.from("dns_records").delete().eq("id", id);
+    if (delError) {
+      return NextResponse.json({ error: delError.message }, { status: 500 });
+    }
     const subdomainName = subInfo ? `${subInfo.name}.${subInfo.domain}` : String(record.name);
 
     await logActivity({

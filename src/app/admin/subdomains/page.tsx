@@ -57,6 +57,7 @@ function AdminSubdomainsContent() {
   const [counts, setCounts] = useState<StatusCounts>({ total: 0, active: 0, suspended: 0, pending: 0 });
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string>("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [editModal, setEditModal] = useState<{ id: string; status: Subdomain["status"] } | null>(null);
@@ -94,13 +95,18 @@ function AdminSubdomainsContent() {
   const updateStatus = async () => {
     if (!editModal) return;
     setActionLoading(editModal.id);
+    setActionError("");
     try {
       const res = await fetch(`/api/admin/subdomains/${editModal.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: editModal.status }),
       });
-      if (!res.ok) throw new Error("Failed to update");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setActionError(data.error || `Failed to update status (${res.status})`);
+        return;
+      }
       const data: Subdomain = await res.json();
       setSubdomains((prev) => prev.map((s) => (s.id === editModal.id ? data : s)));
       setEditModal(null);
@@ -111,13 +117,18 @@ function AdminSubdomainsContent() {
 
   const restoreSubdomain = async (id: string) => {
     setActionLoading(id);
+    setActionError("");
     try {
       const res = await fetch(`/api/admin/subdomains/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "restore", status: "ACTIVE" }),
       });
-      if (!res.ok) throw new Error("Failed to restore");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setActionError(data.error || `Failed to restore subdomain (${res.status})`);
+        return;
+      }
       const data: Subdomain = await res.json();
       setSubdomains((prev) => prev.map((s) => (s.id === id ? data : s)));
     } finally {
@@ -127,9 +138,14 @@ function AdminSubdomainsContent() {
 
   const deleteSubdomain = async (id: string) => {
     setActionLoading(id);
+    setActionError("");
     try {
       const res = await fetch(`/api/admin/subdomains/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setActionError(data.error || `Failed to delete subdomain (${res.status})`);
+        return;
+      }
       setSubdomains((prev) => prev.filter((s) => s.id !== id));
       setDeleteConfirm(null);
     } finally {
@@ -160,6 +176,19 @@ function AdminSubdomainsContent() {
         <h1 className="text-xl font-medium tracking-tight">Subdomains</h1>
         <p className="mt-1 text-sm text-muted-foreground tabular-nums">{counts.total} total subdomains</p>
       </div>
+
+      {actionError && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-danger-muted px-4 py-3 text-sm text-danger">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError("")}
+            className="text-xs font-medium underline underline-offset-2"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {statItems.map((s) => (

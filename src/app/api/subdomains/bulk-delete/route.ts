@@ -3,6 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { deleteDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
+import { deleteSubdomainRows } from "@/lib/subdomain-delete";
 
 export async function POST(req: NextRequest) {
   const auth = await resolveAuthContext(req);
@@ -77,8 +78,10 @@ export async function POST(req: NextRequest) {
     }
 
     const subIds = subdomains.map((s) => s.id);
-    await supabase.from("dns_records").delete().in("subdomain_id", subIds);
-    await supabase.from("subdomains").delete().in("id", subIds);
+    const dbDel = await deleteSubdomainRows(subIds);
+    if (!dbDel.ok) {
+      return NextResponse.json({ error: dbDel.error }, { status: 500 });
+    }
 
     await logActivity({
       userId,

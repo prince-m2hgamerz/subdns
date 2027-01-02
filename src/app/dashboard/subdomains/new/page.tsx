@@ -35,6 +35,7 @@ export default function NewSubdomainPage() {
   const [agreedRules, setAgreedRules] = useState(false);
   const [agreedEnforcement, setAgreedEnforcement] = useState(false);
   const [acceptedAgreements, setAcceptedAgreements] = useState<Set<string>>(new Set());
+  const [kycVerified, setKycVerified] = useState(false);
 
   const [error, setError] = useState("");
   const [upgradeUrl, setUpgradeUrl] = useState<string | null>(null);
@@ -59,6 +60,32 @@ export default function NewSubdomainPage() {
         if (list.length > 0) {
           setAcceptedAgreements(new Set(list.map((a) => a.agreement_type).filter(Boolean) as string[]));
         }
+      })
+      .catch(() => {});
+
+    fetch("/api/user/kyc")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const verification = data?.verification as
+          | {
+              verification_status?: string;
+              full_name?: string;
+              date_of_birth?: string;
+              address?: string;
+              phone?: string;
+              purpose?: string;
+            }
+          | null
+          | undefined;
+        if (!verification) return;
+        if (verification.verification_status === "verified") {
+          setKycVerified(true);
+        }
+        if (verification.full_name) setFullName((prev) => prev || verification.full_name || "");
+        if (verification.date_of_birth) setDateOfBirth((prev) => prev || verification.date_of_birth || "");
+        if (verification.address) setAddress((prev) => prev || verification.address || "");
+        if (verification.phone) setPhone((prev) => prev || verification.phone || "");
+        if (verification.purpose) setPurpose((prev) => prev || verification.purpose || "");
       })
       .catch(() => {});
   }, []);
@@ -117,6 +144,10 @@ export default function NewSubdomainPage() {
   }
 
   function validateStep3() {
+    if (kycVerified) {
+      setError("");
+      return true;
+    }
     if (!fullName.trim()) {
       setError("Full name is required");
       return false;
@@ -143,7 +174,12 @@ export default function NewSubdomainPage() {
 
   function goNext() {
     if (step === 0 && !validateStep1()) return;
-    if (step === 1 && !validateStep2()) return;
+    if (step === 1) {
+      if (!validateStep2()) return;
+      setError("");
+      setStep(kycVerified ? 3 : 2);
+      return;
+    }
     if (step === 2 && !validateStep3()) return;
     setError("");
     setStep((s) => Math.min(s + 1, 4));
@@ -151,6 +187,10 @@ export default function NewSubdomainPage() {
 
   function goBack() {
     setError("");
+    if (step === 3 && kycVerified) {
+      setStep(1);
+      return;
+    }
     setStep((s) => Math.max(s - 1, 0));
   }
 
@@ -164,16 +204,17 @@ export default function NewSubdomainPage() {
     setUpgradeUrl(null);
     setLoading(true);
     try {
-      const kycRes = await fetch("/api/user/kyc", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fullName, dateOfBirth, address, phone, purpose }),
-      });
-      if (!kycRes.ok) {
-        const kycErr = await kycRes.json().catch(() => ({}));
-        setError(kycErr.error || "Identity verification failed");
-        setLoading(false);
-        return;
+      if (!kycVerified) {
+        const kycRes = await fetch("/api/user/kyc", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fullName, dateOfBirth, address, phone, purpose }),
+        });
+        if (!kycRes.ok) {
+          const kycErr = await kycRes.json().catch(() => ({}));
+          setError(kycErr.error || `Identity verification failed (${kycRes.status})`);
+          return;
+        }
       }
       const nextAccepted = new Set(acceptedAgreements);
       for (const agreementType of ["aup", "terms_of_service"]) {
@@ -204,7 +245,6 @@ export default function NewSubdomainPage() {
         const data = await res.json().catch(() => ({}));
         setError(data.error || `Failed to create subdomain (${res.status})`);
         setUpgradeUrl(data.upgradeUrl || (res.status === 429 || res.status === 403 ? "/dashboard/upgrade" : null));
-        setLoading(false);
         return;
       }
       const data = await res.json();
@@ -450,7 +490,9 @@ export default function NewSubdomainPage() {
           </CardContent>
           <CardFooter className="flex justify-between">
             <Button variant="ghost" onClick={goBack}>Back</Button>
-            <Button onClick={goNext}>Next: Identity Verification</Button>
+            <Button onClick={goNext}>
+              {kycVerified ? "Next: Agree to Rules" : "Next: Identity Verification"}
+            </Button>
           </CardFooter>
         </Card>
       )}

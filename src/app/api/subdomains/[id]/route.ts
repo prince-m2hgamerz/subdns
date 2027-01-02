@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { updateDnsRecord, deleteDnsRecord, createDnsRecord } from "@/lib/cloudflare";
+import * as cloudflare from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import { hasUnresolvedAbuseFlags, inspectDnsTargetSafety } from "@/lib/abuse-detection";
+import { isCloudflareRecordMissingError, validateDnsRecordInput } from "@/lib/dns-validation";
+import { deleteSubdomainRows } from "@/lib/subdomain-delete";
 import { camelCaseKeys } from "@/lib/transform";
 import { validateNameservers } from "@/lib/validate-nameservers";
 import { notify } from "@/lib/notifications";
@@ -94,7 +96,10 @@ export async function PATCH(
     .eq("domain", subdomain.domain)
     .maybeSingle();
 
-  const zoneId = rootDomain?.zone_id || undefined;
+  const zoneId =
+    rootDomain?.zone_id ||
+    (await cloudflare.findZoneIdByDomain?.(subdomain.domain)) ||
+    undefined;
   const effectiveType = newDnsMode === "DELEGATED" ? "NS" : String(type ?? subdomain.type ?? "CNAME").toUpperCase();
   const updatePerm = await authorizeTokenScope(auth.context, {
     resource: "subdomains",
@@ -113,6 +118,14 @@ export async function PATCH(
   const candidateTarget = target !== undefined ? target : subdomain.target;
 
   if (!isTargetDelegated && candidateTarget && (target !== undefined || type !== undefined || newDnsMode !== undefined)) {
+    const valCheck = validateDnsRecordInput(effectiveType, String(candidateTarget));
+    if (!valCheck.valid) {
+      return NextResponse.json(
+        { error: valCheck.error || `Invalid ${effectiveType} target` },
+        { status: 400 },
+      );
+    }
+
     const targetSafety = inspectDnsTargetSafety({
       type: effectiveType,
       name: subdomain.name,
@@ -198,16 +211,15 @@ export async function PATCH(
       }
       for (const cfId of cfIds) {
         try {
-          await deleteDnsRecord(cfId, zoneId);
+          await cloudflare.deleteDnsRecord(cfId, zoneId);
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          if (!/record does not exist|not found/i.test(msg)) throw err;
+          if (!isCloudflareRecordMissingError(err)) throw err;
         }
       }
       await supabase.from("dns_records").delete().eq("subdomain_id", id);
 
       for (const ns of nameservers) {
-        const cfRecord = await createDnsRecord({
+        const cfRecord = await cloudflare.createDnsRecord({
           type: "NS",
           name: subdomain.name,
           content: ns,
@@ -229,7 +241,11 @@ export async function PATCH(
     } else if (switchingToStandard) {
       for (const record of subdomain.dns_records || []) {
         if (record.cloudflare_id) {
-          await deleteDnsRecord(record.cloudflare_id as string, zoneId);
+          try {
+            await cloudflare.deleteDnsRecord(record.cloudflare_id as string, zoneId);
+          } catch (err) {
+            if (!isCloudflareRecordMissingError(err)) throw err;
+          }
         }
       }
       await supabase.from("dns_records").delete().eq("subdomain_id", id);
@@ -239,7 +255,7 @@ export async function PATCH(
       const newProxied = proxied ?? subdomain.proxied;
 
       if (newTarget) {
-        const cfRecord = await createDnsRecord({
+        const cfRecord = await cloudflare.createDnsRecord({
           type: newType,
           name: subdomain.name,
           content: newTarget,
@@ -265,7 +281,7 @@ export async function PATCH(
         }
       }
     } else if (isStandard && subdomain.cloudflare_id) {
-      await updateDnsRecord(subdomain.cloudflare_id, {
+      await cloudflare.updateDnsRecord(subdomain.cloudflare_id, {
         type: type ?? subdomain.type,
         name: subdomain.name,
         content: target ?? subdomain.target,
@@ -350,7 +366,10 @@ export async function DELETE(
     .eq("domain", subdomain.domain)
     .maybeSingle();
 
-  const zoneId = rootDomain?.zone_id || undefined;
+  const zoneId =
+    rootDomain?.zone_id ||
+    (await cloudflare.findZoneIdByDomain?.(subdomain.domain)) ||
+    undefined;
   const delPerm = await authorizeTokenScope(auth.context, {
     resource: "subdomains",
     operation: "DELETE",
@@ -375,17 +394,18 @@ export async function DELETE(
 
     for (const cfId of cfIdsToDelete) {
       try {
-        await deleteDnsRecord(cfId, zoneId);
+        await cloudflare.deleteDnsRecord(cfId, zoneId);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!/record does not exist|not found/i.test(msg)) {
+        if (!isCloudflareRecordMissingError(err)) {
           throw err;
         }
       }
     }
 
-    await supabase.from("dns_records").delete().eq("subdomain_id", id);
-    await supabase.from("subdomains").delete().eq("id", id);
+    const dbDel = await deleteSubdomainRows([id]);
+    if (!dbDel.ok) {
+      return NextResponse.json({ error: dbDel.error }, { status: 500 });
+    }
 
     await logActivity({
       userId,

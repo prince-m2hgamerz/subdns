@@ -35,14 +35,17 @@ const TTL_OPTIONS = [
 export function AddRecordForm({
   subdomainId,
   subdomainName,
+  domain,
   onAdded,
 }: {
   subdomainId: string;
   subdomainName: string;
+  domain?: string;
   onAdded: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [type, setType] = useState("A");
+  const [name, setName] = useState("@");
   const [content, setContent] = useState("");
   const [ttl, setTtl] = useState("1");
   const [priority, setPriority] = useState("");
@@ -59,6 +62,27 @@ export function AddRecordForm({
   const isSrv = type === "SRV";
   const showPriority = type === "MX" || isSrv;
   const showProxied = type === "A" || type === "AAAA" || type === "CNAME";
+
+  const resolvedPreviewHost = (() => {
+    const base = domain ? `${subdomainName}.${domain}` : subdomainName;
+    if (isSrv) {
+      const label = [srvService.trim(), srvProtocol.trim()].filter(Boolean).join(".");
+      return label ? `${label}.${base}` : base;
+    }
+    const clean = name.trim().replace(/\.+$/, "");
+    if (!clean || clean === "@" || clean === subdomainName || clean === base) return base;
+    if (clean.endsWith(`.${base}`) || clean.endsWith(`.${subdomainName}`)) {
+      return clean.endsWith(`.${base}`) ? clean : `${clean}.${domain || ""}`.replace(/\.$/, "");
+    }
+    return `${clean}.${base}`;
+  })();
+
+  const resolveApiName = () => {
+    if (isSrv) return `${srvService.trim()}.${srvProtocol}.${subdomainName}`;
+    const clean = name.trim();
+    if (!clean || clean === "@") return subdomainName;
+    return clean;
+  };
 
   const getContent = () => {
     if (isSrv) return `${priority || "10"} ${srvWeight} ${srvPort} ${content}`;
@@ -92,9 +116,9 @@ export function AddRecordForm({
         body: JSON.stringify({
           subdomainId,
           type,
-          name: isSrv ? `${srvService}.${srvProtocol}.${subdomainName}` : undefined,
+          name: resolveApiName(),
           content: getContent(),
-          ttl: parseInt(ttl) || 1,
+          ttl: showProxied && proxied ? 1 : (parseInt(ttl) || 1),
           ...(showPriority && priority ? { priority: parseInt(priority) } : {}),
           proxied: showProxied ? proxied : false,
         }),
@@ -107,6 +131,7 @@ export function AddRecordForm({
         throw new Error(errMsg);
       }
       toast({ title: "Record added", variant: "success" });
+      setName("@");
       setContent("");
       setType("A");
       setPriority("");
@@ -183,6 +208,22 @@ export function AddRecordForm({
               </div>
             </div>
 
+            {!isSrv && (
+              <div className="space-y-2">
+                <Label htmlFor="add-record-name">Name (use @ for subdomain root)</Label>
+                <Input
+                  id="add-record-name"
+                  placeholder="Use @ for root (e.g. www, _verify)"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="font-mono"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Full hostname: <span className="font-mono text-foreground">{resolvedPreviewHost}</span>
+                </p>
+              </div>
+            )}
+
             {isSrv && (
               <>
                 <div className="grid grid-cols-2 gap-4">
@@ -235,6 +276,22 @@ export function AddRecordForm({
                   className="font-mono"
                   required
                 />
+              </div>
+            )}
+
+            {!isSrv && (
+              <div className="space-y-2">
+                <Label htmlFor="add-record-name">Name (use @ for subdomain root)</Label>
+                <Input
+                  id="add-record-name"
+                  placeholder="Use @ for root (e.g. www, _verify)"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="font-mono"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Full hostname: <span className="font-mono text-foreground">{resolvedPreviewHost}</span>
+                </p>
               </div>
             )}
 
