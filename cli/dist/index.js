@@ -537,7 +537,7 @@ dnsCmd
 });
 dnsCmd
     .command("add <subdomainIdOrName>")
-    .description("Add a DNS record (A, AAAA, CNAME, TXT, MX, NS, SRV, CAA)")
+    .description("Add a DNS record (A, AAAA, CNAME, TXT, MX, NS, SRV, CAA, HTTPS, SVCB, TLSA, SMIMEA, SSHFP, CERT, DNSKEY, DS, LOC, NAPTR, OPENPGPKEY, PTR)")
     .requiredOption("-t, --type <type>", "Record type")
     .option("-n, --name <name>", "Host label relative to subdomain")
     .option("-c, --content <content>", "Record content/value")

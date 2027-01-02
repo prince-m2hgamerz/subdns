@@ -433,6 +433,41 @@ export const PHASE_1_RECORD_TYPES = [
   "CAA",
 ] as const;
 
+export const PHASE_2_RECORD_TYPES = [
+  "CERT",
+  "DNSKEY",
+  "DS",
+  "HTTPS",
+  "LOC",
+  "NAPTR",
+  "OPENPGPKEY",
+  "PTR",
+  "SMIMEA",
+  "SSHFP",
+  "SVCB",
+  "TLSA",
+] as const;
+
+export const ALL_RECORD_TYPES = [
+  ...PHASE_1_RECORD_TYPES,
+  ...PHASE_2_RECORD_TYPES,
+] as const;
+
+export const STRUCTURED_DATA_RECORD_TYPES = new Set([
+  "SRV",
+  "CAA",
+  "HTTPS",
+  "SVCB",
+  "TLSA",
+  "SMIMEA",
+  "SSHFP",
+  "CERT",
+  "DNSKEY",
+  "DS",
+  "LOC",
+  "NAPTR",
+]);
+
 export const PROXIABLE_RECORD_TYPES = new Set(["A", "AAAA", "CNAME"]);
 
 export function isProxiableRecordType(type: string): boolean {
@@ -470,6 +505,35 @@ export function isCloudflareRecordMissingError(err: unknown): boolean {
   return /record does not exist|could not find|not found|could not route to|81044|7003/i.test(
     msg,
   );
+}
+
+function parseNumberInRange(
+  val: unknown,
+  label: string,
+  min: number,
+  max: number,
+): { ok: true; value: number } | { ok: false; error: string } {
+  const n =
+    typeof val === "number"
+      ? val
+      : typeof val === "string" && /^-?\d+(?:\.\d+)?$/.test(val.trim())
+        ? Number(val.trim())
+        : NaN;
+  if (!Number.isFinite(n) || n < min || n > max) {
+    return { ok: false, error: `${label} must be a number between ${min} and ${max}` };
+  }
+  return { ok: true, value: n };
+}
+
+export function isValidHexString(value: string): boolean {
+  const clean = value.trim().replace(/\s+/g, "");
+  return clean.length >= 2 && clean.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(clean);
+}
+
+export function isValidBase64String(value: string): boolean {
+  const clean = value.trim().replace(/\s+/g, "");
+  if (clean.length < 4 || clean.length % 4 !== 0) return false;
+  return /^[A-Za-z0-9+/]+={0,2}$/.test(clean);
 }
 
 function parseIntInRange(
@@ -660,6 +724,446 @@ export function validateDnsRecordInput(
           value: parsed.value,
         },
       };
+    }
+    case "HTTPS":
+    case "SVCB": {
+      let priorityVal: unknown;
+      let targetVal: string;
+      let svcParamsVal: string;
+
+      if (data) {
+        priorityVal = data.priority;
+        targetVal = String(data.target ?? "").trim();
+        svcParamsVal = String(data.value ?? "").trim();
+      } else {
+        const m = trimmed.match(/^(\d+)\s+(\S+)(?:\s+(.*))?$/);
+        if (!m) {
+          return {
+            valid: false,
+            error: `${upperType} record format: <priority> <target> [params]`,
+          };
+        }
+        priorityVal = m[1];
+        targetVal = m[2];
+        svcParamsVal = (m[3] || "").trim();
+      }
+
+      const prio = parseIntInRange(priorityVal, `${upperType} priority`, 0, 65535);
+      if (!prio.ok) return { valid: false, error: prio.error };
+      if (targetVal !== "." && !isValidDnsHostnameTarget(targetVal)) {
+        return {
+          valid: false,
+          error: `${upperType} target must be a valid hostname or '.'`,
+        };
+      }
+      if (prio.value === 0 && svcParamsVal) {
+        return {
+          valid: false,
+          error: `${upperType} alias mode (priority 0) must not include service parameters`,
+        };
+      }
+
+      const normalized = `${prio.value} ${targetVal}${svcParamsVal ? ` ${svcParamsVal}` : ""}`;
+      return {
+        valid: true,
+        priority: prio.value,
+        normalizedContent: normalized,
+        cfData: {
+          priority: prio.value,
+          target: targetVal,
+          value: svcParamsVal,
+        },
+      };
+    }
+    case "TLSA":
+    case "SMIMEA": {
+      let usageVal: unknown;
+      let selectorVal: unknown;
+      let matchingVal: unknown;
+      let certHex: string;
+
+      if (data) {
+        usageVal = data.usage;
+        selectorVal = data.selector;
+        matchingVal = data.matching_type ?? data.matchingType;
+        certHex = String(data.certificate ?? "").trim().replace(/\s+/g, "");
+      } else {
+        const parts = trimmed.split(/\s+/);
+        if (parts.length !== 4) {
+          return {
+            valid: false,
+            error: `${upperType} record format: <usage> <selector> <matching_type> <certificate_hex>`,
+          };
+        }
+        [usageVal, selectorVal, matchingVal, certHex] = parts;
+      }
+
+      const usage = parseIntInRange(usageVal, `${upperType} usage`, 0, 3);
+      if (!usage.ok) return { valid: false, error: usage.error };
+      const selector = parseIntInRange(selectorVal, `${upperType} selector`, 0, 1);
+      if (!selector.ok) return { valid: false, error: selector.error };
+      const matching = parseIntInRange(matchingVal, `${upperType} matching type`, 0, 2);
+      if (!matching.ok) return { valid: false, error: matching.error };
+      if (!isValidHexString(certHex)) {
+        return {
+          valid: false,
+          error: `${upperType} certificate must be a valid even-length hexadecimal string`,
+        };
+      }
+
+      return {
+        valid: true,
+        normalizedContent: `${usage.value} ${selector.value} ${matching.value} ${certHex}`,
+        cfData: {
+          usage: usage.value,
+          selector: selector.value,
+          matching_type: matching.value,
+          certificate: certHex,
+        },
+      };
+    }
+    case "SSHFP": {
+      let algVal: unknown;
+      let fpTypeVal: unknown;
+      let fpHex: string;
+
+      if (data) {
+        algVal = data.algorithm;
+        fpTypeVal = data.type;
+        fpHex = String(data.fingerprint ?? "").trim().replace(/\s+/g, "");
+      } else {
+        const parts = trimmed.split(/\s+/);
+        if (parts.length !== 3) {
+          return {
+            valid: false,
+            error: "SSHFP record format: <algorithm> <type> <fingerprint_hex>",
+          };
+        }
+        [algVal, fpTypeVal, fpHex] = parts;
+      }
+
+      const alg = parseIntInRange(algVal, "SSHFP algorithm", 1, 255);
+      if (!alg.ok) return { valid: false, error: alg.error };
+      const fpType = parseIntInRange(fpTypeVal, "SSHFP fingerprint type", 1, 255);
+      if (!fpType.ok) return { valid: false, error: fpType.error };
+      if (!isValidHexString(fpHex)) {
+        return {
+          valid: false,
+          error: "SSHFP fingerprint must be a valid even-length hexadecimal string",
+        };
+      }
+
+      return {
+        valid: true,
+        normalizedContent: `${alg.value} ${fpType.value} ${fpHex}`,
+        cfData: {
+          algorithm: alg.value,
+          type: fpType.value,
+          fingerprint: fpHex,
+        },
+      };
+    }
+    case "CERT": {
+      let certTypeVal: unknown;
+      let keyTagVal: unknown;
+      let algVal: unknown;
+      let certB64: string;
+
+      if (data) {
+        certTypeVal = data.type ?? data.certType;
+        keyTagVal = data.key_tag ?? data.keyTag;
+        algVal = data.algorithm;
+        certB64 = String(data.certificate ?? "").trim().replace(/\s+/g, "");
+      } else {
+        const parts = trimmed.split(/\s+/);
+        if (parts.length !== 4) {
+          return {
+            valid: false,
+            error: "CERT record format: <cert_type> <key_tag> <algorithm> <certificate_base64>",
+          };
+        }
+        [certTypeVal, keyTagVal, algVal, certB64] = parts;
+      }
+
+      const certType = parseIntInRange(certTypeVal, "CERT type", 0, 65535);
+      if (!certType.ok) return { valid: false, error: certType.error };
+      const keyTag = parseIntInRange(keyTagVal, "CERT key tag", 0, 65535);
+      if (!keyTag.ok) return { valid: false, error: keyTag.error };
+      const alg = parseIntInRange(algVal, "CERT algorithm", 0, 255);
+      if (!alg.ok) return { valid: false, error: alg.error };
+      if (!isValidBase64String(certB64)) {
+        return { valid: false, error: "CERT certificate must be valid Base64" };
+      }
+
+      return {
+        valid: true,
+        normalizedContent: `${certType.value} ${keyTag.value} ${alg.value} ${certB64}`,
+        cfData: {
+          type: certType.value,
+          key_tag: keyTag.value,
+          algorithm: alg.value,
+          certificate: certB64,
+        },
+      };
+    }
+    case "DNSKEY": {
+      let flagsVal: unknown;
+      let protoVal: unknown;
+      let algVal: unknown;
+      let pubKeyB64: string;
+
+      if (data) {
+        flagsVal = data.flags;
+        protoVal = data.protocol ?? 3;
+        algVal = data.algorithm;
+        pubKeyB64 = String(data.public_key ?? data.publicKey ?? "").trim().replace(/\s+/g, "");
+      } else {
+        const parts = trimmed.split(/\s+/);
+        if (parts.length !== 4) {
+          return {
+            valid: false,
+            error: "DNSKEY record format: <flags> 3 <algorithm> <public_key_base64>",
+          };
+        }
+        [flagsVal, protoVal, algVal, pubKeyB64] = parts;
+      }
+
+      const flags = parseIntInRange(flagsVal, "DNSKEY flags", 0, 65535);
+      if (!flags.ok) return { valid: false, error: flags.error };
+      const proto = parseIntInRange(protoVal, "DNSKEY protocol", 3, 3);
+      if (!proto.ok) return { valid: false, error: "DNSKEY protocol must be 3 (DNSSEC)" };
+      const alg = parseIntInRange(algVal, "DNSKEY algorithm", 0, 255);
+      if (!alg.ok) return { valid: false, error: alg.error };
+      if (!isValidBase64String(pubKeyB64)) {
+        return { valid: false, error: "DNSKEY public key must be valid Base64" };
+      }
+
+      return {
+        valid: true,
+        normalizedContent: `${flags.value} 3 ${alg.value} ${pubKeyB64}`,
+        cfData: {
+          flags: flags.value,
+          protocol: 3,
+          algorithm: alg.value,
+          public_key: pubKeyB64,
+        },
+      };
+    }
+    case "DS": {
+      let keyTagVal: unknown;
+      let algVal: unknown;
+      let digestTypeVal: unknown;
+      let digestHex: string;
+
+      if (data) {
+        keyTagVal = data.key_tag ?? data.keyTag;
+        algVal = data.algorithm ?? 13;
+        digestTypeVal = data.digest_type ?? data.digestType;
+        digestHex = String(data.digest ?? "").trim().replace(/\s+/g, "");
+      } else {
+        const parts = trimmed.split(/\s+/);
+        if (parts.length !== 4) {
+          return {
+            valid: false,
+            error: "DS record format: <key_tag> <algorithm> <digest_type> <digest_hex>",
+          };
+        }
+        [keyTagVal, algVal, digestTypeVal, digestHex] = parts;
+      }
+
+      const keyTag = parseIntInRange(keyTagVal, "DS key tag", 0, 65535);
+      if (!keyTag.ok) return { valid: false, error: keyTag.error };
+      const alg = parseIntInRange(algVal, "DS algorithm", 0, 255);
+      if (!alg.ok) return { valid: false, error: alg.error };
+      const digestType = parseIntInRange(digestTypeVal, "DS digest type", 1, 255);
+      if (!digestType.ok) return { valid: false, error: digestType.error };
+      if (!isValidHexString(digestHex)) {
+        return { valid: false, error: "DS digest must be a valid even-length hexadecimal string" };
+      }
+
+      return {
+        valid: true,
+        normalizedContent: `${keyTag.value} ${alg.value} ${digestType.value} ${digestHex}`,
+        cfData: {
+          key_tag: keyTag.value,
+          algorithm: alg.value,
+          digest_type: digestType.value,
+          digest: digestHex,
+        },
+      };
+    }
+    case "LOC": {
+      let latDegVal: unknown;
+      let latMinVal: unknown;
+      let latSecVal: unknown;
+      let latDir: string;
+      let longDegVal: unknown;
+      let longMinVal: unknown;
+      let longSecVal: unknown;
+      let longDir: string;
+      let altVal: unknown;
+      let sizeVal: unknown;
+      let horzVal: unknown;
+      let vertVal: unknown;
+
+      if (data) {
+        latDegVal = data.lat_degrees;
+        latMinVal = data.lat_minutes ?? 0;
+        latSecVal = data.lat_seconds ?? 0;
+        latDir = String(data.lat_direction ?? "N").trim().toUpperCase();
+        longDegVal = data.long_degrees;
+        longMinVal = data.long_minutes ?? 0;
+        longSecVal = data.long_seconds ?? 0;
+        longDir = String(data.long_direction ?? "E").trim().toUpperCase();
+        altVal = data.altitude ?? 0;
+        sizeVal = data.size ?? 0;
+        horzVal = data.precision_horz ?? 0;
+        vertVal = data.precision_vert ?? 0;
+      } else {
+        const m = trimmed.match(
+          /^(\d+)\s+(\d+)\s+(\d+(?:\.\d+)?)\s+([NS])\s+(\d+)\s+(\d+)\s+(\d+(?:\.\d+)?)\s+([EW])\s+(-?\d+(?:\.\d+)?)m?\s+(\d+(?:\.\d+)?)m?\s+(\d+(?:\.\d+)?)m?\s+(\d+(?:\.\d+)?)m?$/i,
+        );
+        if (!m) {
+          return {
+            valid: false,
+            error: "LOC format: <latD> <latM> <latS> <N|S> <lonD> <lonM> <lonS> <E|W> <alt>m <size>m <horz>m <vert>m",
+          };
+        }
+        latDegVal = m[1];
+        latMinVal = m[2];
+        latSecVal = m[3];
+        latDir = m[4].toUpperCase();
+        longDegVal = m[5];
+        longMinVal = m[6];
+        longSecVal = m[7];
+        longDir = m[8].toUpperCase();
+        altVal = m[9];
+        sizeVal = m[10];
+        horzVal = m[11];
+        vertVal = m[12];
+      }
+
+      const latDeg = parseIntInRange(latDegVal, "Latitude degrees", 0, 90);
+      if (!latDeg.ok) return { valid: false, error: latDeg.error };
+      const latMin = parseIntInRange(latMinVal, "Latitude minutes", 0, 59);
+      if (!latMin.ok) return { valid: false, error: latMin.error };
+      const latSec = parseNumberInRange(latSecVal, "Latitude seconds", 0, 59.999);
+      if (!latSec.ok) return { valid: false, error: latSec.error };
+      if (latDir !== "N" && latDir !== "S") {
+        return { valid: false, error: "Latitude direction must be N or S" };
+      }
+
+      const longDeg = parseIntInRange(longDegVal, "Longitude degrees", 0, 180);
+      if (!longDeg.ok) return { valid: false, error: longDeg.error };
+      const longMin = parseIntInRange(longMinVal, "Longitude minutes", 0, 59);
+      if (!longMin.ok) return { valid: false, error: longMin.error };
+      const longSec = parseNumberInRange(longSecVal, "Longitude seconds", 0, 59.999);
+      if (!longSec.ok) return { valid: false, error: longSec.error };
+      if (longDir !== "E" && longDir !== "W") {
+        return { valid: false, error: "Longitude direction must be E or W" };
+      }
+
+      const alt = parseNumberInRange(altVal, "Altitude", -100000, 42849672.95);
+      if (!alt.ok) return { valid: false, error: alt.error };
+      const size = parseNumberInRange(sizeVal, "Size", 0, 90000000);
+      if (!size.ok) return { valid: false, error: size.error };
+      const horz = parseNumberInRange(horzVal, "Horizontal precision", 0, 90000000);
+      if (!horz.ok) return { valid: false, error: horz.error };
+      const vert = parseNumberInRange(vertVal, "Vertical precision", 0, 90000000);
+      if (!vert.ok) return { valid: false, error: vert.error };
+
+      return {
+        valid: true,
+        normalizedContent: `${latDeg.value} ${latMin.value} ${latSec.value} ${latDir} ${longDeg.value} ${longMin.value} ${longSec.value} ${longDir} ${alt.value}m ${size.value}m ${horz.value}m ${vert.value}m`,
+        cfData: {
+          lat_degrees: latDeg.value,
+          lat_minutes: latMin.value,
+          lat_seconds: latSec.value,
+          lat_direction: latDir,
+          long_degrees: longDeg.value,
+          long_minutes: longMin.value,
+          long_seconds: longSec.value,
+          long_direction: longDir,
+          altitude: alt.value,
+          size: size.value,
+          precision_horz: horz.value,
+          precision_vert: vert.value,
+        },
+      };
+    }
+    case "NAPTR": {
+      let orderVal: unknown;
+      let prefVal: unknown;
+      let flagsStr: string;
+      let serviceStr: string;
+      let regexStr: string;
+      let replacementStr: string;
+
+      if (data) {
+        orderVal = data.order;
+        prefVal = data.preference;
+        flagsStr = String(data.flags ?? "").trim();
+        serviceStr = String(data.service ?? "").trim();
+        regexStr = String(data.regex ?? "").trim();
+        replacementStr = String(data.replacement ?? "").trim();
+      } else {
+        const m = trimmed.match(
+          /^(\d+)\s+(\d+)\s+"([^"]*)"\s+"([^"]*)"\s+"([^"]*)"(?:\s+(\S+))?$/,
+        );
+        if (!m) {
+          return {
+            valid: false,
+            error: 'NAPTR record format: <order> <preference> "<flags>" "<service>" "<regex>" [replacement]',
+          };
+        }
+        orderVal = m[1];
+        prefVal = m[2];
+        flagsStr = m[3];
+        serviceStr = m[4];
+        regexStr = m[5];
+        replacementStr = (m[6] || ".").trim();
+      }
+
+      const order = parseIntInRange(orderVal, "NAPTR order", 0, 65535);
+      if (!order.ok) return { valid: false, error: order.error };
+      const pref = parseIntInRange(prefVal, "NAPTR preference", 0, 65535);
+      if (!pref.ok) return { valid: false, error: pref.error };
+      if (!flagsStr) {
+        return { valid: false, error: "NAPTR flags are required" };
+      }
+      if (!serviceStr) {
+        return { valid: false, error: "NAPTR service is required" };
+      }
+      const repClean = replacementStr || ".";
+      if (repClean !== "." && !isValidDnsHostnameTarget(repClean)) {
+        return { valid: false, error: "NAPTR replacement must be a valid hostname or '.'" };
+      }
+
+      return {
+        valid: true,
+        normalizedContent: `${order.value} ${pref.value} "${flagsStr}" "${serviceStr}" "${regexStr}" ${repClean}`,
+        cfData: {
+          order: order.value,
+          preference: pref.value,
+          flags: flagsStr,
+          service: serviceStr,
+          regex: regexStr,
+          replacement: repClean,
+        },
+      };
+    }
+    case "OPENPGPKEY": {
+      const cleanB64 = trimmed.replace(/\s+/g, "");
+      if (!isValidBase64String(cleanB64)) {
+        return { valid: false, error: "OPENPGPKEY public key must be valid Base64" };
+      }
+      return { valid: true, normalizedContent: cleanB64, cfContent: cleanB64 };
+    }
+    case "PTR": {
+      if (!isValidDnsHostnameTarget(trimmed)) {
+        return { valid: false, error: "Invalid PTR domain name: enter a valid hostname" };
+      }
+      return { valid: true, normalizedContent: trimmed, cfContent: trimmed };
     }
     default:
       return { valid: false, error: `Unsupported record type: ${upperType}` };

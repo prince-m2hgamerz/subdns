@@ -1,4 +1,5 @@
 import {
+  STRUCTURED_DATA_RECORD_TYPES,
   formatTxtForCloudflare,
   validateDnsRecordInput,
   type DnsValidationResult,
@@ -142,7 +143,7 @@ function prepareCloudflareDnsPayload(params: {
   if (params.content !== undefined) {
     if (upperType === "TXT") {
       payload.content = formatTxtForCloudflare(params.content);
-    } else if (upperType === "SRV" || upperType === "CAA") {
+    } else if (upperType && STRUCTURED_DATA_RECORD_TYPES.has(upperType)) {
       const checked = validateDnsRecordInput(upperType, params.content, {
         priority: params.priority ?? null,
       });

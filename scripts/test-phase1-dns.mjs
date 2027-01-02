@@ -476,20 +476,20 @@ await test("Phase 1: Enforce NS child-only rule, comment <=100 chars, CAA/SRV ab
   );
   assert.equal(unsafeSrv.status, 403);
 
-  // Phase 2 type not yet accepted in Phase 1
-  const phase2Blocked = await dnsRoute.POST(
+  // Truly unsupported record type rejected cleanly
+  const unsupportedRes = await dnsRoute.POST(
     new Request("http://localhost/api/dns", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         subdomainId: "sub-1",
-        type: "TLSA",
+        type: "UNSUPPORTED_TYPE",
         name: "_443._tcp.app",
         content: "3 1 1 abcdef",
       }),
     }),
   );
-  assert.equal(phase2Blocked.status, 400);
+  assert.equal(unsupportedRes.status, 400);
 
   // Suspended subdomain blocked
   const suspRes = await dnsRoute.POST(

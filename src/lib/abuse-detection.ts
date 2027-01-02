@@ -320,7 +320,7 @@ export function inspectDnsTargetSafety(params: {
   const content = String(params.content || "").trim();
   const structuredTarget =
     params.data && typeof params.data === "object"
-      ? String(params.data.target ?? params.data.value ?? "").trim()
+      ? String(params.data.target ?? params.data.replacement ?? params.data.value ?? "").trim()
       : "";
   const effectiveTarget = structuredTarget || content;
   const cleanHost = effectiveTarget.toLowerCase().replace(/\.+$/, "");
@@ -344,8 +344,50 @@ export function inspectDnsTargetSafety(params: {
     }
   }
 
-  if (type === "CNAME" || type === "MX" || type === "NS" || type === "SRV" || type === "CAA") {
-    let hostPart = cleanHost.split(/\s+/).pop() || cleanHost;
+  // Check ipv4hint / ipv6hint embedded in HTTPS / SVCB parameter values
+  if (type === "HTTPS" || type === "SVCB") {
+    const rawParams =
+      params.data && typeof params.data === "object"
+        ? String(params.data.value ?? "")
+        : content;
+    const hintMatches = rawParams.matchAll(/\b(?:ipv4hint|ipv6hint)=["']?([^\s"']+)["']?/gi);
+    for (const match of hintMatches) {
+      const ips = match[1].split(",").map((s) => s.trim()).filter(Boolean);
+      for (const ip of ips) {
+        const ipProblem = isDisallowedPublicIp(ip);
+        if (ipProblem) {
+          signals.push({
+            name: "disallowed_internal_ip_hint",
+            points: 95,
+            detail: `${type} IP hint "${ip}": ${ipProblem}`,
+          });
+        }
+        if (KNOWN_MALICIOUS_IPS.has(ip.toLowerCase()) || params.blockedIps?.includes(ip.toLowerCase())) {
+          signals.push({
+            name: "blocklisted_ip_hint",
+            points: 100,
+            detail: `${type} IP hint "${ip}" is blocklisted for abuse`,
+          });
+        }
+      }
+    }
+  }
+
+  if (
+    type === "CNAME" ||
+    type === "MX" ||
+    type === "NS" ||
+    type === "SRV" ||
+    type === "CAA" ||
+    type === "PTR" ||
+    type === "HTTPS" ||
+    type === "SVCB" ||
+    type === "NAPTR"
+  ) {
+    let hostPart =
+      !structuredTarget && (type === "HTTPS" || type === "SVCB")
+        ? (cleanHost.split(/\s+/)[1] || cleanHost)
+        : (cleanHost.split(/\s+/).pop() || cleanHost);
     hostPart = hostPart.replace(/^"|"$/g, "");
     if (/^https?:\/\//i.test(hostPart)) {
       try {
@@ -377,7 +419,7 @@ export function inspectDnsTargetSafety(params: {
       });
     }
 
-    if (isIP(hostPart) && type !== "CAA") {
+    if (isIP(hostPart) && type !== "CAA" && type !== "HTTPS" && type !== "SVCB") {
       signals.push({
         name: "ip_literal_in_hostname_record",
         points: 45,

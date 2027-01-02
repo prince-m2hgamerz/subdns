@@ -21,6 +21,18 @@ const typeBadgeClass: Record<string, string> = {
   SRV: "bg-danger-muted text-danger",
   CAA: "bg-accent-muted text-accent",
   NS: "bg-warning-muted text-warning",
+  HTTPS: "bg-info-muted text-info",
+  SVCB: "bg-info-muted text-info",
+  TLSA: "bg-accent-muted text-accent",
+  SMIMEA: "bg-accent-muted text-accent",
+  SSHFP: "bg-secondary text-foreground",
+  CERT: "bg-secondary text-foreground",
+  DNSKEY: "bg-warning-muted text-warning",
+  DS: "bg-warning-muted text-warning",
+  LOC: "bg-success-muted text-success",
+  NAPTR: "bg-secondary text-foreground",
+  OPENPGPKEY: "bg-accent-muted text-accent",
+  PTR: "bg-secondary text-foreground",
 };
 
 export function DnsRecordRow({

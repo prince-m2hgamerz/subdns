@@ -23,7 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  PHASE_1_RECORD_TYPES,
+  ALL_RECORD_TYPES,
   formatTxtForCloudflare,
   isProxiableRecordType,
   parseCaaValue,
@@ -119,6 +119,128 @@ function getInitialCaa(record?: DnsRecord) {
   return { flags: "0", tag: "issue" as const, value: "" };
 }
 
+function getInitialDataMap(record?: DnsRecord): Record<string, string> {
+  const d = (record?.data as Record<string, unknown> | null | undefined) ?? {};
+  const t = (record?.type || "").toUpperCase();
+  const c = (record?.content || "").trim();
+
+  if (t === "HTTPS" || t === "SVCB") {
+    const parts = c.match(/^(\d+)\s+(\S+)(?:\s+(.*))?$/);
+    return {
+      priority: String(d.priority ?? (parts ? parts[1] : record?.priority ?? "1")),
+      target: String(d.target ?? (parts ? parts[2] : "")),
+      value: String(d.value ?? (parts?.[3] || "")),
+    };
+  }
+  if (t === "TLSA" || t === "SMIMEA") {
+    const parts = c.split(/\s+/);
+    return {
+      usage: String(d.usage ?? parts[0] ?? ""),
+      selector: String(d.selector ?? parts[1] ?? ""),
+      matching_type: String(d.matching_type ?? d.matchingType ?? parts[2] ?? ""),
+      certificate: String(d.certificate ?? parts[3] ?? ""),
+    };
+  }
+  if (t === "SSHFP") {
+    const parts = c.split(/\s+/);
+    return {
+      algorithm: String(d.algorithm ?? parts[0] ?? ""),
+      fpType: String(d.type ?? parts[1] ?? ""),
+      fingerprint: String(d.fingerprint ?? parts[2] ?? ""),
+    };
+  }
+  if (t === "CERT") {
+    const parts = c.split(/\s+/);
+    return {
+      certType: String(d.type ?? parts[0] ?? ""),
+      keyTag: String(d.key_tag ?? parts[1] ?? ""),
+      algorithm: String(d.algorithm ?? parts[2] ?? ""),
+      certificate: String(d.certificate ?? parts[3] ?? ""),
+    };
+  }
+  if (t === "DNSKEY") {
+    const parts = c.split(/\s+/);
+    return {
+      flags: String(d.flags ?? parts[0] ?? "257"),
+      algorithm: String(d.algorithm ?? parts[2] ?? "13"),
+      publicKey: String(d.public_key ?? parts[3] ?? ""),
+    };
+  }
+  if (t === "DS") {
+    const parts = c.split(/\s+/);
+    return {
+      keyTag: String(d.key_tag ?? parts[0] ?? ""),
+      algorithm: String(d.algorithm ?? parts[1] ?? "13"),
+      digestType: String(d.digest_type ?? parts[2] ?? "2"),
+      digest: String(d.digest ?? parts[3] ?? ""),
+    };
+  }
+  if (t === "LOC") {
+    const parts = c.split(/\s+/);
+    const stripM = (s?: string) => (s ? s.replace(/m$/i, "") : "0");
+    return {
+      latDeg: String(d.lat_degrees ?? parts[0] ?? ""),
+      latMin: String(d.lat_minutes ?? parts[1] ?? "0"),
+      latSec: String(d.lat_seconds ?? parts[2] ?? "0"),
+      latDir: String(d.lat_direction ?? parts[3] ?? "N"),
+      longDeg: String(d.long_degrees ?? parts[4] ?? ""),
+      longMin: String(d.long_minutes ?? parts[5] ?? "0"),
+      longSec: String(d.long_seconds ?? parts[6] ?? "0"),
+      longDir: String(d.long_direction ?? parts[7] ?? "E"),
+      altitude: String(d.altitude ?? stripM(parts[8])),
+      size: String(d.size ?? stripM(parts[9])),
+      horz: String(d.precision_horz ?? stripM(parts[10])),
+      vert: String(d.precision_vert ?? stripM(parts[11])),
+    };
+  }
+  if (t === "NAPTR") {
+    const m = c.match(/^(\d+)\s+(\d+)\s+"([^"]*)"\s+"([^"]*)"\s+"([^"]*)"(?:\s+(\S+))?$/);
+    return {
+      order: String(d.order ?? m?.[1] ?? ""),
+      preference: String(d.preference ?? m?.[2] ?? ""),
+      flags: String(d.flags ?? m?.[3] ?? ""),
+      service: String(d.service ?? m?.[4] ?? ""),
+      regex: String(d.regex ?? m?.[5] ?? ""),
+      replacement: String(d.replacement ?? m?.[6] ?? ""),
+    };
+  }
+  return {
+    priority: "1",
+    target: "",
+    value: "",
+    usage: "",
+    selector: "",
+    matching_type: "",
+    certificate: "",
+    algorithm: "13",
+    fpType: "",
+    fingerprint: "",
+    certType: "",
+    keyTag: "",
+    flags: "257",
+    publicKey: "",
+    digestType: "2",
+    digest: "",
+    latDeg: "",
+    latMin: "0",
+    latSec: "0",
+    latDir: "N",
+    longDeg: "",
+    longMin: "0",
+    longSec: "0",
+    longDir: "E",
+    altitude: "0",
+    size: "0",
+    horz: "0",
+    vert: "0",
+    order: "",
+    preference: "",
+    service: "",
+    regex: "",
+    replacement: "",
+  };
+}
+
 function getInitialContent(record?: DnsRecord): string {
   if (!record) return "";
   if (record.type === "TXT") {
@@ -148,6 +270,8 @@ export function DnsRecordFormModal({
   subdomainName,
   domain,
   record,
+  adminSubdomains,
+  apiEndpoint = "/api/dns",
   onSaved,
 }: {
   mode: "add" | "edit";
@@ -157,15 +281,24 @@ export function DnsRecordFormModal({
   subdomainName: string;
   domain?: string;
   record?: DnsRecord;
-  onSaved: () => void;
+  adminSubdomains?: Array<{ id: string; name: string; domain: string }>;
+  apiEndpoint?: "/api/dns" | "/api/admin/dns";
+  onSaved: (savedRecord?: unknown) => void;
 }) {
+  const [selectedSubdomainId, setSelectedSubdomainId] = useState<string>(
+    subdomainId || adminSubdomains?.[0]?.id || "",
+  );
+  const activeSubObj = adminSubdomains?.find((s) => s.id === selectedSubdomainId);
+  const effectiveSubName = activeSubObj?.name || subdomainName;
+  const effectiveDomain = activeSubObj?.domain || domain;
+
   const initialSrv = getInitialSrv(record);
   const initialCaa = getInitialCaa(record);
 
   const [type, setType] = useState<string>(record?.type || "A");
   const [name, setName] = useState<string>(() =>
     mode === "edit"
-      ? toEditableName(record?.name, subdomainName, domain, record?.type)
+      ? toEditableName(record?.name, effectiveSubName, effectiveDomain, record?.type)
       : "@",
   );
   const [content, setContent] = useState<string>(() => getInitialContent(record));
@@ -189,6 +322,13 @@ export function DnsRecordFormModal({
   const [caaTag, setCaaTag] = useState<"issue" | "issuewild" | "iodef">(initialCaa.tag);
   const [caaValue, setCaaValue] = useState<string>(initialCaa.value);
 
+  // Phase 2 structured fields
+  const [p2, setP2] = useState<Record<string, string>>(() => getInitialDataMap(record));
+  const setP2Field = (k: string, v: string) => {
+    setP2((prev) => ({ ...prev, [k]: v }));
+    setTouched(true);
+  };
+
   // Record Attributes
   const [attributesOpen, setAttributesOpen] = useState<boolean>(Boolean(record?.comment));
   const [comment, setComment] = useState<string>(record?.comment || "");
@@ -203,35 +343,35 @@ export function DnsRecordFormModal({
   const isProxiable = isProxiableRecordType(upperType);
   const effectiveTtl = isProxiable && proxied ? "1" : ttl;
 
-  const baseHost = domain ? `${subdomainName}.${domain}` : subdomainName;
+  const baseHost = effectiveDomain ? `${effectiveSubName}.${effectiveDomain}` : effectiveSubName;
 
   const fullHostname = useMemo(() => {
     const clean = name.trim().replace(/\.+$/, "");
-    if (!clean || clean === "@" || clean === subdomainName || clean === baseHost) {
+    if (!clean || clean === "@" || clean === effectiveSubName || clean === baseHost) {
       return upperType === "NS" ? "" : baseHost;
     }
-    if (domain && clean.endsWith(`.${baseHost}`)) return clean;
-    if (clean.endsWith(`.${subdomainName}`)) {
-      return domain ? `${clean}.${domain}` : clean;
+    if (effectiveDomain && clean.endsWith(`.${baseHost}`)) return clean;
+    if (clean.endsWith(`.${effectiveSubName}`)) {
+      return effectiveDomain ? `${clean}.${effectiveDomain}` : clean;
     }
     return `${clean}.${baseHost}`;
-  }, [name, subdomainName, domain, baseHost, upperType]);
+  }, [name, effectiveSubName, effectiveDomain, baseHost, upperType]);
 
   const apiName = useMemo(() => {
     const clean = name.trim();
-    if (!clean || clean === "@") return subdomainName;
-    if (domain && clean.endsWith(`.${baseHost}`)) {
-      return clean.slice(0, -(domain.length + 1));
+    if (!clean || clean === "@") return effectiveSubName;
+    if (effectiveDomain && clean.endsWith(`.${baseHost}`)) {
+      return clean.slice(0, -(effectiveDomain.length + 1));
     }
-    if (clean === baseHost) return subdomainName;
-    if (clean === subdomainName || clean.endsWith(`.${subdomainName}`)) return clean;
-    return `${clean}.${subdomainName}`;
-  }, [name, subdomainName, domain, baseHost]);
+    if (clean === baseHost) return effectiveSubName;
+    if (clean === effectiveSubName || clean.endsWith(`.${effectiveSubName}`)) return clean;
+    return `${clean}.${effectiveSubName}`;
+  }, [name, effectiveSubName, effectiveDomain, baseHost]);
 
   const validation = useMemo(() => {
     const cleanName = name.trim();
     if (upperType === "NS") {
-      if (!cleanName || cleanName === "@" || apiName === subdomainName) {
+      if (!cleanName || cleanName === "@" || apiName === effectiveSubName) {
         return {
           valid: false,
           error: "NS records require a child name (e.g. sub). Use Delegated mode for the subdomain root (@).",
@@ -271,6 +411,70 @@ export function DnsRecordFormModal({
         tag: caaTag,
         value: caaValue.trim(),
       };
+    } else if (upperType === "HTTPS" || upperType === "SVCB") {
+      structuredData = {
+        priority: (p2.priority ?? "").trim(),
+        target: (p2.target ?? "").trim(),
+        value: (p2.value ?? "").trim(),
+      };
+    } else if (upperType === "TLSA" || upperType === "SMIMEA") {
+      structuredData = {
+        usage: (p2.usage ?? "").trim(),
+        selector: (p2.selector ?? "").trim(),
+        matching_type: (p2.matching_type ?? "").trim(),
+        certificate: (p2.certificate ?? "").trim(),
+      };
+    } else if (upperType === "SSHFP") {
+      structuredData = {
+        algorithm: (p2.algorithm ?? "").trim(),
+        type: (p2.fpType ?? "").trim(),
+        fingerprint: (p2.fingerprint ?? "").trim(),
+      };
+    } else if (upperType === "CERT") {
+      structuredData = {
+        type: (p2.certType ?? "").trim(),
+        key_tag: (p2.keyTag ?? "").trim(),
+        algorithm: (p2.algorithm ?? "").trim(),
+        certificate: (p2.certificate ?? "").trim(),
+      };
+    } else if (upperType === "DNSKEY") {
+      structuredData = {
+        flags: (p2.flags ?? "").trim(),
+        protocol: 3,
+        algorithm: (p2.algorithm ?? "").trim(),
+        public_key: (p2.publicKey ?? "").trim(),
+      };
+    } else if (upperType === "DS") {
+      structuredData = {
+        key_tag: (p2.keyTag ?? "").trim(),
+        algorithm: (p2.algorithm ?? "13").trim() || "13",
+        digest_type: (p2.digestType ?? "2").trim(),
+        digest: (p2.digest ?? "").trim(),
+      };
+    } else if (upperType === "LOC") {
+      structuredData = {
+        lat_degrees: (p2.latDeg ?? "").trim(),
+        lat_minutes: (p2.latMin ?? "0").trim() || "0",
+        lat_seconds: (p2.latSec ?? "0").trim() || "0",
+        lat_direction: (p2.latDir ?? "N").trim() || "N",
+        long_degrees: (p2.longDeg ?? "").trim(),
+        long_minutes: (p2.longMin ?? "0").trim() || "0",
+        long_seconds: (p2.longSec ?? "0").trim() || "0",
+        long_direction: (p2.longDir ?? "E").trim() || "E",
+        precision_horz: (p2.horz ?? "0").trim() || "0",
+        precision_vert: (p2.vert ?? "0").trim() || "0",
+        altitude: (p2.altitude ?? "0").trim() || "0",
+        size: (p2.size ?? "0").trim() || "0",
+      };
+    } else if (upperType === "NAPTR") {
+      structuredData = {
+        order: (p2.order ?? "").trim(),
+        preference: (p2.preference ?? "").trim(),
+        flags: (p2.flags ?? "").trim(),
+        service: (p2.service ?? "").trim(),
+        regex: (p2.regex ?? "").trim(),
+        replacement: (p2.replacement ?? "").trim(),
+      };
     }
 
     const valueCheck = validateDnsRecordInput(upperType, content, {
@@ -292,7 +496,7 @@ export function DnsRecordFormModal({
     upperType,
     name,
     apiName,
-    subdomainName,
+    effectiveSubName,
     content,
     priority,
     srvWeight,
@@ -301,6 +505,7 @@ export function DnsRecordFormModal({
     caaFlags,
     caaTag,
     caaValue,
+    p2,
     comment,
   ]);
 
@@ -361,7 +566,11 @@ export function DnsRecordFormModal({
           : undefined;
 
       const payload: Record<string, unknown> = {
-        ...(isEdit ? {} : { subdomainId }),
+        ...(isEdit
+          ? apiEndpoint === "/api/admin/dns"
+            ? { id: record!.id }
+            : {}
+          : { subdomainId: selectedSubdomainId }),
         type: upperType,
         name: apiName,
         content: validation.normalizedContent ?? (upperType === "TXT" ? formatTxtForCloudflare(content) : content.trim()),
@@ -372,20 +581,24 @@ export function DnsRecordFormModal({
         comment: comment.trim() || null,
       };
 
-      const res = await fetch(
-        isEdit ? `/api/dns/${record!.id}` : "/api/dns",
-        {
-          method: isEdit ? "PATCH" : "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        },
-      );
+      const targetUrl =
+        apiEndpoint === "/api/admin/dns"
+          ? "/api/admin/dns"
+          : isEdit
+            ? `/api/dns/${record!.id}`
+            : "/api/dns";
+
+      const res = await fetch(targetUrl, {
+        method: isEdit ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const resData = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        const errMsg = data.error || `Failed to ${isEdit ? "update" : "add"} record (${res.status})`;
+        const errMsg = resData.error || `Failed to ${isEdit ? "update" : "add"} record (${res.status})`;
         setFormError(errMsg);
         setUpgradeUrl(
-          data.upgradeUrl ||
+          resData.upgradeUrl ||
             (res.status === 429 || res.status === 403 ? "/dashboard/upgrade" : null),
         );
         throw new Error(errMsg);
@@ -396,7 +609,7 @@ export function DnsRecordFormModal({
         variant: "success",
       });
       onOpenChange(false);
-      onSaved();
+      onSaved(resData.record);
     } catch (err) {
       const message =
         err instanceof Error
@@ -471,6 +684,96 @@ export function DnsRecordFormModal({
             <PreviewToken value={caaValue} placeholder="CA domain" />.
           </>
         );
+      case "HTTPS":
+      case "SVCB":
+        return (
+          <>
+            <PreviewToken value={nameLabel} placeholder="name" /> refers to{" "}
+            <PreviewToken value={p2.target} placeholder="target" /> with priority{" "}
+            <PreviewToken value={p2.priority} placeholder="priority" />.
+          </>
+        );
+      case "TLSA":
+      case "SMIMEA":
+        return (
+          <>
+            <PreviewToken value={nameLabel} placeholder="name" /> has an association with{" "}
+            <PreviewToken value={p2.selector} placeholder="selector" /> using{" "}
+            <PreviewToken value={p2.matching_type} placeholder="matching type" /> and a{" "}
+            <PreviewToken value={p2.usage} placeholder="usage" />.
+          </>
+        );
+      case "SSHFP":
+        return (
+          <>
+            <PreviewToken value={nameLabel} placeholder="name" /> uses{" "}
+            <PreviewToken value={p2.algorithm} placeholder="algorithm" /> with{" "}
+            <PreviewToken value={p2.fpType} placeholder="fingerprint type" /> fingerprint{" "}
+            <PreviewToken
+              value={p2.fingerprint && p2.fingerprint.length > 24 ? `${p2.fingerprint.slice(0, 24)}...` : p2.fingerprint}
+              placeholder="fingerprint"
+            />.
+          </>
+        );
+      case "CERT":
+        return (
+          <>
+            <PreviewToken value={nameLabel} placeholder="name" /> stores certificate{" "}
+            <PreviewToken value={p2.certType} placeholder="cert type" /> (tag{" "}
+            <PreviewToken value={p2.keyTag} placeholder="key tag" />, algorithm{" "}
+            <PreviewToken value={p2.algorithm} placeholder="algorithm" />).
+          </>
+        );
+      case "DNSKEY":
+        return (
+          <>
+            <PreviewToken value={nameLabel} placeholder="name" /> verifies DNSSEC with a public key encrypted with{" "}
+            <PreviewToken value={p2.algorithm} placeholder="algorithm" />.
+          </>
+        );
+      case "DS":
+        return (
+          <>
+            <PreviewToken value={nameLabel} placeholder="name" /> has a DNSSEC key with ID{" "}
+            <PreviewToken value={p2.keyTag} placeholder="key tag" /> and public key hashed by{" "}
+            <PreviewToken value={p2.digestType} placeholder="digest type" />.
+          </>
+        );
+      case "LOC":
+        return (
+          <>
+            <PreviewToken value={nameLabel} placeholder="name" /> has location information{" "}
+            <span className="font-mono font-medium text-foreground">
+              {p2.latDeg || "0"} {p2.latMin || "0"} {p2.latSec || "0"} {p2.latDir || "N"}{" "}
+              {p2.longDeg || "0"} {p2.longMin || "0"} {p2.longSec || "0"} {p2.longDir || "E"}{" "}
+              {p2.altitude || "0"}m {p2.size || "0"}m {p2.horz || "0"}m {p2.vert || "0"}m
+            </span>.
+          </>
+        );
+      case "NAPTR":
+        return (
+          <>
+            <PreviewToken value={nameLabel} placeholder="name" /> returns content{" "}
+            <PreviewToken value={p2.service} placeholder="service" />.
+          </>
+        );
+      case "OPENPGPKEY":
+        return (
+          <>
+            <PreviewToken value={nameLabel} placeholder="name" /> has a record with content{" "}
+            <PreviewToken
+              value={content.length > 32 ? `${content.slice(0, 32)}...` : content}
+              placeholder="content"
+            />.
+          </>
+        );
+      case "PTR":
+        return (
+          <>
+            <PreviewToken value={content} placeholder="domain name" /> points to{" "}
+            <PreviewToken value={nameLabel} placeholder="name" /> in a reverse lookup.
+          </>
+        );
       default:
         return null;
     }
@@ -478,7 +781,7 @@ export function DnsRecordFormModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{isEdit ? "Edit record" : "Add record"}</DialogTitle>
         </DialogHeader>
@@ -489,9 +792,27 @@ export function DnsRecordFormModal({
             {renderSentencePreview()}
           </p>
 
+          {!isEdit && adminSubdomains && adminSubdomains.length > 0 && (
+            <div className="space-y-1.5">
+              <Label htmlFor="admin-record-subdomain">Subdomain</Label>
+              <Select value={selectedSubdomainId} onValueChange={setSelectedSubdomainId}>
+                <SelectTrigger id="admin-record-subdomain">
+                  <SelectValue placeholder="Select subdomain" />
+                </SelectTrigger>
+                <SelectContent>
+                  {adminSubdomains.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>
+                      {s.name}.{s.domain}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
           {!isEdit && (
             <PresetSelector
-              subdomainName={subdomainName}
+              subdomainName={effectiveSubName}
               onSelect={(p) => {
                 setType(p.type);
                 setName("@");
@@ -514,7 +835,7 @@ export function DnsRecordFormModal({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {PHASE_1_RECORD_TYPES.map((t) => (
+                  {ALL_RECORD_TYPES.map((t) => (
                     <SelectItem key={t} value={t}>
                       <span className="font-mono text-xs font-medium">{t}</span>
                     </SelectItem>
@@ -870,6 +1191,559 @@ export function DnsRecordFormModal({
             </>
           )}
 
+          {(upperType === "HTTPS" || upperType === "SVCB") && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label htmlFor="dns-svc-priority">Priority</Label>
+                <Input
+                  id="dns-svc-priority"
+                  type="number"
+                  min={0}
+                  max={65535}
+                  placeholder="1"
+                  value={p2.priority ?? ""}
+                  onChange={(e) => setP2Field("priority", e.target.value)}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-4">
+                <Label htmlFor="dns-svc-target">Target</Label>
+                <Input
+                  id="dns-svc-target"
+                  placeholder="hostname or ."
+                  value={p2.target ?? ""}
+                  onChange={(e) => setP2Field("target", e.target.value)}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label htmlFor="dns-svc-value">
+                  Value <span className="font-normal text-muted-foreground">(optional)</span>
+                </Label>
+                <Input
+                  id="dns-svc-value"
+                  placeholder='E.g. alpn="h3,h2"'
+                  value={p2.value ?? ""}
+                  onChange={(e) => setP2Field("value", e.target.value)}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="dns-record-ttl">TTL</Label>
+                <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                  <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ttlSelectOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+
+          {(upperType === "TLSA" || upperType === "SMIMEA") && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-tlsa-usage">Usage (0–3)</Label>
+                  <Input
+                    id="dns-tlsa-usage"
+                    type="number"
+                    min={0}
+                    max={3}
+                    placeholder="3"
+                    value={p2.usage ?? ""}
+                    onChange={(e) => setP2Field("usage", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-tlsa-selector">Selector (0–1)</Label>
+                  <Input
+                    id="dns-tlsa-selector"
+                    type="number"
+                    min={0}
+                    max={1}
+                    placeholder="1"
+                    value={p2.selector ?? ""}
+                    onChange={(e) => setP2Field("selector", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-tlsa-matching">Matching type (0–2)</Label>
+                  <Input
+                    id="dns-tlsa-matching"
+                    type="number"
+                    min={0}
+                    max={2}
+                    placeholder="1"
+                    value={p2.matching_type ?? ""}
+                    onChange={(e) => setP2Field("matching_type", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-tlsa-cert">Certificate (hexadecimal)</Label>
+                  <Input
+                    id="dns-tlsa-cert"
+                    placeholder="E.g. 436c6f7564666c...61726520444e53"
+                    value={p2.certificate ?? ""}
+                    onChange={(e) => setP2Field("certificate", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {upperType === "SSHFP" && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-sshfp-alg">Algorithm (e.g. 4 for Ed25519)</Label>
+                  <Input
+                    id="dns-sshfp-alg"
+                    type="number"
+                    min={1}
+                    max={255}
+                    placeholder="4"
+                    value={p2.algorithm ?? ""}
+                    onChange={(e) => setP2Field("algorithm", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-sshfp-type">Type (1 SHA-1, 2 SHA-256)</Label>
+                  <Input
+                    id="dns-sshfp-type"
+                    type="number"
+                    min={1}
+                    max={255}
+                    placeholder="2"
+                    value={p2.fpType ?? ""}
+                    onChange={(e) => setP2Field("fpType", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-sshfp-fp">Fingerprint (hexadecimal)</Label>
+                  <Input
+                    id="dns-sshfp-fp"
+                    placeholder="E.g. 436c6f7564666c...61726520444e53"
+                    value={p2.fingerprint ?? ""}
+                    onChange={(e) => setP2Field("fingerprint", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {upperType === "CERT" && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-cert-type">Cert. type</Label>
+                  <Input
+                    id="dns-cert-type"
+                    type="number"
+                    min={0}
+                    max={65535}
+                    placeholder="1"
+                    value={p2.certType ?? ""}
+                    onChange={(e) => setP2Field("certType", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-cert-tag">Key tag</Label>
+                  <Input
+                    id="dns-cert-tag"
+                    type="number"
+                    min={0}
+                    max={65535}
+                    placeholder="12345"
+                    value={p2.keyTag ?? ""}
+                    onChange={(e) => setP2Field("keyTag", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-cert-alg">Algorithm</Label>
+                  <Input
+                    id="dns-cert-alg"
+                    type="number"
+                    min={0}
+                    max={255}
+                    placeholder="13"
+                    value={p2.algorithm ?? ""}
+                    onChange={(e) => setP2Field("algorithm", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-cert-b64">Certificate (Base64)</Label>
+                  <Input
+                    id="dns-cert-b64"
+                    placeholder="E.g. TEpBNFYyTGtWUVpsTHpaa0htQXVQd0=="
+                    value={p2.certificate ?? ""}
+                    onChange={(e) => setP2Field("certificate", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {upperType === "DNSKEY" && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-dnskey-flags">Flags (e.g. 256 / 257)</Label>
+                  <Input
+                    id="dns-dnskey-flags"
+                    type="number"
+                    min={0}
+                    max={65535}
+                    placeholder="257"
+                    value={p2.flags ?? ""}
+                    onChange={(e) => setP2Field("flags", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-dnskey-proto">Protocol</Label>
+                  <Input id="dns-dnskey-proto" value="3 - DNSSEC" disabled className="font-mono" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-dnskey-alg">Algorithm</Label>
+                  <Input
+                    id="dns-dnskey-alg"
+                    type="number"
+                    min={0}
+                    max={255}
+                    placeholder="13"
+                    value={p2.algorithm ?? ""}
+                    onChange={(e) => setP2Field("algorithm", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-dnskey-pk">Public Key (Base64)</Label>
+                  <Input
+                    id="dns-dnskey-pk"
+                    placeholder="E.g. TEpBNFYyTGtWUVpsTHpaa0htQXVQd0=="
+                    value={p2.publicKey ?? ""}
+                    onChange={(e) => setP2Field("publicKey", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {upperType === "DS" && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-ds-tag">Key tag</Label>
+                  <Input
+                    id="dns-ds-tag"
+                    type="number"
+                    min={0}
+                    max={65535}
+                    placeholder="12345"
+                    value={p2.keyTag ?? ""}
+                    onChange={(e) => setP2Field("keyTag", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-ds-alg">Algorithm</Label>
+                  <Input
+                    id="dns-ds-alg"
+                    type="number"
+                    min={0}
+                    max={255}
+                    placeholder="13"
+                    value={p2.algorithm ?? "13"}
+                    onChange={(e) => setP2Field("algorithm", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-ds-digest-type">Digest Type</Label>
+                  <Select value={p2.digestType ?? "2"} onValueChange={(v) => setP2Field("digestType", v)}>
+                    <SelectTrigger id="dns-ds-digest-type"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1">1 - SHA-1</SelectItem>
+                      <SelectItem value="2">2 - SHA-256</SelectItem>
+                      <SelectItem value="4">4 - SHA-384</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-ds-digest">Digest (hexadecimal)</Label>
+                  <Input
+                    id="dns-ds-digest"
+                    placeholder="E.g. 436c6f7564666c...61726520444e53"
+                    value={p2.digest ?? ""}
+                    onChange={(e) => setP2Field("digest", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {upperType === "LOC" && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label>Set latitude</Label>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lat-deg" className="text-xs text-muted-foreground">Degrees</Label>
+                    <Input id="dns-loc-lat-deg" type="number" min={0} max={90} placeholder="0–90" value={p2.latDeg ?? ""} onChange={(e) => setP2Field("latDeg", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lat-min" className="text-xs text-muted-foreground">Minutes</Label>
+                    <Input id="dns-loc-lat-min" type="number" min={0} max={59} value={p2.latMin ?? "0"} onChange={(e) => setP2Field("latMin", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lat-sec" className="text-xs text-muted-foreground">Seconds</Label>
+                    <Input id="dns-loc-lat-sec" type="number" step="0.001" min={0} max={59.999} value={p2.latSec ?? "0"} onChange={(e) => setP2Field("latSec", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lat-dir" className="text-xs text-muted-foreground">Direction</Label>
+                    <Select value={p2.latDir ?? "N"} onValueChange={(v) => setP2Field("latDir", v)}>
+                      <SelectTrigger id="dns-loc-lat-dir"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="N">North</SelectItem>
+                        <SelectItem value="S">South</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label>Set longitude</Label>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lon-deg" className="text-xs text-muted-foreground">Degrees</Label>
+                    <Input id="dns-loc-lon-deg" type="number" min={0} max={180} placeholder="0–180" value={p2.longDeg ?? ""} onChange={(e) => setP2Field("longDeg", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lon-min" className="text-xs text-muted-foreground">Minutes</Label>
+                    <Input id="dns-loc-lon-min" type="number" min={0} max={59} value={p2.longMin ?? "0"} onChange={(e) => setP2Field("longMin", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lon-sec" className="text-xs text-muted-foreground">Seconds</Label>
+                    <Input id="dns-loc-lon-sec" type="number" step="0.001" min={0} max={59.999} value={p2.longSec ?? "0"} onChange={(e) => setP2Field("longSec", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lon-dir" className="text-xs text-muted-foreground">Direction</Label>
+                    <Select value={p2.longDir ?? "E"} onValueChange={(v) => setP2Field("longDir", v)}>
+                      <SelectTrigger id="dns-loc-lon-dir"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="E">East</SelectItem>
+                        <SelectItem value="W">West</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label>Precision (in meters)</Label>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-horz" className="text-xs text-muted-foreground">Horizontal</Label>
+                    <Input id="dns-loc-horz" type="number" step="0.01" min={0} value={p2.horz ?? "0"} onChange={(e) => setP2Field("horz", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-vert" className="text-xs text-muted-foreground">Vertical</Label>
+                    <Input id="dns-loc-vert" type="number" step="0.01" min={0} value={p2.vert ?? "0"} onChange={(e) => setP2Field("vert", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-alt" className="text-xs text-muted-foreground">Altitude</Label>
+                    <Input id="dns-loc-alt" type="number" step="0.01" value={p2.altitude ?? "0"} onChange={(e) => setP2Field("altitude", e.target.value)} className="font-mono" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-loc-size">Size (meters)</Label>
+                  <Input id="dns-loc-size" type="number" step="0.01" min={0} value={p2.size ?? "0"} onChange={(e) => setP2Field("size", e.target.value)} className="font-mono" />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {upperType === "NAPTR" && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-naptr-order">Order</Label>
+                  <Input id="dns-naptr-order" type="number" min={0} max={65535} placeholder="100" value={p2.order ?? ""} onChange={(e) => setP2Field("order", e.target.value)} className="font-mono" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-naptr-pref">Preference</Label>
+                  <Input id="dns-naptr-pref" type="number" min={0} max={65535} placeholder="10" value={p2.preference ?? ""} onChange={(e) => setP2Field("preference", e.target.value)} className="font-mono" />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-naptr-flags">Flags</Label>
+                  <Input id="dns-naptr-flags" placeholder="E.g. U or S" value={p2.flags ?? ""} onChange={(e) => setP2Field("flags", e.target.value)} className="font-mono" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-naptr-service">Service</Label>
+                  <Input id="dns-naptr-service" placeholder="E.g. E2U+sip" value={p2.service ?? ""} onChange={(e) => setP2Field("service", e.target.value)} className="font-mono" />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-5">
+                  <Label htmlFor="dns-naptr-regex">
+                    RegEx <span className="font-normal text-muted-foreground">(optional)</span>
+                  </Label>
+                  <Input id="dns-naptr-regex" placeholder='E.g. !^.*$!sip:info@example.com!' value={p2.regex ?? ""} onChange={(e) => setP2Field("regex", e.target.value)} className="font-mono" />
+                </div>
+                <div className="space-y-1.5 sm:col-span-4">
+                  <Label htmlFor="dns-naptr-rep">
+                    Replacement <span className="font-normal text-muted-foreground">(optional)</span>
+                  </Label>
+                  <Input id="dns-naptr-rep" placeholder="E.g. _sip._udp.example.com" value={p2.replacement ?? ""} onChange={(e) => setP2Field("replacement", e.target.value)} className="font-mono" />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {(upperType === "OPENPGPKEY" || upperType === "PTR") && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+              <div className="space-y-1.5 sm:col-span-9">
+                <Label htmlFor="dns-record-content">
+                  {upperType === "OPENPGPKEY" ? "Public Key (Base64)" : "Domain name"}
+                </Label>
+                <Input
+                  id="dns-record-content"
+                  placeholder={
+                    upperType === "OPENPGPKEY"
+                      ? "E.g. TEpBNFYyTGtWUVpsTHpaa0htQXVQd0=="
+                      : "E.g. www.example.com"
+                  }
+                  value={content}
+                  onChange={(e) => {
+                    setContent(e.target.value);
+                    setTouched(true);
+                  }}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label htmlFor="dns-record-ttl">TTL</Label>
+                <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                  <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ttlSelectOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+
           {upperType === "CAA" && (
             <>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -955,6 +1829,559 @@ export function DnsRecordFormModal({
                 </div>
               </div>
             </>
+          )}
+
+          {(upperType === "HTTPS" || upperType === "SVCB") && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label htmlFor="dns-svc-priority">Priority</Label>
+                <Input
+                  id="dns-svc-priority"
+                  type="number"
+                  min={0}
+                  max={65535}
+                  placeholder="1"
+                  value={p2.priority ?? ""}
+                  onChange={(e) => setP2Field("priority", e.target.value)}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-4">
+                <Label htmlFor="dns-svc-target">Target</Label>
+                <Input
+                  id="dns-svc-target"
+                  placeholder="hostname or ."
+                  value={p2.target ?? ""}
+                  onChange={(e) => setP2Field("target", e.target.value)}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label htmlFor="dns-svc-value">
+                  Value <span className="font-normal text-muted-foreground">(optional)</span>
+                </Label>
+                <Input
+                  id="dns-svc-value"
+                  placeholder='E.g. alpn="h3,h2"'
+                  value={p2.value ?? ""}
+                  onChange={(e) => setP2Field("value", e.target.value)}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="dns-record-ttl">TTL</Label>
+                <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                  <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ttlSelectOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+
+          {(upperType === "TLSA" || upperType === "SMIMEA") && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-tlsa-usage">Usage (0–3)</Label>
+                  <Input
+                    id="dns-tlsa-usage"
+                    type="number"
+                    min={0}
+                    max={3}
+                    placeholder="3"
+                    value={p2.usage ?? ""}
+                    onChange={(e) => setP2Field("usage", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-tlsa-selector">Selector (0–1)</Label>
+                  <Input
+                    id="dns-tlsa-selector"
+                    type="number"
+                    min={0}
+                    max={1}
+                    placeholder="1"
+                    value={p2.selector ?? ""}
+                    onChange={(e) => setP2Field("selector", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-tlsa-matching">Matching type (0–2)</Label>
+                  <Input
+                    id="dns-tlsa-matching"
+                    type="number"
+                    min={0}
+                    max={2}
+                    placeholder="1"
+                    value={p2.matching_type ?? ""}
+                    onChange={(e) => setP2Field("matching_type", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-tlsa-cert">Certificate (hexadecimal)</Label>
+                  <Input
+                    id="dns-tlsa-cert"
+                    placeholder="E.g. 436c6f7564666c...61726520444e53"
+                    value={p2.certificate ?? ""}
+                    onChange={(e) => setP2Field("certificate", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {upperType === "SSHFP" && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-sshfp-alg">Algorithm (e.g. 4 for Ed25519)</Label>
+                  <Input
+                    id="dns-sshfp-alg"
+                    type="number"
+                    min={1}
+                    max={255}
+                    placeholder="4"
+                    value={p2.algorithm ?? ""}
+                    onChange={(e) => setP2Field("algorithm", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-sshfp-type">Type (1 SHA-1, 2 SHA-256)</Label>
+                  <Input
+                    id="dns-sshfp-type"
+                    type="number"
+                    min={1}
+                    max={255}
+                    placeholder="2"
+                    value={p2.fpType ?? ""}
+                    onChange={(e) => setP2Field("fpType", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-sshfp-fp">Fingerprint (hexadecimal)</Label>
+                  <Input
+                    id="dns-sshfp-fp"
+                    placeholder="E.g. 436c6f7564666c...61726520444e53"
+                    value={p2.fingerprint ?? ""}
+                    onChange={(e) => setP2Field("fingerprint", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {upperType === "CERT" && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-cert-type">Cert. type</Label>
+                  <Input
+                    id="dns-cert-type"
+                    type="number"
+                    min={0}
+                    max={65535}
+                    placeholder="1"
+                    value={p2.certType ?? ""}
+                    onChange={(e) => setP2Field("certType", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-cert-tag">Key tag</Label>
+                  <Input
+                    id="dns-cert-tag"
+                    type="number"
+                    min={0}
+                    max={65535}
+                    placeholder="12345"
+                    value={p2.keyTag ?? ""}
+                    onChange={(e) => setP2Field("keyTag", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-cert-alg">Algorithm</Label>
+                  <Input
+                    id="dns-cert-alg"
+                    type="number"
+                    min={0}
+                    max={255}
+                    placeholder="13"
+                    value={p2.algorithm ?? ""}
+                    onChange={(e) => setP2Field("algorithm", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-cert-b64">Certificate (Base64)</Label>
+                  <Input
+                    id="dns-cert-b64"
+                    placeholder="E.g. TEpBNFYyTGtWUVpsTHpaa0htQXVQd0=="
+                    value={p2.certificate ?? ""}
+                    onChange={(e) => setP2Field("certificate", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {upperType === "DNSKEY" && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-dnskey-flags">Flags (e.g. 256 / 257)</Label>
+                  <Input
+                    id="dns-dnskey-flags"
+                    type="number"
+                    min={0}
+                    max={65535}
+                    placeholder="257"
+                    value={p2.flags ?? ""}
+                    onChange={(e) => setP2Field("flags", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-dnskey-proto">Protocol</Label>
+                  <Input id="dns-dnskey-proto" value="3 - DNSSEC" disabled className="font-mono" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-dnskey-alg">Algorithm</Label>
+                  <Input
+                    id="dns-dnskey-alg"
+                    type="number"
+                    min={0}
+                    max={255}
+                    placeholder="13"
+                    value={p2.algorithm ?? ""}
+                    onChange={(e) => setP2Field("algorithm", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-dnskey-pk">Public Key (Base64)</Label>
+                  <Input
+                    id="dns-dnskey-pk"
+                    placeholder="E.g. TEpBNFYyTGtWUVpsTHpaa0htQXVQd0=="
+                    value={p2.publicKey ?? ""}
+                    onChange={(e) => setP2Field("publicKey", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {upperType === "DS" && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-ds-tag">Key tag</Label>
+                  <Input
+                    id="dns-ds-tag"
+                    type="number"
+                    min={0}
+                    max={65535}
+                    placeholder="12345"
+                    value={p2.keyTag ?? ""}
+                    onChange={(e) => setP2Field("keyTag", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-ds-alg">Algorithm</Label>
+                  <Input
+                    id="dns-ds-alg"
+                    type="number"
+                    min={0}
+                    max={255}
+                    placeholder="13"
+                    value={p2.algorithm ?? "13"}
+                    onChange={(e) => setP2Field("algorithm", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-ds-digest-type">Digest Type</Label>
+                  <Select value={p2.digestType ?? "2"} onValueChange={(v) => setP2Field("digestType", v)}>
+                    <SelectTrigger id="dns-ds-digest-type"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1">1 - SHA-1</SelectItem>
+                      <SelectItem value="2">2 - SHA-256</SelectItem>
+                      <SelectItem value="4">4 - SHA-384</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-ds-digest">Digest (hexadecimal)</Label>
+                  <Input
+                    id="dns-ds-digest"
+                    placeholder="E.g. 436c6f7564666c...61726520444e53"
+                    value={p2.digest ?? ""}
+                    onChange={(e) => setP2Field("digest", e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {upperType === "LOC" && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label>Set latitude</Label>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lat-deg" className="text-xs text-muted-foreground">Degrees</Label>
+                    <Input id="dns-loc-lat-deg" type="number" min={0} max={90} placeholder="0–90" value={p2.latDeg ?? ""} onChange={(e) => setP2Field("latDeg", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lat-min" className="text-xs text-muted-foreground">Minutes</Label>
+                    <Input id="dns-loc-lat-min" type="number" min={0} max={59} value={p2.latMin ?? "0"} onChange={(e) => setP2Field("latMin", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lat-sec" className="text-xs text-muted-foreground">Seconds</Label>
+                    <Input id="dns-loc-lat-sec" type="number" step="0.001" min={0} max={59.999} value={p2.latSec ?? "0"} onChange={(e) => setP2Field("latSec", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lat-dir" className="text-xs text-muted-foreground">Direction</Label>
+                    <Select value={p2.latDir ?? "N"} onValueChange={(v) => setP2Field("latDir", v)}>
+                      <SelectTrigger id="dns-loc-lat-dir"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="N">North</SelectItem>
+                        <SelectItem value="S">South</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label>Set longitude</Label>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lon-deg" className="text-xs text-muted-foreground">Degrees</Label>
+                    <Input id="dns-loc-lon-deg" type="number" min={0} max={180} placeholder="0–180" value={p2.longDeg ?? ""} onChange={(e) => setP2Field("longDeg", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lon-min" className="text-xs text-muted-foreground">Minutes</Label>
+                    <Input id="dns-loc-lon-min" type="number" min={0} max={59} value={p2.longMin ?? "0"} onChange={(e) => setP2Field("longMin", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lon-sec" className="text-xs text-muted-foreground">Seconds</Label>
+                    <Input id="dns-loc-lon-sec" type="number" step="0.001" min={0} max={59.999} value={p2.longSec ?? "0"} onChange={(e) => setP2Field("longSec", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-lon-dir" className="text-xs text-muted-foreground">Direction</Label>
+                    <Select value={p2.longDir ?? "E"} onValueChange={(v) => setP2Field("longDir", v)}>
+                      <SelectTrigger id="dns-loc-lon-dir"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="E">East</SelectItem>
+                        <SelectItem value="W">West</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label>Precision (in meters)</Label>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-horz" className="text-xs text-muted-foreground">Horizontal</Label>
+                    <Input id="dns-loc-horz" type="number" step="0.01" min={0} value={p2.horz ?? "0"} onChange={(e) => setP2Field("horz", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-vert" className="text-xs text-muted-foreground">Vertical</Label>
+                    <Input id="dns-loc-vert" type="number" step="0.01" min={0} value={p2.vert ?? "0"} onChange={(e) => setP2Field("vert", e.target.value)} className="font-mono" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="dns-loc-alt" className="text-xs text-muted-foreground">Altitude</Label>
+                    <Input id="dns-loc-alt" type="number" step="0.01" value={p2.altitude ?? "0"} onChange={(e) => setP2Field("altitude", e.target.value)} className="font-mono" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-9">
+                  <Label htmlFor="dns-loc-size">Size (meters)</Label>
+                  <Input id="dns-loc-size" type="number" step="0.01" min={0} value={p2.size ?? "0"} onChange={(e) => setP2Field("size", e.target.value)} className="font-mono" />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {upperType === "NAPTR" && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-naptr-order">Order</Label>
+                  <Input id="dns-naptr-order" type="number" min={0} max={65535} placeholder="100" value={p2.order ?? ""} onChange={(e) => setP2Field("order", e.target.value)} className="font-mono" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-naptr-pref">Preference</Label>
+                  <Input id="dns-naptr-pref" type="number" min={0} max={65535} placeholder="10" value={p2.preference ?? ""} onChange={(e) => setP2Field("preference", e.target.value)} className="font-mono" />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-naptr-flags">Flags</Label>
+                  <Input id="dns-naptr-flags" placeholder="E.g. U or S" value={p2.flags ?? ""} onChange={(e) => setP2Field("flags", e.target.value)} className="font-mono" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="dns-naptr-service">Service</Label>
+                  <Input id="dns-naptr-service" placeholder="E.g. E2U+sip" value={p2.service ?? ""} onChange={(e) => setP2Field("service", e.target.value)} className="font-mono" />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-5">
+                  <Label htmlFor="dns-naptr-regex">
+                    RegEx <span className="font-normal text-muted-foreground">(optional)</span>
+                  </Label>
+                  <Input id="dns-naptr-regex" placeholder='E.g. !^.*$!sip:info@example.com!' value={p2.regex ?? ""} onChange={(e) => setP2Field("regex", e.target.value)} className="font-mono" />
+                </div>
+                <div className="space-y-1.5 sm:col-span-4">
+                  <Label htmlFor="dns-naptr-rep">
+                    Replacement <span className="font-normal text-muted-foreground">(optional)</span>
+                  </Label>
+                  <Input id="dns-naptr-rep" placeholder="E.g. _sip._udp.example.com" value={p2.replacement ?? ""} onChange={(e) => setP2Field("replacement", e.target.value)} className="font-mono" />
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="dns-record-ttl">TTL</Label>
+                  <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                    <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ttlSelectOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </>
+          )}
+
+          {(upperType === "OPENPGPKEY" || upperType === "PTR") && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+              <div className="space-y-1.5 sm:col-span-9">
+                <Label htmlFor="dns-record-content">
+                  {upperType === "OPENPGPKEY" ? "Public Key (Base64)" : "Domain name"}
+                </Label>
+                <Input
+                  id="dns-record-content"
+                  placeholder={
+                    upperType === "OPENPGPKEY"
+                      ? "E.g. TEpBNFYyTGtWUVpsTHpaa0htQXVQd0=="
+                      : "E.g. www.example.com"
+                  }
+                  value={content}
+                  onChange={(e) => {
+                    setContent(e.target.value);
+                    setTouched(true);
+                  }}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label htmlFor="dns-record-ttl">TTL</Label>
+                <Select value={effectiveTtl} onValueChange={(v) => { setTtl(v); setTouched(true); }}>
+                  <SelectTrigger id="dns-record-ttl"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ttlSelectOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
           )}
 
           {/* Collapsible Record Attributes (Comment) */}
