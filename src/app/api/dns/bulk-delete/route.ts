@@ -2,13 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { deleteDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
-import { getUserId } from "@/lib/get-user-id";
+import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
+import { resolveOwnedSubdomainTarget } from "@/lib/dns-validation";
 
 export async function POST(req: NextRequest) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const userId = auth.context.userId;
 
   const { ids } = await req.json();
 
@@ -18,7 +20,7 @@ export async function POST(req: NextRequest) {
 
   const { data: records } = await supabase
     .from("dns_records")
-    .select("*, subdomains!inner(user_id)")
+    .select("*, subdomains!inner(user_id, name, domain)")
     .in("id", ids)
     .eq("subdomains.user_id", userId);
 
@@ -32,11 +34,42 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Some records not found", missing }, { status: 404 });
   }
 
+  const { data: rootDomains } = await supabase.from("root_domains").select("domain, zone_id");
+  const zoneByDomain = new Map(
+    (rootDomains ?? []).map((r) => [String(r.domain).toLowerCase(), r.zone_id as string | undefined]),
+  );
+
+  for (const record of records) {
+    const subInfo = Array.isArray(record.subdomains)
+      ? (record.subdomains[0] as { name: string; domain: string } | undefined)
+      : (record.subdomains as { name: string; domain: string } | undefined);
+    const domainName = subInfo?.domain || "";
+    const zoneId = domainName ? zoneByDomain.get(domainName.toLowerCase()) : undefined;
+    const hostRes = subInfo ? resolveOwnedSubdomainTarget(record.name, subInfo.name, subInfo.domain) : null;
+    const fqdn = hostRes?.ok ? hostRes.fqdn : (subInfo ? `${subInfo.name}.${subInfo.domain}` : String(record.name));
+
+    const perm = await authorizeTokenScope(auth.context, {
+      resource: "dns",
+      operation: "DELETE",
+      zoneId: zoneId ?? null,
+      domain: domainName || null,
+      hostname: fqdn,
+      recordType: String(record.type).toUpperCase(),
+    }, req);
+    if (!perm.allowed) {
+      return NextResponse.json({ error: perm.error }, { status: perm.status });
+    }
+  }
+
   try {
     for (const record of records) {
       if (record.cloudflare_id) {
+        const subInfo = Array.isArray(record.subdomains)
+          ? (record.subdomains[0] as { domain?: string } | undefined)
+          : (record.subdomains as { domain?: string } | undefined);
+        const zoneId = subInfo?.domain ? zoneByDomain.get(subInfo.domain.toLowerCase()) : undefined;
         try {
-          await deleteDnsRecord(record.cloudflare_id);
+          await deleteDnsRecord(record.cloudflare_id, zoneId);
         } catch { }
       }
     }

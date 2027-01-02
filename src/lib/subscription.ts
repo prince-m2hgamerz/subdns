@@ -112,6 +112,7 @@ const FEATURE_LABELS: Record<PlanFeature, { label: string; minPlan: string }> = 
   uptime: { label: "Uptime Monitoring", minPlan: "Silver" },
   delegated_ns: { label: "Delegated Nameservers (NS mode)", minPlan: "Silver" },
   certificate: { label: "Ownership PDF Certificates", minPlan: "Silver" },
+  acme: { label: "ACME TLS Certificates", minPlan: "Silver" },
   priority_support: { label: "Priority Support", minPlan: "Gold" },
 };
 

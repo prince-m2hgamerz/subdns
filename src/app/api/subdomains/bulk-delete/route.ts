@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { deleteDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
-import { getUserId } from "@/lib/get-user-id";
+import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 
 export async function POST(req: NextRequest) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const userId = auth.context.userId;
 
   const { ids } = await req.json();
 
@@ -32,18 +33,38 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Some subdomains not found", missing }, { status: 404 });
   }
 
+  const { data: rootDomains } = await supabase.from("root_domains").select("domain, zone_id");
+  const zoneByDomain = new Map(
+    (rootDomains ?? []).map((r) => [String(r.domain).toLowerCase(), r.zone_id as string | undefined]),
+  );
+
+  for (const subdomain of subdomains) {
+    const zoneId = zoneByDomain.get(String(subdomain.domain).toLowerCase());
+    const perm = await authorizeTokenScope(auth.context, {
+      resource: "subdomains",
+      operation: "DELETE",
+      zoneId: zoneId ?? null,
+      domain: subdomain.domain,
+      hostname: `${subdomain.name}.${subdomain.domain}`,
+    }, req);
+    if (!perm.allowed) {
+      return NextResponse.json({ error: perm.error }, { status: perm.status });
+    }
+  }
+
   try {
     for (const subdomain of subdomains) {
+      const zoneId = zoneByDomain.get(String(subdomain.domain).toLowerCase());
       if (subdomain.cloudflare_id) {
         try {
-          await deleteDnsRecord(subdomain.cloudflare_id);
+          await deleteDnsRecord(subdomain.cloudflare_id, zoneId);
         } catch { }
       }
 
-      for (const record of subdomain.dns_records) {
+      for (const record of subdomain.dns_records || []) {
         if (record.cloudflare_id) {
           try {
-            await deleteDnsRecord(record.cloudflare_id);
+            await deleteDnsRecord(record.cloudflare_id, zoneId);
           } catch { }
         }
       }

@@ -2,17 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { createDnsRecord, detectDuplicateRecords, validateDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
-import { getUserId } from "@/lib/get-user-id";
+import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
+import { resolveOwnedSubdomainTarget } from "@/lib/dns-validation";
 import { camelCaseKeys } from "@/lib/transform";
 import { getEffectiveUserPlan } from "@/lib/subscription";
 import { planLimitResponse } from "@/lib/limit-errors";
 import { notify } from "@/lib/notifications";
 
 export async function POST(req: NextRequest) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const userId = auth.context.userId;
 
   const { subdomainId, type, name, content, ttl = 1, priority, proxied = false } = await req.json();
 
@@ -23,10 +25,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const validation = await validateDnsRecord(type, content);
+  const normalizedType = String(type).trim().toUpperCase();
+  const validation = await validateDnsRecord(normalizedType, content);
   if (!validation.valid) {
     return NextResponse.json(
-      { error: validation.error || `Invalid ${type} record value` },
+      { error: validation.error || `Invalid ${normalizedType} record value` },
       { status: 400 }
     );
   }
@@ -40,6 +43,12 @@ export async function POST(req: NextRequest) {
 
   if (!subdomain) {
     return NextResponse.json({ error: "Subdomain not found" }, { status: 404 });
+  }
+
+  // Strict hostname boundary validation (blocks sibling subdomain, prefix lookalike, and root-zone hijacks)
+  const hostResolution = resolveOwnedSubdomainTarget(name, subdomain.name, subdomain.domain);
+  if (!hostResolution.ok) {
+    return NextResponse.json({ error: hostResolution.error }, { status: hostResolution.status });
   }
 
   const [{ data: rootDomain }, effective, { count: recordCount }] = await Promise.all([
@@ -57,6 +66,18 @@ export async function POST(req: NextRequest) {
   const plan = effective.plan;
   const zoneId = rootDomain?.zone_id || undefined;
 
+  const perm = await authorizeTokenScope(auth.context, {
+    resource: "dns",
+    operation: "CREATE",
+    zoneId: zoneId ?? null,
+    domain: subdomain.domain,
+    hostname: hostResolution.fqdn,
+    recordType: normalizedType,
+  }, req);
+  if (!perm.allowed) {
+    return NextResponse.json({ error: perm.error }, { status: perm.status });
+  }
+
   if ((recordCount ?? 0) >= plan.maxDnsRecords) {
     return planLimitResponse({
       resource: "DNS Records",
@@ -69,8 +90,8 @@ export async function POST(req: NextRequest) {
   }
 
   const isDuplicate = await detectDuplicateRecords(
-    type,
-    name ?? subdomain.name,
+    normalizedType,
+    hostResolution.relativeName,
     content,
     zoneId,
   );
@@ -81,8 +102,8 @@ export async function POST(req: NextRequest) {
 
   try {
     const cfRecord = await createDnsRecord({
-      type,
-      name: name ?? subdomain.name,
+      type: normalizedType,
+      name: hostResolution.relativeName,
       content,
       proxied,
       ttl,
@@ -92,8 +113,8 @@ export async function POST(req: NextRequest) {
     const { data: record } = await supabase
       .from("dns_records")
       .insert({
-        type,
-        name: name ?? subdomain.name,
+        type: normalizedType,
+        name: hostResolution.relativeName,
         content,
         ttl,
         priority,
@@ -108,7 +129,7 @@ export async function POST(req: NextRequest) {
     await logActivity({
       userId,
       event: "DNS_CREATED",
-      metadata: { subdomainId, type, name, content },
+      metadata: { subdomainId, type: normalizedType, name: hostResolution.relativeName, fqdn: hostResolution.fqdn, content },
       ip: req.headers.get("x-forwarded-for") ?? undefined,
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
@@ -119,8 +140,8 @@ export async function POST(req: NextRequest) {
         subdomainName: `${subdomain.name}.${subdomain.domain}`,
         name: subdomain.name,
         domain: subdomain.domain,
-        recordType: type,
-        recordName: name ?? subdomain.name,
+        recordType: normalizedType,
+        recordName: hostResolution.relativeName,
         recordContent: content,
       });
     } catch {}

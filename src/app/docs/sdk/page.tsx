@@ -173,6 +173,7 @@ const METHOD_REFERENCE = [
   { group: "Uptime", method: "subdns.uptime.list() / create() / runCheck() / delete()", endpoint: "GET/POST /api/uptime" },
   { group: "Custom Domains", method: "subdns.customDomains.list() / add() / verify()", endpoint: "GET/POST /api/custom-domains" },
   { group: "DDNS", method: "subdns.ddns.update({ hostname, ip? })", endpoint: "GET /api/ddns/update" },
+  { group: "Certificates", method: "subdns.certificates.list() / issue() / advance() / renew() / download()", endpoint: "GET/POST /api/certificates/acme" },
   { group: "User", method: "subdns.user.getPlan() / updateProfile() / getKyc()", endpoint: "GET/PATCH /api/user/*" },
 ];
 

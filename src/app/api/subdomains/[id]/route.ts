@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { updateDnsRecord, deleteDnsRecord, createDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
-import { getUserId } from "@/lib/get-user-id";
+import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import { camelCaseKeys } from "@/lib/transform";
 import { validateNameservers } from "@/lib/validate-nameservers";
 import { notify } from "@/lib/notifications";
@@ -12,10 +12,11 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const userId = auth.context.userId;
 
   const { id } = await params;
 
@@ -30,6 +31,23 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  const { data: rootDomain } = await supabase
+    .from("root_domains")
+    .select("zone_id")
+    .eq("domain", subdomain.domain)
+    .maybeSingle();
+
+  const readPerm = await authorizeTokenScope(auth.context, {
+    resource: "subdomains",
+    operation: "READ",
+    zoneId: rootDomain?.zone_id ?? null,
+    domain: subdomain.domain,
+    hostname: `${subdomain.name}.${subdomain.domain}`,
+  }, req);
+  if (!readPerm.allowed) {
+    return NextResponse.json({ error: readPerm.error }, { status: readPerm.status });
+  }
+
   const nameservers = typeof subdomain.nameservers === "string"
     ? JSON.parse(subdomain.nameservers)
     : subdomain.nameservers;
@@ -41,10 +59,11 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const userId = auth.context.userId;
 
   const { id } = await params;
   const { target, proxied, type, dnsMode: newDnsMode, nameservers: rawNameservers } = await req.json();
@@ -68,6 +87,18 @@ export async function PATCH(
     .maybeSingle();
 
   const zoneId = rootDomain?.zone_id || undefined;
+  const effectiveType = newDnsMode === "DELEGATED" ? "NS" : String(type ?? subdomain.type ?? "CNAME").toUpperCase();
+  const updatePerm = await authorizeTokenScope(auth.context, {
+    resource: "subdomains",
+    operation: "UPDATE",
+    zoneId: zoneId ?? null,
+    domain: subdomain.domain,
+    hostname: `${subdomain.name}.${subdomain.domain}`,
+    recordType: effectiveType,
+  }, req);
+  if (!updatePerm.allowed) {
+    return NextResponse.json({ error: updatePerm.error }, { status: updatePerm.status });
+  }
 
   try {
     const isStandard = newDnsMode !== "DELEGATED" && subdomain.dns_mode !== "DELEGATED";
@@ -207,10 +238,11 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const userId = auth.context.userId;
 
   const { id } = await params;
 
@@ -232,6 +264,16 @@ export async function DELETE(
     .maybeSingle();
 
   const zoneId = rootDomain?.zone_id || undefined;
+  const delPerm = await authorizeTokenScope(auth.context, {
+    resource: "subdomains",
+    operation: "DELETE",
+    zoneId: zoneId ?? null,
+    domain: subdomain.domain,
+    hostname: `${subdomain.name}.${subdomain.domain}`,
+  }, req);
+  if (!delPerm.allowed) {
+    return NextResponse.json({ error: delPerm.error }, { status: delPerm.status });
+  }
 
   try {
     if (subdomain.cloudflare_id) {

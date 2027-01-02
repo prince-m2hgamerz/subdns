@@ -1,4 +1,4 @@
-import type { ActivityResponse, Agreement, AgreementType, ApiKey, CertificateVerificationResponse, CreateApiKeyParams, CreateCustomDomainParams, CreateDnsRecordParams, CreateSubdomainParams, CreateUptimeMonitorParams, CreateWebhookParams, CustomDomain, DdnsUpdateParams, DdnsUpdateResult, DnsPropagationResult, DnsRecord, DomainsResponse, KycInfo, NotificationPreferences, Subdomain, SubdnsOptions, SubmitKycParams, UpdateApiKeyParams, UpdateDnsRecordParams, UpdateProfileParams, UpdateSubdomainParams, UpdateUptimeMonitorParams, UpdateWebhookParams, UptimeMonitor, UserPlan, UserProfile, Webhook, WebhookDelivery, WebhookTestResult } from "./types.js";
+import type { AcmeAdvanceResult, AcmeCertificate, ActivityResponse, Agreement, AgreementType, ApiKey, CertificateVerificationResponse, CreateApiKeyParams, CreateCustomDomainParams, CreateDnsRecordParams, CreateSubdomainParams, CreateUptimeMonitorParams, CreateWebhookParams, CustomDomain, DdnsUpdateParams, DdnsUpdateResult, DnsPropagationResult, DnsRecord, DomainsResponse, KycInfo, NotificationPreferences, RequestAcmeCertificateParams, Subdomain, SubdnsOptions, SubmitKycParams, UpdateApiKeyParams, UpdateDnsRecordParams, UpdateProfileParams, UpdateSubdomainParams, UpdateUptimeMonitorParams, UpdateWebhookParams, UptimeMonitor, UserPlan, UserProfile, Webhook, WebhookDelivery, WebhookTestResult } from "./types.js";
 /**
  * Verifies the `X-SubDNS-Signature-256` HMAC-SHA256 webhook signature header
  * in a runtime-agnostic way (Node 20+, Edge, Cloudflare Workers, Bun, Deno).
@@ -81,6 +81,23 @@ export declare class SubdnsClient {
         }>;
         delete: (id: string) => Promise<void>;
     };
+    /** Resource namespace for automated ACME DNS-01 TLS certificates. */
+    readonly certificates: {
+        list: () => Promise<{
+            certificates: AcmeCertificate[];
+            total: number;
+            limit: number;
+            allowed: boolean;
+            environment: "staging" | "production";
+        }>;
+        get: (id: string) => Promise<AcmeCertificate>;
+        issue: (params: RequestAcmeCertificateParams) => Promise<AcmeCertificate>;
+        advance: (id: string) => Promise<AcmeAdvanceResult>;
+        retry: (id: string) => Promise<AcmeAdvanceResult>;
+        renew: (id: string) => Promise<AcmeAdvanceResult>;
+        download: (id: string, format?: "fullchain" | "cert" | "chain" | "private_key") => Promise<string>;
+        revoke: (id: string) => Promise<void>;
+    };
     /** Dynamic DNS updater helper. */
     readonly ddns: {
         update: (params: DdnsUpdateParams) => Promise<DdnsUpdateResult>;
@@ -159,6 +176,20 @@ export declare class SubdnsClient {
         success: boolean;
     }>;
     deleteCustomDomain(id: string): Promise<void>;
+    listAcmeCertificates(): Promise<{
+        certificates: AcmeCertificate[];
+        total: number;
+        limit: number;
+        allowed: boolean;
+        environment: "staging" | "production";
+    }>;
+    getAcmeCertificate(id: string): Promise<AcmeCertificate>;
+    requestAcmeCertificate(params: RequestAcmeCertificateParams): Promise<AcmeCertificate>;
+    advanceAcmeCertificate(id: string): Promise<AcmeAdvanceResult>;
+    retryAcmeCertificate(id: string): Promise<AcmeAdvanceResult>;
+    renewAcmeCertificate(id: string): Promise<AcmeAdvanceResult>;
+    downloadAcmeCertificate(id: string, format?: "fullchain" | "cert" | "chain" | "private_key"): Promise<string>;
+    revokeAcmeCertificate(id: string): Promise<void>;
     updateDdns(params: DdnsUpdateParams): Promise<DdnsUpdateResult>;
     getDnsAnalytics(days?: number): Promise<Record<string, unknown>>;
     getPlan(): Promise<UserPlan>;

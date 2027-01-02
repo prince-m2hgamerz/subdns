@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { getUserId } from "@/lib/get-user-id";
+import { resolveAuthContext, sanitizeDnsPolicy } from "@/lib/get-user-id";
 import { logActivity } from "@/lib/activity";
 import { notify } from "@/lib/notifications";
 
@@ -8,13 +8,20 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  if (auth.context.authType === "api_key" && !auth.context.isUnrestricted) {
+    return NextResponse.json(
+      { error: "Scoped API keys cannot modify API key permissions" },
+      { status: 403 },
+    );
+  }
+  const userId = auth.context.userId;
 
   const { id } = await params;
-  const { name, scopes, description, expiresAt } = await req.json();
+  const { name, scopes, description, expiresAt, applicationName, dnsPolicy, revoked } = await req.json();
 
   const { data: key } = await supabase
     .from("api_keys")
@@ -31,6 +38,17 @@ export async function PUT(
   if (scopes !== undefined) update.scopes = scopes;
   if (description !== undefined) update.description = description;
   if (expiresAt !== undefined) update.expires_at = expiresAt;
+  if (applicationName !== undefined) {
+    update.application_name = typeof applicationName === "string" ? applicationName.trim().slice(0, 80) : "";
+  }
+  if (dnsPolicy !== undefined) {
+    update.dns_policy = sanitizeDnsPolicy(dnsPolicy);
+  }
+  if (revoked === true) {
+    update.revoked_at = new Date().toISOString();
+  } else if (revoked === false) {
+    update.revoked_at = null;
+  }
 
   if (Object.keys(update).length > 0) {
     await supabase.from("api_keys").update(update).eq("id", id);
@@ -38,8 +56,8 @@ export async function PUT(
 
   await logActivity({
     userId,
-    event: "API_KEY_UPDATED",
-    metadata: JSON.stringify({ keyId: id }),
+    event: revoked === true ? "API_KEY_REVOKED" : "API_KEY_UPDATED",
+    metadata: JSON.stringify({ keyId: id, revoked: revoked === true }),
     ip: req.headers.get("x-forwarded-for") || "",
     userAgent: req.headers.get("user-agent") || "",
   });
@@ -51,10 +69,17 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  if (auth.context.authType === "api_key" && !auth.context.isUnrestricted) {
+    return NextResponse.json(
+      { error: "Scoped API keys cannot delete API keys" },
+      { status: 403 },
+    );
+  }
+  const userId = auth.context.userId;
 
   const { id } = await params;
 

@@ -179,11 +179,17 @@ class _ApiKeysResource:
         self,
         *,
         name: str,
+        application_name: Optional[str] = None,
+        dns_policy: Optional[Dict[str, Any]] = None,
         scopes: Optional[List[str]] = None,
         description: str = "",
         expires_at: Optional[str] = None,
     ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {"name": name, "description": description}
+        if application_name is not None:
+            payload["applicationName"] = application_name
+        if dns_policy is not None:
+            payload["dnsPolicy"] = dns_policy
         if scopes is not None:
             payload["scopes"] = scopes
         if expires_at is not None:
@@ -363,6 +369,79 @@ class _UserResource:
         )
 
 
+class _CertificatesResource:
+    def __init__(self, client: "SubdnsClient") -> None:
+        self._client = client
+
+    def list(self) -> Dict[str, Any]:
+        return dict(self._client._request("GET", "/api/certificates/acme"))
+
+    def get(self, cert_id: str) -> Dict[str, Any]:
+        res = self._client._request(
+            "GET", f"/api/certificates/acme/{urllib.parse.quote(cert_id, safe='')}"
+        )
+        return dict(res.get("certificate", res))
+
+    def issue(
+        self,
+        *,
+        subdomain_id: Optional[str] = None,
+        common_name: Optional[str] = None,
+        san_domains: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {}
+        if subdomain_id is not None:
+            payload["subdomainId"] = subdomain_id
+        if common_name is not None:
+            payload["commonName"] = common_name
+        if san_domains is not None:
+            payload["sanDomains"] = san_domains
+        res = self._client._request("POST", "/api/certificates/acme", body=payload)
+        return dict(res.get("certificate", res))
+
+    def advance(self, cert_id: str) -> Dict[str, Any]:
+        return dict(
+            self._client._request(
+                "POST",
+                f"/api/certificates/acme/{urllib.parse.quote(cert_id, safe='')}",
+                body={"action": "advance"},
+            )
+        )
+
+    def retry(self, cert_id: str) -> Dict[str, Any]:
+        return dict(
+            self._client._request(
+                "POST",
+                f"/api/certificates/acme/{urllib.parse.quote(cert_id, safe='')}",
+                body={"action": "retry"},
+            )
+        )
+
+    def renew(self, cert_id: str) -> Dict[str, Any]:
+        return dict(
+            self._client._request(
+                "POST",
+                f"/api/certificates/acme/{urllib.parse.quote(cert_id, safe='')}",
+                body={"action": "renew"},
+            )
+        )
+
+    def download(self, cert_id: str, fmt: str = "fullchain") -> str:
+        qs = urllib.parse.urlencode({"format": fmt})
+        return str(
+            self._client._request(
+                "GET",
+                f"/api/certificates/acme/{urllib.parse.quote(cert_id, safe='')}/download?{qs}",
+                expect_json=False,
+            )
+        )
+
+    def revoke(self, cert_id: str) -> None:
+        self._client._request(
+            "DELETE", f"/api/certificates/acme/{urllib.parse.quote(cert_id, safe='')}"
+        )
+
+
 class _ActivityResource:
     def __init__(self, client: "SubdnsClient") -> None:
         self._client = client
@@ -398,6 +477,7 @@ class SubdnsClient:
         self.custom_domains = _CustomDomainsResource(self)
         self.ddns = _DdnsResource(self)
         self.user = _UserResource(self)
+        self.certificates = _CertificatesResource(self)
         self.activity = _ActivityResource(self)
 
     def _request(

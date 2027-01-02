@@ -123,20 +123,37 @@ export interface DomainsResponse {
   defaultDomain: string | null;
 }
 
+export interface DnsTokenPolicy {
+  allowedZones?: string[];
+  allowedDomains?: string[];
+  allowedHostnames?: string[];
+  allowedPrefixes?: string[];
+  allowedRecordTypes?: string[];
+  allowedOperations?: Array<"CREATE" | "READ" | "UPDATE" | "DELETE">;
+  allowRootZoneAccess?: boolean;
+  allowWildcardCerts?: boolean;
+  allowPrivateKeyDownload?: boolean;
+}
+
 export interface ApiKey {
   id: string;
   name: string;
   /** Masked preview on list (`subdns_abcd...`) or full secret right after creation. */
   key: string;
+  applicationName?: string | null;
+  dnsPolicy?: DnsTokenPolicy | null;
   scopes: string[];
   description: string;
   expiresAt: string | null;
+  revokedAt?: string | null;
   lastUsed: string | null;
   createdAt: string;
 }
 
 export interface CreateApiKeyParams {
   name: string;
+  applicationName?: string;
+  dnsPolicy?: DnsTokenPolicy;
   scopes?: string[];
   description?: string;
   expiresAt?: string;
@@ -144,9 +161,52 @@ export interface CreateApiKeyParams {
 
 export interface UpdateApiKeyParams {
   name?: string;
+  applicationName?: string | null;
+  dnsPolicy?: DnsTokenPolicy | null;
   scopes?: string[];
   description?: string;
   expiresAt?: string | null;
+  revoked?: boolean;
+}
+
+export interface AcmeCertificate {
+  id: string;
+  subdomainId: string | null;
+  domain: string;
+  zoneId: string | null;
+  commonName: string;
+  sanDomains: string[];
+  environment: "staging" | "production";
+  status:
+    | "PENDING_CHALLENGE"
+    | "VERIFYING"
+    | "ISSUED"
+    | "RENEWING"
+    | "EXPIRED"
+    | "FAILED"
+    | "REVOKED";
+  hasCertificate: boolean;
+  hasPrivateKey: boolean;
+  serialNumber: string | null;
+  fingerprintSha256: string | null;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  lastError: string | null;
+  retryCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RequestAcmeCertificateParams {
+  subdomainId?: string;
+  commonName?: string;
+  sanDomains?: string[];
+}
+
+export interface AcmeAdvanceResult {
+  certificate: AcmeCertificate;
+  propagated?: boolean;
+  message: string;
 }
 
 export interface Webhook {

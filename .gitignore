@@ -64,3 +64,5 @@ next-env.d.ts
 
 /SMSGateJSandTSAPIClient
 .env*
+__pycache__/
+*.pyc
