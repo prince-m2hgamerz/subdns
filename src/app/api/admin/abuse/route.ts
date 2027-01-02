@@ -34,9 +34,20 @@ export async function GET(req: NextRequest) {
 
   const { data: flags, count: total } = await query;
 
-  const mapped = (flags ?? []).map(({ created_at, ...rest }) => ({
-    ...rest,
-    createdAt: created_at,
+  const mapped = (flags ?? []).map((row) => ({
+    id: row.id,
+    subdomainName: row.subdomain_name ?? "",
+    targetDomain: row.target_domain ?? "",
+    userId: row.user_id,
+    score: row.score ?? 0,
+    signals: Array.isArray(row.signals) ? row.signals : [],
+    verdict: row.verdict ?? "review_async",
+    reviewStatus: row.review_status ?? "pending",
+    reviewNote: row.review_note ?? null,
+    llmVerdict: row.llm_verdict ?? null,
+    reviewedAt: row.reviewed_at ?? null,
+    createdAt: row.created_at,
+    user: row.user ?? null,
   }));
 
   return NextResponse.json({

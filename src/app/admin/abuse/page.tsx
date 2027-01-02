@@ -15,7 +15,7 @@ type AbuseFlag = {
   subdomainName: string;
   targetDomain: string;
   score: number;
-  signals: { name: string; points: number; description: string }[];
+  signals: { name: string; points: number; description?: string; detail?: string }[];
   verdict: string;
   reviewStatus: string;
   reviewNote: string | null;
@@ -188,8 +188,8 @@ export default function AdminAbusePage() {
                   <tbody className="divide-y divide-border">
                     {flags.map((f) => (
                       <tr key={f.id} className="hover:bg-surface-subtle/50">
-                        <td className="px-3 py-3 font-mono text-xs">{f.subdomainName}</td>
-                        <td className="px-3 py-3 font-mono text-xs">{f.targetDomain}</td>
+                        <td className="px-3 py-3 font-mono text-xs">{f.subdomainName || "—"}</td>
+                        <td className="px-3 py-3 font-mono text-xs">{f.targetDomain || "—"}</td>
                         <td className="px-3 py-3">
                           <span
                             className={`font-mono text-xs font-medium tabular-nums ${
@@ -198,6 +198,11 @@ export default function AdminAbusePage() {
                           >
                             {f.score}
                           </span>
+                          {Array.isArray(f.signals) && f.signals.length > 0 && (
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              {f.signals.map((s) => `${s.name}(+${s.points})`).join(", ")}
+                            </p>
+                          )}
                         </td>
                         <td className="px-3 py-3">
                           <Badge variant={verdictBadge[f.verdict] ?? "default"}>
