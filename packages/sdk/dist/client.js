@@ -102,6 +102,16 @@ export class SubdnsClient {
         this.analytics = {
             dns: (days) => this.getDnsAnalytics(days),
         };
+        this.certificates = {
+            list: () => this.listAcmeCertificates(),
+            get: (id) => this.getAcmeCertificate(id),
+            issue: (params) => this.requestAcmeCertificate(params),
+            advance: (id) => this.advanceAcmeCertificate(id),
+            retry: (id) => this.retryAcmeCertificate(id),
+            renew: (id) => this.renewAcmeCertificate(id),
+            download: (id, format) => this.downloadAcmeCertificate(id, format),
+            revoke: (id) => this.revokeAcmeCertificate(id),
+        };
         this.user = {
             getPlan: () => this.getPlan(),
             updateProfile: (params) => this.updateProfile(params),
@@ -344,6 +354,41 @@ export class SubdnsClient {
     }
     async deleteCustomDomain(id) {
         await this.request("DELETE", `/api/custom-domains/${encodeURIComponent(id)}`);
+    }
+    // ---- ACME DNS-01 Certificates ----
+    async listAcmeCertificates() {
+        const res = await this.request("GET", "/api/certificates/acme");
+        const certificates = res.certificates ?? [];
+        return {
+            certificates,
+            total: res.total ?? certificates.length,
+            limit: res.limit ?? 0,
+            allowed: Boolean(res.allowed),
+            environment: res.environment === "production" ? "production" : "staging",
+        };
+    }
+    async getAcmeCertificate(id) {
+        const res = await this.request("GET", `/api/certificates/acme/${encodeURIComponent(id)}`);
+        return res.certificate;
+    }
+    async requestAcmeCertificate(params) {
+        const res = await this.request("POST", "/api/certificates/acme", params);
+        return res.certificate;
+    }
+    async advanceAcmeCertificate(id) {
+        return this.request("POST", `/api/certificates/acme/${encodeURIComponent(id)}`, { action: "advance" });
+    }
+    async retryAcmeCertificate(id) {
+        return this.request("POST", `/api/certificates/acme/${encodeURIComponent(id)}`, { action: "retry" });
+    }
+    async renewAcmeCertificate(id) {
+        return this.request("POST", `/api/certificates/acme/${encodeURIComponent(id)}`, { action: "renew" });
+    }
+    async downloadAcmeCertificate(id, format = "fullchain") {
+        return this.request("GET", `/api/certificates/acme/${encodeURIComponent(id)}/download?format=${encodeURIComponent(format)}`, undefined, "text");
+    }
+    async revokeAcmeCertificate(id) {
+        await this.request("DELETE", `/api/certificates/acme/${encodeURIComponent(id)}`);
     }
     // ---- DDNS & Analytics ----
     async updateDdns(params) {

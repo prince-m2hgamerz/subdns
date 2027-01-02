@@ -190,6 +190,47 @@ const ENDPOINTS: EndpointDoc[] = [
   "status": "ACTIVE"
 }`,
   },
+  {
+    id: "acme-request",
+    method: "POST",
+    path: "/api/certificates/acme",
+    summary: "Request ACME DNS-01 TLS certificate",
+    description:
+      "Starts an automated Let's Encrypt DNS-01 order (supports wildcards on Silver/Gold), provisions _acme-challenge TXT records via Cloudflare, and returns HTTP 202.",
+    curl: `curl -X POST https://subdns.m2hio.in/api/certificates/acme \\
+  -H "Authorization: Bearer subdns_your_api_key" \\
+  -H "Content-Type: application/json" \\
+  -d '{ "commonName": "*.my-app.m2hio.in" }'`,
+    response: `{
+  "certificate": {
+    "id": "cert_01j8m...",
+    "commonName": "*.my-app.m2hio.in",
+    "status": "PENDING_CHALLENGE",
+    "environment": "staging"
+  }
+}`,
+  },
+  {
+    id: "acme-advance",
+    method: "POST",
+    path: "/api/certificates/acme/[id]",
+    summary: "Finalize, retry, or renew ACME certificate",
+    description:
+      "Checks _acme-challenge TXT propagation and advances issuance, or triggers renewal/retry for an existing certificate order.",
+    curl: `curl -X POST https://subdns.m2hio.in/api/certificates/acme/cert_01j8m... \\
+  -H "Authorization: Bearer subdns_your_api_key" \\
+  -H "Content-Type: application/json" \\
+  -d '{ "action": "advance" }'`,
+    response: `{
+  "certificate": {
+    "id": "cert_01j8m...",
+    "status": "ISSUED",
+    "expiresAt": "2026-09-13T10:30:00.000Z"
+  },
+  "propagated": true,
+  "message": "Certificate issued successfully."
+}`,
+  },
 ];
 
 const ERROR_CODES = [

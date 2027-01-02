@@ -902,6 +902,138 @@ webhooksCmd
     }
   });
 
+interface CertItem {
+  id: string;
+  commonName: string;
+  status: string;
+  environment: string;
+  expiresAt?: string | null;
+  lastError?: string | null;
+}
+
+const certsCmd = program
+  .command("certs")
+  .description("Manage automated ACME DNS-01 TLS certificates");
+
+certsCmd
+  .command("list")
+  .alias("ls")
+  .description("List ACME TLS certificates")
+  .option("--json", "Output JSON")
+  .action(async (opts: { json?: boolean }) => {
+    try {
+      const res = await api.get<{ certificates: CertItem[]; environment?: string }>(
+        "/api/certificates/acme",
+      );
+      const list = res.certificates || [];
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      printHeader("ACME Certificates", `${list.length} found (${res.environment || "staging"})`);
+      if (list.length === 0) {
+        console.log(chalk.dim("  No ACME certificates issued yet."));
+        console.log("");
+        return;
+      }
+      renderTable(
+        ["ID", "Common Name", "Status", "Env", "Expires"],
+        list.map((c) => [
+          chalk.dim(c.id),
+          c.commonName,
+          c.status === "ISSUED" ? chalk.green(c.status) : chalk.yellow(c.status),
+          c.environment,
+          c.expiresAt ? new Date(c.expiresAt).toISOString().slice(0, 10) : "-",
+        ]),
+      );
+      console.log("");
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+certsCmd
+  .command("issue <domain>")
+  .description("Request a DNS-01 TLS certificate (supports wildcards like *.app.m2hio.in)")
+  .option("--san <domains>", "Comma-separated additional SAN domains")
+  .option("--json", "Output JSON")
+  .action(async (domain: string, opts: { san?: string; json?: boolean }) => {
+    try {
+      const sanDomains = opts.san
+        ? opts.san
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined;
+      const res = await api.post<{ certificate: CertItem }>("/api/certificates/acme", {
+        commonName: domain,
+        ...(sanDomains?.length ? { sanDomains } : {}),
+      });
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      console.log(
+        chalk.green(
+          `Started ACME order for ${res.certificate.commonName} (${res.certificate.id}) — status: ${res.certificate.status}`,
+        ),
+      );
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+certsCmd
+  .command("status <certId>")
+  .description("Inspect or finalize a pending ACME certificate order")
+  .option("--verify", "Attempt DNS-01 propagation verification and certificate issuance")
+  .option("--json", "Output JSON")
+  .action(async (certId: string, opts: { verify?: boolean; json?: boolean }) => {
+    try {
+      const res = opts.verify
+        ? await api.post<{ certificate: CertItem; message?: string }>(
+            `/api/certificates/acme/${encodeURIComponent(certId)}`,
+            { action: "advance" },
+          )
+        : await api.get<{ certificate: CertItem }>(
+            `/api/certificates/acme/${encodeURIComponent(certId)}`,
+          );
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      console.log(
+        `${res.certificate.commonName}: ${chalk.cyan(res.certificate.status)}${res.certificate.expiresAt ? ` (expires ${res.certificate.expiresAt})` : ""}`,
+      );
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
+certsCmd
+  .command("renew <certId>")
+  .description("Start ACME renewal for an existing certificate")
+  .option("--json", "Output JSON")
+  .action(async (certId: string, opts: { json?: boolean }) => {
+    try {
+      const res = await api.post<{ certificate: CertItem; message?: string }>(
+        `/api/certificates/acme/${encodeURIComponent(certId)}`,
+        { action: "renew" },
+      );
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      console.log(
+        chalk.green(
+          `Renewal triggered for ${res.certificate.commonName} (${res.certificate.status})`,
+        ),
+      );
+    } catch (err) {
+      handleError(err);
+    }
+  });
+
 program
   .command("logs")
   .description("View recent account activity and audit logs")

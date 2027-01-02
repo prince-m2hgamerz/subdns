@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { updateDnsRecord, deleteDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
-import { getUserId } from "@/lib/get-user-id";
+import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
+import { resolveOwnedSubdomainTarget } from "@/lib/dns-validation";
 import { camelCaseKeys } from "@/lib/transform";
 import { notify } from "@/lib/notifications";
 
@@ -10,10 +11,11 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const userId = auth.context.userId;
 
   const { id } = await params;
   const { content, ttl, priority, proxied } = await req.json();
@@ -37,6 +39,27 @@ export async function PATCH(
     ? await supabase.from("root_domains").select("zone_id").eq("domain", subInfo.domain).maybeSingle()
     : { data: null };
   const zoneId = rootDomain?.zone_id || undefined;
+
+  const resolvedHost = subInfo
+    ? resolveOwnedSubdomainTarget(record.name, subInfo.name, subInfo.domain)
+    : null;
+  const fqdn = resolvedHost?.ok
+    ? resolvedHost.fqdn
+    : subInfo
+      ? `${subInfo.name}.${subInfo.domain}`
+      : String(record.name);
+
+  const perm = await authorizeTokenScope(auth.context, {
+    resource: "dns",
+    operation: "UPDATE",
+    zoneId: zoneId ?? null,
+    domain: subInfo?.domain ?? null,
+    hostname: fqdn,
+    recordType: String(record.type).toUpperCase(),
+  }, req);
+  if (!perm.allowed) {
+    return NextResponse.json({ error: perm.error }, { status: perm.status });
+  }
 
   try {
     if (record.cloudflare_id) {
@@ -93,10 +116,11 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const userId = auth.context.userId;
 
   const { id } = await params;
 
@@ -119,6 +143,27 @@ export async function DELETE(
     ? await supabase.from("root_domains").select("zone_id").eq("domain", subInfo.domain).maybeSingle()
     : { data: null };
   const zoneId = rootDomain?.zone_id || undefined;
+
+  const resolvedHost = subInfo
+    ? resolveOwnedSubdomainTarget(record.name, subInfo.name, subInfo.domain)
+    : null;
+  const fqdn = resolvedHost?.ok
+    ? resolvedHost.fqdn
+    : subInfo
+      ? `${subInfo.name}.${subInfo.domain}`
+      : String(record.name);
+
+  const perm = await authorizeTokenScope(auth.context, {
+    resource: "dns",
+    operation: "DELETE",
+    zoneId: zoneId ?? null,
+    domain: subInfo?.domain ?? null,
+    hostname: fqdn,
+    recordType: String(record.type).toUpperCase(),
+  }, req);
+  if (!perm.allowed) {
+    return NextResponse.json({ error: perm.error }, { status: perm.status });
+  }
 
   try {
     if (record.cloudflare_id) {

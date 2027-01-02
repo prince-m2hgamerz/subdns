@@ -1,15 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { getUserId } from "@/lib/get-user-id";
+import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import { checkPlanFeature, getEffectiveUserPlan } from "@/lib/subscription";
 import { planLimitResponse } from "@/lib/limit-errors";
 import { assertSafePublicTarget } from "@/lib/url-safety";
 
 export async function GET(req: NextRequest) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const scope = await authorizeTokenScope(
+    auth.context,
+    { resource: "webhooks", operation: "READ" },
+    req,
+  );
+  if (!scope.allowed) {
+    return NextResponse.json({ error: scope.error }, { status: scope.status });
+  }
+  const userId = auth.context.userId;
 
   const effective = await getEffectiveUserPlan(userId);
   const { data } = await supabase
@@ -28,10 +37,19 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const scope = await authorizeTokenScope(
+    auth.context,
+    { resource: "webhooks", operation: "CREATE" },
+    req,
+  );
+  if (!scope.allowed) {
+    return NextResponse.json({ error: scope.error }, { status: scope.status });
+  }
+  const userId = auth.context.userId;
 
   const gate = await checkPlanFeature(userId, "webhooks");
   if (!gate.ok) {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { getUserId } from "@/lib/get-user-id";
+import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import { checkDnsPropagation } from "@/lib/cloudflare";
 
 const HOSTNAME_REGEX =
@@ -10,16 +10,17 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const userId = auth.context.userId;
 
   const { id } = await params;
 
   const { data: record } = await supabase
     .from("dns_records")
-    .select("id, name, subdomains!inner(user_id, name, domain, full_domain)")
+    .select("id, name, type, subdomains!inner(user_id, name, domain, full_domain)")
     .eq("id", id)
     .eq("subdomains.user_id", userId)
     .maybeSingle();
@@ -49,6 +50,22 @@ export async function GET(
     !requestedDomain.endsWith(`.${defaultDomain.toLowerCase()}`)
   ) {
     return NextResponse.json({ error: "Domain does not belong to this record" }, { status: 403 });
+  }
+
+  const { data: rootDomain } = subInfo?.domain
+    ? await supabase.from("root_domains").select("zone_id").eq("domain", subInfo.domain).maybeSingle()
+    : { data: null };
+
+  const perm = await authorizeTokenScope(auth.context, {
+    resource: "dns",
+    operation: "READ",
+    zoneId: rootDomain?.zone_id ?? null,
+    domain: subInfo?.domain ?? null,
+    hostname: requestedDomain,
+    recordType: typeof record.type === "string" ? record.type.toUpperCase() : undefined,
+  }, req);
+  if (!perm.allowed) {
+    return NextResponse.json({ error: perm.error }, { status: perm.status });
   }
 
   try {

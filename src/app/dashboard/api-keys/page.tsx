@@ -15,17 +15,38 @@ const SCOPE_OPTIONS = [
   { value: "subdomains:write", label: "Subdomains (Read/Write)" },
   { value: "dns:read", label: "DNS Records (Read)" },
   { value: "dns:write", label: "DNS Records (Read/Write)" },
+  { value: "certificates:read", label: "Certificates (Read)" },
+  { value: "certificates:write", label: "Certificates (Issue/Renew)" },
+  { value: "certificates:key", label: "Certificates (Private Key)" },
   { value: "webhooks:read", label: "Webhooks (Read)" },
   { value: "webhooks:write", label: "Webhooks (Read/Write)" },
 ];
+
+const DNS_TYPE_OPTIONS = ["A", "AAAA", "CNAME", "TXT", "MX", "NS", "SRV", "CAA"];
+const OPERATION_OPTIONS = ["CREATE", "READ", "UPDATE", "DELETE"] as const;
+
+interface DnsTokenPolicy {
+  allowedZones?: string[];
+  allowedDomains?: string[];
+  allowedHostnames?: string[];
+  allowedPrefixes?: string[];
+  allowedRecordTypes?: string[];
+  allowedOperations?: string[];
+  allowRootZoneAccess?: boolean;
+  allowWildcardCerts?: boolean;
+  allowPrivateKeyDownload?: boolean;
+}
 
 interface ApiKey {
   id: string;
   name: string;
   key: string;
+  applicationName?: string | null;
+  dnsPolicy?: DnsTokenPolicy | null;
   scopes: string[];
   description: string;
   expiresAt: string | null;
+  revokedAt?: string | null;
   lastUsed: string | null;
   createdAt: string;
 }
@@ -36,8 +57,17 @@ export default function ApiKeysPage() {
   const [newKey, setNewKey] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [keyName, setKeyName] = useState("");
+  const [keyApplicationName, setKeyApplicationName] = useState("");
   const [keyDescription, setKeyDescription] = useState("");
   const [keyScopes, setKeyScopes] = useState<string[]>([]);
+  const [keyAllowedZones, setKeyAllowedZones] = useState("");
+  const [keyAllowedDomains, setKeyAllowedDomains] = useState("");
+  const [keyAllowedHostnames, setKeyAllowedHostnames] = useState("");
+  const [keyAllowedPrefixes, setKeyAllowedPrefixes] = useState("");
+  const [keyAllowedRecordTypes, setKeyAllowedRecordTypes] = useState<string[]>([]);
+  const [keyAllowedOperations, setKeyAllowedOperations] = useState<string[]>([]);
+  const [keyAllowWildcardCerts, setKeyAllowWildcardCerts] = useState(false);
+  const [keyAllowPrivateKeyDownload, setKeyAllowPrivateKeyDownload] = useState(false);
   const [keyExpiresAt, setKeyExpiresAt] = useState("");
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
@@ -102,9 +132,43 @@ export default function ApiKeysPage() {
 
     try {
       const body: Record<string, unknown> = { name: keyName };
+      if (keyApplicationName.trim()) body.applicationName = keyApplicationName.trim();
       if (keyDescription) body.description = keyDescription;
       if (keyScopes.length > 0) body.scopes = keyScopes;
       if (keyExpiresAt) body.expiresAt = new Date(keyExpiresAt).toISOString();
+
+      const splitCsv = (val: string) =>
+        val
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+      const allowedZones = splitCsv(keyAllowedZones);
+      const allowedDomains = splitCsv(keyAllowedDomains);
+      const allowedHostnames = splitCsv(keyAllowedHostnames);
+      const allowedPrefixes = splitCsv(keyAllowedPrefixes);
+
+      if (
+        allowedZones.length ||
+        allowedDomains.length ||
+        allowedHostnames.length ||
+        allowedPrefixes.length ||
+        keyAllowedRecordTypes.length ||
+        keyAllowedOperations.length ||
+        keyAllowWildcardCerts ||
+        keyAllowPrivateKeyDownload
+      ) {
+        body.dnsPolicy = {
+          ...(allowedZones.length ? { allowedZones } : {}),
+          ...(allowedDomains.length ? { allowedDomains } : {}),
+          ...(allowedHostnames.length ? { allowedHostnames } : {}),
+          ...(allowedPrefixes.length ? { allowedPrefixes } : {}),
+          ...(keyAllowedRecordTypes.length ? { allowedRecordTypes: keyAllowedRecordTypes } : {}),
+          ...(keyAllowedOperations.length ? { allowedOperations: keyAllowedOperations } : {}),
+          allowWildcardCerts: keyAllowWildcardCerts,
+          allowPrivateKeyDownload: keyAllowPrivateKeyDownload,
+        };
+      }
 
       const res = await fetch("/api/api-keys", {
         method: "POST",
@@ -121,8 +185,17 @@ export default function ApiKeysPage() {
 
       setNewKey(data.key);
       setKeyName("");
+      setKeyApplicationName("");
       setKeyDescription("");
       setKeyScopes([]);
+      setKeyAllowedZones("");
+      setKeyAllowedDomains("");
+      setKeyAllowedHostnames("");
+      setKeyAllowedPrefixes("");
+      setKeyAllowedRecordTypes([]);
+      setKeyAllowedOperations([]);
+      setKeyAllowWildcardCerts(false);
+      setKeyAllowPrivateKeyDownload(false);
       setKeyExpiresAt("");
       setShowCreate(false);
       void fetchKeys();
@@ -148,6 +221,25 @@ export default function ApiKeysPage() {
       void fetchKeys();
     } catch {
       setError("Failed to update API key.");
+    }
+  };
+
+  const handleRevokeToggle = async (key: ApiKey) => {
+    setError("");
+    try {
+      const res = await fetch(`/api/api-keys/${key.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revoked: !Boolean(key.revokedAt) }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || `Failed to update revocation status (${res.status})`);
+        return;
+      }
+      void fetchKeys();
+    } catch {
+      setError("Failed to update API key status.");
     }
   };
 
@@ -235,6 +327,15 @@ export default function ApiKeysPage() {
                 />
               </div>
               <div className="space-y-2">
+                <Label htmlFor="key-app">Application / Project Name (optional)</Label>
+                <Input
+                  id="key-app"
+                  placeholder="e.g. billing-service"
+                  value={keyApplicationName}
+                  onChange={(e) => setKeyApplicationName(e.target.value)}
+                />
+              </div>
+              <div className="space-y-2">
                 <Label htmlFor="key-desc">Description</Label>
                 <textarea
                   id="key-desc"
@@ -268,6 +369,118 @@ export default function ApiKeysPage() {
                     No scopes selected grants full access
                   </p>
                 )}
+              </div>
+              <div className="space-y-3 rounded-xl border border-border bg-surface-subtle/50 p-3.5">
+                <div>
+                  <p className="text-xs font-medium text-foreground">
+                    Scoped DNS Policy (Optional)
+                  </p>
+                  <p className="text-xs text-subtle-foreground">
+                    Restrict this application credential to specific domains, hostnames, record types, or CRUD actions.
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="key-domains">Allowed Root Domains (comma-separated)</Label>
+                    <Input
+                      id="key-domains"
+                      placeholder="m2hio.in"
+                      value={keyAllowedDomains}
+                      onChange={(e) => setKeyAllowedDomains(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="key-zones">Allowed Cloudflare Zone IDs (optional)</Label>
+                    <Input
+                      id="key-zones"
+                      placeholder="zone_id_1, zone_id_2"
+                      value={keyAllowedZones}
+                      onChange={(e) => setKeyAllowedZones(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="key-hosts">Allowed Exact Hostnames</Label>
+                    <Input
+                      id="key-hosts"
+                      placeholder="alpha.m2hio.in"
+                      value={keyAllowedHostnames}
+                      onChange={(e) => setKeyAllowedHostnames(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="key-prefixes">Allowed Hostname Prefixes</Label>
+                    <Input
+                      id="key-prefixes"
+                      placeholder="alpha.m2hio.in"
+                      value={keyAllowedPrefixes}
+                      onChange={(e) => setKeyAllowedPrefixes(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Allowed DNS Record Types</Label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DNS_TYPE_OPTIONS.map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() =>
+                          setKeyAllowedRecordTypes((prev) =>
+                            prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t],
+                          )
+                        }
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-mono transition-colors ${
+                          keyAllowedRecordTypes.includes(t)
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border bg-surface text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Allowed Operations</Label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {OPERATION_OPTIONS.map((op) => (
+                      <button
+                        key={op}
+                        type="button"
+                        onClick={() =>
+                          setKeyAllowedOperations((prev) =>
+                            prev.includes(op) ? prev.filter((x) => x !== op) : [...prev, op],
+                          )
+                        }
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
+                          keyAllowedOperations.includes(op)
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border bg-surface text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {op}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-4 pt-1 text-xs text-muted-foreground">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={keyAllowWildcardCerts}
+                      onChange={(e) => setKeyAllowWildcardCerts(e.target.checked)}
+                    />
+                    Allow wildcard ACME certificates
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={keyAllowPrivateKeyDownload}
+                      onChange={(e) => setKeyAllowPrivateKeyDownload(e.target.checked)}
+                    />
+                    Allow TLS private key download
+                  </label>
+                </div>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="key-expires">Expires At (optional)</Label>
@@ -388,10 +601,18 @@ export default function ApiKeysPage() {
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-medium text-foreground">{key.name}</p>
+                            {key.applicationName && (
+                              <Badge variant="outline" className="font-mono text-[10px]">
+                                app: {key.applicationName}
+                              </Badge>
+                            )}
                             {key.scopes.length > 0 && (
                               <Badge variant="outline">
                                 {key.scopes.length} scope{key.scopes.length !== 1 ? "s" : ""}
                               </Badge>
+                            )}
+                            {key.revokedAt && (
+                              <Badge variant="destructive">Revoked</Badge>
                             )}
                             {isExpired(key.expiresAt) && (
                               <Badge variant="destructive">Expired</Badge>
@@ -401,6 +622,22 @@ export default function ApiKeysPage() {
                             <p className="mt-0.5 text-xs text-muted-foreground">{key.description}</p>
                           )}
                           <p className="mt-1 font-mono text-xs text-muted-foreground">{key.key}</p>
+                          {key.dnsPolicy && (
+                            <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+                              {key.dnsPolicy.allowedDomains?.length ? (
+                                <Badge variant="outline">domains: {key.dnsPolicy.allowedDomains.join(", ")}</Badge>
+                              ) : null}
+                              {key.dnsPolicy.allowedPrefixes?.length ? (
+                                <Badge variant="outline">prefixes: {key.dnsPolicy.allowedPrefixes.join(", ")}</Badge>
+                              ) : null}
+                              {key.dnsPolicy.allowedRecordTypes?.length ? (
+                                <Badge variant="outline">types: {key.dnsPolicy.allowedRecordTypes.join(", ")}</Badge>
+                              ) : null}
+                              {key.dnsPolicy.allowedOperations?.length ? (
+                                <Badge variant="outline">ops: {key.dnsPolicy.allowedOperations.join(", ")}</Badge>
+                              ) : null}
+                            </div>
+                          )}
                           {key.scopes.length > 0 && (
                             <div className="mt-2 flex flex-wrap gap-1">
                               {key.scopes.map((s) => (
@@ -422,6 +659,13 @@ export default function ApiKeysPage() {
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleRevokeToggle(key)}
+                          >
+                            {key.revokedAt ? "Restore" : "Revoke"}
+                          </Button>
                           <Button
                             variant="outline"
                             size="icon-sm"

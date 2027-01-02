@@ -3,7 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { createDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { isValidSubdomain, isReservedName } from "@/lib/utils";
-import { getUserId } from "@/lib/get-user-id";
+import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import { camelCaseKeys } from "@/lib/transform";
 import { getEffectiveUserPlan } from "@/lib/subscription";
 import { planSupportsFeature } from "@/lib/plans";
@@ -20,9 +20,18 @@ import { notify } from "@/lib/notifications";
 import { validateNameservers } from "@/lib/validate-nameservers";
 
 export async function GET(req: NextRequest) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+  const userId = auth.context.userId;
+
+  const readPerm = await authorizeTokenScope(auth.context, {
+    resource: "subdomains",
+    operation: "READ",
+  }, req);
+  if (!readPerm.allowed) {
+    return NextResponse.json({ error: readPerm.error }, { status: readPerm.status });
   }
 
   const { data: subdomains } = await supabase
@@ -31,8 +40,27 @@ export async function GET(req: NextRequest) {
     .eq("user_id", userId)
     .order("created_at", { ascending: false });
 
+  let filtered = subdomains ?? [];
+  if (auth.context.authType === "api_key" && !auth.context.isUnrestricted) {
+    const { data: rootDomains } = await supabase.from("root_domains").select("domain, zone_id");
+    const zoneByDomain = new Map((rootDomains ?? []).map((r) => [String(r.domain).toLowerCase(), r.zone_id as string | null]));
+    const allowedList = [];
+    for (const s of filtered) {
+      const fqdn = `${s.name}.${s.domain}`;
+      const perm = await authorizeTokenScope(auth.context, {
+        resource: "subdomains",
+        operation: "READ",
+        zoneId: zoneByDomain.get(String(s.domain).toLowerCase()) ?? null,
+        domain: s.domain,
+        hostname: fqdn,
+      });
+      if (perm.allowed) allowedList.push(s);
+    }
+    filtered = allowedList;
+  }
+
   return NextResponse.json({
-    subdomains: (subdomains ?? []).map((s) => ({
+    subdomains: filtered.map((s) => ({
       ...camelCaseKeys(s),
       nameservers:
         typeof s.nameservers === "string"
@@ -43,10 +71,11 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const userId = await getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await resolveAuthContext(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
+  const userId = auth.context.userId;
 
   const { name, target, type = "CNAME", proxied = false, domain, dnsMode = "STANDARD", nameservers: rawNameservers } = await req.json();
   let nameservers = rawNameservers;
@@ -131,6 +160,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Selected root domain is not active" }, { status: 400 });
   }
 
+  const zoneId = rootDomain.zone_id || undefined;
+  const createPerm = await authorizeTokenScope(auth.context, {
+    resource: "subdomains",
+    operation: "CREATE",
+    zoneId: zoneId ?? null,
+    domain,
+    hostname: `${name}.${domain}`,
+    recordType: dnsMode === "DELEGATED" ? "NS" : String(type).toUpperCase(),
+  }, req);
+  if (!createPerm.allowed) {
+    return NextResponse.json({ error: createPerm.error }, { status: createPerm.status });
+  }
+
   const maxLen = parseInt(subSettings.maxSubdomainLength ?? "63");
   if (name.length > maxLen) {
     return NextResponse.json(
@@ -171,8 +213,6 @@ export async function POST(req: NextRequest) {
       planName: plan.name,
     });
   }
-
-  const zoneId = rootDomain.zone_id || undefined;
 
   const nameSignals = scoreSubdomainName(name, domain, null);
   const velocitySignals = await checkAbuseVelocity(userId);

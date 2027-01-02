@@ -1,5 +1,7 @@
 import { createErrorFromResponse, SubdnsError } from "./errors.js";
 import type {
+  AcmeAdvanceResult,
+  AcmeCertificate,
   ActivityResponse,
   Agreement,
   AgreementType,
@@ -19,6 +21,7 @@ import type {
   DomainsResponse,
   KycInfo,
   NotificationPreferences,
+  RequestAcmeCertificateParams,
   Subdomain,
   SubdnsOptions,
   SubmitKycParams,
@@ -168,6 +171,27 @@ export class SubdnsClient {
     delete: (id: string) => Promise<void>;
   };
 
+  /** Resource namespace for automated ACME DNS-01 TLS certificates. */
+  readonly certificates: {
+    list: () => Promise<{
+      certificates: AcmeCertificate[];
+      total: number;
+      limit: number;
+      allowed: boolean;
+      environment: "staging" | "production";
+    }>;
+    get: (id: string) => Promise<AcmeCertificate>;
+    issue: (params: RequestAcmeCertificateParams) => Promise<AcmeCertificate>;
+    advance: (id: string) => Promise<AcmeAdvanceResult>;
+    retry: (id: string) => Promise<AcmeAdvanceResult>;
+    renew: (id: string) => Promise<AcmeAdvanceResult>;
+    download: (
+      id: string,
+      format?: "fullchain" | "cert" | "chain" | "private_key",
+    ) => Promise<string>;
+    revoke: (id: string) => Promise<void>;
+  };
+
   /** Dynamic DNS updater helper. */
   readonly ddns: {
     update: (params: DdnsUpdateParams) => Promise<DdnsUpdateResult>;
@@ -270,6 +294,17 @@ export class SubdnsClient {
 
     this.analytics = {
       dns: (days) => this.getDnsAnalytics(days),
+    };
+
+    this.certificates = {
+      list: () => this.listAcmeCertificates(),
+      get: (id) => this.getAcmeCertificate(id),
+      issue: (params) => this.requestAcmeCertificate(params),
+      advance: (id) => this.advanceAcmeCertificate(id),
+      retry: (id) => this.retryAcmeCertificate(id),
+      renew: (id) => this.renewAcmeCertificate(id),
+      download: (id, format) => this.downloadAcmeCertificate(id, format),
+      revoke: (id) => this.revokeAcmeCertificate(id),
     };
 
     this.user = {
@@ -632,6 +667,89 @@ export class SubdnsClient {
 
   async deleteCustomDomain(id: string): Promise<void> {
     await this.request<void>("DELETE", `/api/custom-domains/${encodeURIComponent(id)}`);
+  }
+
+  // ---- ACME DNS-01 Certificates ----
+
+  async listAcmeCertificates(): Promise<{
+    certificates: AcmeCertificate[];
+    total: number;
+    limit: number;
+    allowed: boolean;
+    environment: "staging" | "production";
+  }> {
+    const res = await this.request<{
+      certificates?: AcmeCertificate[];
+      total?: number;
+      limit?: number;
+      allowed?: boolean;
+      environment?: "staging" | "production";
+    }>("GET", "/api/certificates/acme");
+    const certificates = res.certificates ?? [];
+    return {
+      certificates,
+      total: res.total ?? certificates.length,
+      limit: res.limit ?? 0,
+      allowed: Boolean(res.allowed),
+      environment: res.environment === "production" ? "production" : "staging",
+    };
+  }
+
+  async getAcmeCertificate(id: string): Promise<AcmeCertificate> {
+    const res = await this.request<{ certificate: AcmeCertificate }>(
+      "GET",
+      `/api/certificates/acme/${encodeURIComponent(id)}`,
+    );
+    return res.certificate;
+  }
+
+  async requestAcmeCertificate(params: RequestAcmeCertificateParams): Promise<AcmeCertificate> {
+    const res = await this.request<{ certificate: AcmeCertificate }>(
+      "POST",
+      "/api/certificates/acme",
+      params,
+    );
+    return res.certificate;
+  }
+
+  async advanceAcmeCertificate(id: string): Promise<AcmeAdvanceResult> {
+    return this.request<AcmeAdvanceResult>(
+      "POST",
+      `/api/certificates/acme/${encodeURIComponent(id)}`,
+      { action: "advance" },
+    );
+  }
+
+  async retryAcmeCertificate(id: string): Promise<AcmeAdvanceResult> {
+    return this.request<AcmeAdvanceResult>(
+      "POST",
+      `/api/certificates/acme/${encodeURIComponent(id)}`,
+      { action: "retry" },
+    );
+  }
+
+  async renewAcmeCertificate(id: string): Promise<AcmeAdvanceResult> {
+    return this.request<AcmeAdvanceResult>(
+      "POST",
+      `/api/certificates/acme/${encodeURIComponent(id)}`,
+      { action: "renew" },
+    );
+  }
+
+  async downloadAcmeCertificate(
+    id: string,
+    format: "fullchain" | "cert" | "chain" | "private_key" = "fullchain",
+  ): Promise<string> {
+    return this.request<string>(
+      "GET",
+      `/api/certificates/acme/${encodeURIComponent(id)}/download?format=${encodeURIComponent(format)}`,
+      undefined,
+      "text",
+    );
+  }
+
+  async revokeAcmeCertificate(id: string): Promise<void> {
+    await this.request<void>("DELETE", `/api/certificates/acme/${encodeURIComponent(id)}`);
   }
 
   // ---- DDNS & Analytics ----

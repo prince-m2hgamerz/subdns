@@ -6,6 +6,7 @@ export type PlanFeature =
   | "uptime"
   | "delegated_ns"
   | "certificate"
+  | "acme"
   | "priority_support";
 
 export interface Plan {
@@ -21,6 +22,7 @@ export interface Plan {
   maxWebhooks: number;
   maxCustomDomains: number;
   maxUptimeMonitors: number;
+  maxAcmeCertificates: number;
   activityRetentionDays: number;
   analyticsMaxDays: number;
   allowWebhooks: boolean;
@@ -28,6 +30,7 @@ export interface Plan {
   allowUptime: boolean;
   allowDelegatedNs: boolean;
   allowCertificate: boolean;
+  allowAcme: boolean;
   allowPrioritySupport: boolean;
   priority: number;
 }
@@ -45,6 +48,7 @@ export interface PlanConfigRow {
   max_webhooks?: number | null;
   max_custom_domains?: number | null;
   max_uptime_monitors?: number | null;
+  max_acme_certificates?: number | null;
   activity_retention_days?: number | null;
   is_active?: boolean | null;
 }
@@ -71,6 +75,7 @@ export const PLANS: Record<PlanId, Plan> = {
     maxWebhooks: 0,
     maxCustomDomains: 0,
     maxUptimeMonitors: 0,
+    maxAcmeCertificates: 0,
     activityRetentionDays: 7,
     analyticsMaxDays: 7,
     allowWebhooks: false,
@@ -78,6 +83,7 @@ export const PLANS: Record<PlanId, Plan> = {
     allowUptime: false,
     allowDelegatedNs: false,
     allowCertificate: false,
+    allowAcme: false,
     allowPrioritySupport: false,
     priority: 0,
   },
@@ -106,6 +112,7 @@ export const PLANS: Record<PlanId, Plan> = {
     maxWebhooks: 5,
     maxCustomDomains: 3,
     maxUptimeMonitors: 10,
+    maxAcmeCertificates: 5,
     activityRetentionDays: 30,
     analyticsMaxDays: 30,
     allowWebhooks: true,
@@ -113,6 +120,7 @@ export const PLANS: Record<PlanId, Plan> = {
     allowUptime: true,
     allowDelegatedNs: true,
     allowCertificate: true,
+    allowAcme: true,
     allowPrioritySupport: false,
     priority: 1,
   },
@@ -141,6 +149,7 @@ export const PLANS: Record<PlanId, Plan> = {
     maxWebhooks: 20,
     maxCustomDomains: 10,
     maxUptimeMonitors: 50,
+    maxAcmeCertificates: 25,
     activityRetentionDays: 90,
     analyticsMaxDays: 90,
     allowWebhooks: true,
@@ -148,6 +157,7 @@ export const PLANS: Record<PlanId, Plan> = {
     allowUptime: true,
     allowDelegatedNs: true,
     allowCertificate: true,
+    allowAcme: true,
     allowPrioritySupport: true,
     priority: 2,
   },
@@ -209,6 +219,11 @@ export function mergePlanWithDb(
       ? dbRow.max_uptime_monitors
       : defaultPlan.maxUptimeMonitors;
 
+  const maxAcmeCertificates =
+    typeof dbRow?.max_acme_certificates === "number"
+      ? dbRow.max_acme_certificates
+      : defaultPlan.maxAcmeCertificates;
+
   const activityRetentionDays =
     typeof dbRow?.activity_retention_days === "number"
       ? dbRow.activity_retention_days
@@ -227,6 +242,7 @@ export function mergePlanWithDb(
     maxWebhooks,
     maxCustomDomains,
     maxUptimeMonitors,
+    maxAcmeCertificates,
     activityRetentionDays,
     analyticsMaxDays: activityRetentionDays,
     allowWebhooks: maxWebhooks > 0,
@@ -234,6 +250,7 @@ export function mergePlanWithDb(
     allowUptime: maxUptimeMonitors > 0,
     allowDelegatedNs: defaultPlan.priority >= 1,
     allowCertificate: defaultPlan.priority >= 1,
+    allowAcme: maxAcmeCertificates > 0,
     allowPrioritySupport: defaultPlan.priority >= 2,
     ...(dbRow ? { dbId: dbRow.id ?? null, isActive: dbRow.is_active ?? true } : {}),
   };
@@ -251,6 +268,8 @@ export function planSupportsFeature(plan: Plan, feature: PlanFeature): boolean {
       return plan.allowDelegatedNs;
     case "certificate":
       return plan.allowCertificate;
+    case "acme":
+      return plan.allowAcme && plan.maxAcmeCertificates > 0;
     case "priority_support":
       return plan.allowPrioritySupport;
   }

@@ -8,6 +8,11 @@ import {
 } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { applyRateLimit, getTrustedClientIp } from "@/lib/rate-limit";
+import {
+  authenticateRawApiKey,
+  authorizeTokenScope,
+  type AuthContext,
+} from "@/lib/api-key-auth";
 
 function detectIp(req: NextRequest, myip?: string): string | null {
   if (myip && myip !== "AUTO") return myip.trim();
@@ -36,7 +41,7 @@ function parseBasicAuth(header: string): string | null {
 
 async function authenticate(
   req: NextRequest
-): Promise<{ userId: string | null; error?: string }> {
+): Promise<{ authContext: AuthContext | null; userId: string | null; error?: string; status?: number }> {
   const authHeader = req.headers.get("authorization") || "";
   let key = "";
 
@@ -52,35 +57,20 @@ async function authenticate(
   }
 
   if (!key) {
-    return { userId: null, error: "badauth" };
+    return { authContext: null, userId: null, error: "badauth", status: 401 };
   }
 
-  const { data: apiKey } = await supabase
-    .from("api_keys")
-    .select("id, user_id, key")
-    .eq("key", key)
-    .single();
-
-  if (!apiKey) {
-    return { userId: null, error: "badauth" };
+  const auth = await authenticateRawApiKey(key);
+  if (!auth.ok) {
+    return {
+      authContext: null,
+      userId: null,
+      error: auth.reason === "BANNED" ? "abuse" : "badauth",
+      status: auth.status,
+    };
   }
 
-  const { data: user } = await supabase
-    .from("users")
-    .select("is_banned")
-    .eq("id", apiKey.user_id)
-    .single();
-
-  if (user?.is_banned) {
-    return { userId: null, error: "abuse" };
-  }
-
-  await supabase
-    .from("api_keys")
-    .update({ last_used: new Date().toISOString() })
-    .eq("id", apiKey.id);
-
-  return { userId: apiKey.user_id };
+  return { authContext: auth.context, userId: auth.context.userId };
 }
 
 function isValidHostname(hostname: string): boolean {
@@ -100,9 +90,9 @@ function ddnsResponse(text: string, status: number) {
 }
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await authenticate(req);
-  if (!userId) {
-    return ddnsResponse(error || "badauth", 401);
+  const { authContext, userId, error, status } = await authenticate(req);
+  if (!userId || !authContext) {
+    return ddnsResponse(error || "badauth", status || 401);
   }
 
   const rl = await applyRateLimit(req, "ddns-update", 30, 60, userId);
@@ -148,6 +138,22 @@ export async function GET(req: NextRequest) {
     .maybeSingle();
 
   const zoneId = rootDomain?.zone_id || undefined;
+
+  const scopeCheck = await authorizeTokenScope(
+    authContext,
+    {
+      resource: "dns",
+      operation: "UPDATE",
+      zoneId: zoneId ?? null,
+      domain: subdomain.domain,
+      hostname: subdomain.full_domain,
+      recordType: type,
+    },
+    req
+  );
+  if (!scopeCheck.allowed) {
+    return ddnsResponse("badauth", 403);
+  }
 
   const ip = detectIp(req, myip);
   if (!ip || !isValidIpForType(ip, type)) {
@@ -223,9 +229,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await authenticate(req);
-  if (!userId) {
-    return NextResponse.json({ error: error || "badauth" }, { status: 401 });
+  const { authContext, userId, error, status } = await authenticate(req);
+  if (!userId || !authContext) {
+    return NextResponse.json({ error: error || "badauth" }, { status: status || 401 });
   }
 
   const rl = await applyRateLimit(req, "ddns-update", 30, 60, userId);
@@ -276,6 +282,22 @@ export async function POST(req: NextRequest) {
     .maybeSingle();
 
   const zoneId = rootDomain?.zone_id || undefined;
+
+  const scopeCheck = await authorizeTokenScope(
+    authContext,
+    {
+      resource: "dns",
+      operation: "UPDATE",
+      zoneId: zoneId ?? null,
+      domain: subdomain.domain,
+      hostname: subdomain.full_domain,
+      recordType: type,
+    },
+    req
+  );
+  if (!scopeCheck.allowed) {
+    return NextResponse.json({ error: scopeCheck.error }, { status: 403 });
+  }
 
   const ip = detectIp(req, myip);
   if (!ip || !isValidIpForType(ip, type)) {

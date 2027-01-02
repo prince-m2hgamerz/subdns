@@ -62,6 +62,12 @@ const WEBHOOKS_LOGS_CODE = `# Inspect and trigger webhooks
 subdns webhooks ls
 subdns webhooks test <webhookId>
 
+# Automate ACME DNS-01 TLS certificates (Silver & Gold)
+subdns certs ls
+subdns certs issue "*.my-app.m2hio.in"
+subdns certs status <certId> --verify
+subdns certs renew <certId>
+
 # Stream recent account audit logs
 subdns logs --limit 25 --json`;
 
@@ -83,6 +89,8 @@ const COMMAND_TABLE = [
   { cmd: "subdns dns rm <recordId> [--yes]", desc: "Delete a DNS record by ID" },
   { cmd: "subdns dns propagation <id> --domain", desc: "Check global DNS propagation status" },
   { cmd: "subdns webhooks list / test <id>", desc: "Inspect webhooks and send `test.ping` events" },
+  { cmd: "subdns certs list / issue <domain>", desc: "List or request automated ACME DNS-01 TLS certificates" },
+  { cmd: "subdns certs status / renew <certId>", desc: "Verify DNS-01 propagation, finalize, or renew certificates" },
   { cmd: "subdns logs [--limit] [--page] [--json]", desc: "Print account audit activity trail" },
 ];
 

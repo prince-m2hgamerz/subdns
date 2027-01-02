@@ -318,3 +318,57 @@ func (c *Client) ListWebhooks(ctx context.Context) ([]Webhook, error) {
 	}
 	return res.Webhooks, nil
 }
+
+type AcmeCertificate struct {
+	ID         string   `json:"id"`
+	CommonName string   `json:"commonName"`
+	SanDomains []string `json:"sanDomains"`
+	Status     string   `json:"status"`
+	ExpiresAt  *string  `json:"expiresAt"`
+}
+
+type RequestAcmeCertificateRequest struct {
+	SubdomainID string   `json:"subdomainId,omitempty"`
+	CommonName  string   `json:"commonName,omitempty"`
+	SanDomains  []string `json:"sanDomains,omitempty"`
+}
+
+func (c *Client) ListAcmeCertificates(ctx context.Context) ([]AcmeCertificate, error) {
+	var res struct {
+		Certificates []AcmeCertificate `json:"certificates"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/certificates/acme", nil, &res); err != nil {
+		return nil, err
+	}
+	return res.Certificates, nil
+}
+
+func (c *Client) RequestAcmeCertificate(ctx context.Context, req RequestAcmeCertificateRequest) (*AcmeCertificate, error) {
+	var res struct {
+		Certificate AcmeCertificate `json:"certificate"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/api/certificates/acme", req, &res); err != nil {
+		return nil, err
+	}
+	return &res.Certificate, nil
+}
+
+func (c *Client) AdvanceAcmeCertificate(ctx context.Context, id string) (*AcmeCertificate, error) {
+	var res struct {
+		Certificate AcmeCertificate `json:"certificate"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/api/certificates/acme/"+url.PathEscape(id), map[string]string{"action": "advance"}, &res); err != nil {
+		return nil, err
+	}
+	return &res.Certificate, nil
+}
+
+func (c *Client) RenewAcmeCertificate(ctx context.Context, id string) (*AcmeCertificate, error) {
+	var res struct {
+		Certificate AcmeCertificate `json:"certificate"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/api/certificates/acme/"+url.PathEscape(id), map[string]string{"action": "renew"}, &res); err != nil {
+		return nil, err
+	}
+	return &res.Certificate, nil
+}

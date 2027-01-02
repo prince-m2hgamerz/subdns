@@ -21,6 +21,7 @@ import {
   Code2,
   Bot,
   LifeBuoy,
+  Lock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/logo";
@@ -34,6 +35,7 @@ const links = [
   { href: "/dashboard/activity", icon: Activity, label: "Activity" },
   { href: "/dashboard/analytics", icon: BarChart3, label: "DNS Analytics" },
   { href: "/dashboard/uptime", icon: HeartPulse, label: "Uptime" },
+  { href: "/dashboard/certificates", icon: Lock, label: "TLS Certificates" },
   { href: "/dashboard/billing", icon: Receipt, label: "Billing" },
   { href: "/dashboard/api-keys", icon: Key, label: "API Keys" },
   { href: "/dashboard/settings", icon: Settings, label: "Settings" },
