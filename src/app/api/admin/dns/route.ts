@@ -3,7 +3,13 @@ import { supabase } from "@/lib/supabase";
 import * as cloudflare from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { requireAdmin } from "@/lib/admin-auth-guard";
-import { isCloudflareRecordMissingError, resolveOwnedSubdomainTarget, validateDnsRecordInput } from "@/lib/dns-validation";
+import {
+  isCloudflareRecordMissingError,
+  isProxiableRecordType,
+  resolveOwnedSubdomainTarget,
+  validateDnsComment,
+  validateDnsRecordInput,
+} from "@/lib/dns-validation";
 
 export async function GET() {
   const auth = await requireAdmin();
@@ -25,28 +31,39 @@ export async function POST(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.allowed) return auth.response;
 
-  const { subdomainId, type, name, content, ttl = 1, priority, proxied = false } = await req.json();
+  const { subdomainId, type, name, content, data, comment, ttl = 1, priority, proxied = false } = await req.json();
 
-  if (!subdomainId || !type || !content) {
+  const hasData = Boolean(data && typeof data === "object" && !Array.isArray(data));
+  if (!subdomainId || !type || (!content && !hasData)) {
     return NextResponse.json(
-      { error: "subdomainId, type, and content are required" },
+      { error: "subdomainId, type, and content (or structured data) are required" },
       { status: 400 }
     );
   }
+
+  const commentCheck = validateDnsComment(comment);
+  if (!commentCheck.valid) {
+    return NextResponse.json(
+      { error: commentCheck.error || "Invalid comment" },
+      { status: 400 },
+    );
+  }
+  const normalizedComment = commentCheck.comment;
 
   const normalizedType = String(type).trim().toUpperCase();
   const parsedPriority =
     priority !== undefined && priority !== null && priority !== ""
       ? Number(priority)
       : undefined;
-  const effectiveProxied =
-    normalizedType === "A" || normalizedType === "AAAA" || normalizedType === "CNAME"
-      ? Boolean(proxied)
-      : false;
+  const effectiveProxied = isProxiableRecordType(normalizedType)
+    ? Boolean(proxied)
+    : false;
   const effectiveTtl = effectiveProxied ? 1 : (Number(ttl) || 1);
 
-  const validation = validateDnsRecordInput(normalizedType, content, {
+  const validation = validateDnsRecordInput(normalizedType, String(content ?? ""), {
     priority: parsedPriority ?? null,
+    data: hasData ? (data as Record<string, unknown>) : null,
+    name: typeof name === "string" ? name : null,
   });
   if (!validation.valid) {
     return NextResponse.json(
@@ -54,6 +71,10 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  const resolvedContent = validation.normalizedContent ?? String(content ?? "");
+  const resolvedData = validation.cfData ?? (hasData ? (data as Record<string, unknown>) : undefined);
+  const resolvedPriority =
+    parsedPriority !== undefined ? parsedPriority : validation.priority;
 
   const { data: subdomain } = await supabase
     .from("subdomains")
@@ -83,7 +104,7 @@ export async function POST(req: NextRequest) {
   const isDuplicate = await cloudflare.detectDuplicateRecords(
     normalizedType,
     hostRes.relativeName,
-    content,
+    resolvedContent,
     zoneId,
   );
 
@@ -94,32 +115,49 @@ export async function POST(req: NextRequest) {
   const cfPayload: Parameters<typeof cloudflare.createDnsRecord>[0] = {
     type: normalizedType,
     name: hostRes.relativeName,
-    content,
+    ...(resolvedData ? { data: resolvedData } : { content: resolvedContent }),
     proxied: effectiveProxied,
     ttl: effectiveTtl,
-    ...(parsedPriority !== undefined ? { priority: parsedPriority } : {}),
+    ...(resolvedPriority !== undefined && !resolvedData ? { priority: resolvedPriority } : {}),
+    ...(normalizedComment !== undefined && normalizedComment !== null ? { comment: normalizedComment } : {}),
   };
 
   try {
     const cfRecord = await cloudflare.createDnsRecord(cfPayload, zoneId);
 
-    const insertPayload: Record<string, unknown> = {
+    const baseInsert: Record<string, unknown> = {
       type: normalizedType,
       name: hostRes.relativeName,
-      content,
+      content: resolvedContent,
       ttl: effectiveTtl,
       proxied: effectiveProxied,
       status: "ACTIVE",
       cloudflare_id: cfRecord.result?.id ?? "",
       subdomain_id: subdomainId,
     };
-    if (parsedPriority !== undefined) insertPayload.priority = parsedPriority;
+    if (resolvedPriority !== undefined) baseInsert.priority = resolvedPriority;
 
-    const { data: record, error: insertError } = await supabase
+    const firstInsert = await supabase
       .from("dns_records")
-      .insert(insertPayload)
+      .insert({
+        ...baseInsert,
+        ...(normalizedComment !== undefined ? { comment: normalizedComment } : {}),
+        ...(resolvedData ? { data: resolvedData } : {}),
+      })
       .select("*")
       .single();
+
+    let record = firstInsert.data;
+    let insertError = firstInsert.error;
+    if (insertError) {
+      const fallback = await supabase
+        .from("dns_records")
+        .insert(baseInsert)
+        .select("*")
+        .single();
+      record = fallback.data;
+      insertError = fallback.error;
+    }
 
     if (insertError) {
       return NextResponse.json({ error: insertError.message }, { status: 500 });
@@ -128,7 +166,7 @@ export async function POST(req: NextRequest) {
     await logActivity({
       userId: auth.userId,
       event: "ADMIN_DNS_CREATED",
-      metadata: { subdomainId, type: normalizedType, name: hostRes.relativeName, content },
+      metadata: { subdomainId, type: normalizedType, name: hostRes.relativeName, content: resolvedContent },
       ip: req.headers.get("x-forwarded-for") ?? undefined,
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
@@ -144,10 +182,21 @@ export async function PATCH(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.allowed) return auth.response;
 
-  const { id, type: requestedType, name, content, ttl, priority, proxied } = await req.json();
+  const { id, type: requestedType, name, content, data, comment, ttl, priority, proxied } = await req.json();
   if (!id) {
     return NextResponse.json({ error: "Record id is required" }, { status: 400 });
   }
+
+  const commentCheck = validateDnsComment(comment);
+  if (!commentCheck.valid) {
+    return NextResponse.json(
+      { error: commentCheck.error || "Invalid comment" },
+      { status: 400 },
+    );
+  }
+  const hasComment = comment !== undefined;
+  const normalizedComment = commentCheck.comment ?? null;
+  const hasData = Boolean(data && typeof data === "object" && !Array.isArray(data));
 
   const { data: existing } = await supabase
     .from("dns_records")
@@ -180,13 +229,15 @@ export async function PATCH(req: NextRequest) {
     nextName = hostRes.relativeName;
   }
 
-  const nextContent = content !== undefined ? String(content) : String(existing.content);
+  const nextContentRaw = content !== undefined ? String(content) : String(existing.content);
   const nextPriority =
     priority !== undefined
       ? (priority === null || priority === "" ? null : Number(priority))
       : (existing.priority ?? null);
-  const validation = validateDnsRecordInput(recordType, nextContent, {
+  const validation = validateDnsRecordInput(recordType, nextContentRaw, {
     priority: nextPriority,
+    data: hasData ? (data as Record<string, unknown>) : null,
+    name: nextName,
   });
   if (!validation.valid) {
     return NextResponse.json(
@@ -194,8 +245,12 @@ export async function PATCH(req: NextRequest) {
       { status: 400 },
     );
   }
+  const nextContent = validation.normalizedContent ?? nextContentRaw;
+  const nextData =
+    validation.cfData ??
+    (hasData ? (data as Record<string, unknown>) : (existing.data as Record<string, unknown> | undefined));
 
-  const isProxiable = recordType === "A" || recordType === "AAAA" || recordType === "CNAME";
+  const isProxiable = isProxiableRecordType(recordType);
   const effectiveProxied = isProxiable ? Boolean(proxied ?? existing.proxied) : false;
   const effectiveTtl = effectiveProxied ? 1 : (Number(ttl ?? existing.ttl ?? 1) || 1);
 
@@ -212,10 +267,11 @@ export async function PATCH(req: NextRequest) {
     const cfParams: Parameters<typeof cloudflare.createDnsRecord>[0] = {
       type: recordType,
       name: nextName,
-      content: nextContent,
+      ...(nextData ? { data: nextData } : { content: nextContent }),
       proxied: effectiveProxied,
       ttl: effectiveTtl,
-      ...(nextPriority !== null ? { priority: nextPriority } : {}),
+      ...(nextPriority !== null && !nextData ? { priority: nextPriority } : {}),
+      ...(hasComment ? { comment: normalizedComment ?? "" } : {}),
     };
     if (cfId) {
       try {
@@ -233,19 +289,38 @@ export async function PATCH(req: NextRequest) {
       cfId = created.result?.id ?? cfId;
     }
 
-    const { data: record, error: updateError } = await supabase
+    const coreUpdate = {
+      name: nextName,
+      content: nextContent,
+      ttl: effectiveTtl,
+      priority: nextPriority,
+      proxied: effectiveProxied,
+      ...(cfId && cfId !== existing.cloudflare_id ? { cloudflare_id: cfId } : {}),
+    };
+
+    const firstUpd = await supabase
       .from("dns_records")
       .update({
-        name: nextName,
-        content: nextContent,
-        ttl: effectiveTtl,
-        priority: nextPriority,
-        proxied: effectiveProxied,
-        ...(cfId && cfId !== existing.cloudflare_id ? { cloudflare_id: cfId } : {}),
+        ...coreUpdate,
+        ...(hasComment ? { comment: normalizedComment } : {}),
+        ...(nextData ? { data: nextData } : {}),
       })
       .eq("id", id)
       .select("*, subdomain:subdomains(name, domain, user_id)")
       .single();
+
+    let record = firstUpd.data;
+    let updateError = firstUpd.error;
+    if (updateError) {
+      const fallback = await supabase
+        .from("dns_records")
+        .update(coreUpdate)
+        .eq("id", id)
+        .select("*, subdomain:subdomains(name, domain, user_id)")
+        .single();
+      record = fallback.data;
+      updateError = fallback.error;
+    }
 
     if (updateError) {
       return NextResponse.json({ error: updateError.message }, { status: 500 });

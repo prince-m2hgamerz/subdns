@@ -471,17 +471,25 @@ export class SubdnsClient {
 
   async createDnsRecord(params: CreateDnsRecordParams): Promise<DnsRecord> {
     const content = params.content ?? params.value;
-    if (!content) {
-      throw new SubdnsError("Either content or value is required", 400, "VALIDATION_ERROR");
+    if (!content && !params.data) {
+      throw new SubdnsError("Either content, value, or data is required", 400, "VALIDATION_ERROR");
     }
-    const payload = {
+    const payload: Record<string, unknown> = {
       subdomainId: params.subdomainId,
       type: params.type,
       name: params.name,
-      content,
+      ...(content !== undefined ? { content } : {}),
+      ...(params.data !== undefined ? { data: params.data } : {}),
+      ...(params.comment !== undefined ? { comment: params.comment } : {}),
       ttl: params.ttl,
       priority: params.priority,
       proxied: params.proxied,
+      ...(params.dryRun !== undefined ? { dryRun: params.dryRun } : {}),
+      ...(params.adopt !== undefined ? { adopt: params.adopt } : {}),
+      ...(params.leaseHours !== undefined ? { leaseHours: params.leaseHours } : {}),
+      ...(params.leaseDays !== undefined ? { leaseDays: params.leaseDays } : {}),
+      ...(params.staleWarnDays !== undefined ? { staleWarnDays: params.staleWarnDays } : {}),
+      ...(params.autoDeleteStale !== undefined ? { autoDeleteStale: params.autoDeleteStale } : {}),
     };
     const res = await this.request<{ record?: DnsRecord }>("POST", "/api/dns", payload);
     return (res.record ?? (res as unknown as DnsRecord));
@@ -490,10 +498,19 @@ export class SubdnsClient {
   async updateDnsRecord(id: string, params: UpdateDnsRecordParams): Promise<DnsRecord> {
     const content = params.content ?? params.value;
     const payload: Record<string, unknown> = {
+      ...(params.name !== undefined ? { name: params.name } : {}),
       ...(content !== undefined ? { content } : {}),
+      ...(params.data !== undefined ? { data: params.data } : {}),
+      ...(params.comment !== undefined ? { comment: params.comment } : {}),
       ...(params.ttl !== undefined ? { ttl: params.ttl } : {}),
       ...(params.priority !== undefined ? { priority: params.priority } : {}),
       ...(params.proxied !== undefined ? { proxied: params.proxied } : {}),
+      ...(params.dryRun !== undefined ? { dryRun: params.dryRun } : {}),
+      ...(params.leaseHours !== undefined ? { leaseHours: params.leaseHours } : {}),
+      ...(params.leaseDays !== undefined ? { leaseDays: params.leaseDays } : {}),
+      ...(params.staleWarnDays !== undefined ? { staleWarnDays: params.staleWarnDays } : {}),
+      ...(params.autoDeleteStale !== undefined ? { autoDeleteStale: params.autoDeleteStale } : {}),
+      ...(params.clearLease !== undefined ? { clearLease: params.clearLease } : {}),
     };
     const res = await this.request<{ record?: DnsRecord }>(
       "PATCH",

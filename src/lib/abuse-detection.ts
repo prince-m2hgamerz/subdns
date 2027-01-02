@@ -311,13 +311,19 @@ export function inspectDnsTargetSafety(params: {
   type: string;
   name?: string;
   content: string;
+  data?: Record<string, unknown> | null;
   targetDomain?: string;
   blockedIps?: string[];
   blockedDomains?: string[];
 }): DnsTargetSafetyResult {
   const type = String(params.type || "").trim().toUpperCase();
   const content = String(params.content || "").trim();
-  const cleanHost = content.toLowerCase().replace(/\.+$/, "");
+  const structuredTarget =
+    params.data && typeof params.data === "object"
+      ? String(params.data.target ?? params.data.value ?? "").trim()
+      : "";
+  const effectiveTarget = structuredTarget || content;
+  const cleanHost = effectiveTarget.toLowerCase().replace(/\.+$/, "");
   const signals: AbuseSignal[] = [];
 
   if (type === "A" || type === "AAAA") {
@@ -338,8 +344,16 @@ export function inspectDnsTargetSafety(params: {
     }
   }
 
-  if (type === "CNAME" || type === "MX" || type === "NS" || type === "SRV") {
-    const hostPart = cleanHost.split(/\s+/).pop() || cleanHost;
+  if (type === "CNAME" || type === "MX" || type === "NS" || type === "SRV" || type === "CAA") {
+    let hostPart = cleanHost.split(/\s+/).pop() || cleanHost;
+    hostPart = hostPart.replace(/^"|"$/g, "");
+    if (/^https?:\/\//i.test(hostPart)) {
+      try {
+        hostPart = new URL(hostPart).hostname.toLowerCase();
+      } catch {}
+    } else if (hostPart.startsWith("mailto:") && hostPart.includes("@")) {
+      hostPart = hostPart.split("@").pop() || hostPart;
+    }
     if (
       SHORTENER_AND_ABUSE_FORWARDERS.has(hostPart) ||
       Array.from(SHORTENER_AND_ABUSE_FORWARDERS).some((d) => hostPart.endsWith(`.${d}`))
@@ -363,7 +377,7 @@ export function inspectDnsTargetSafety(params: {
       });
     }
 
-    if (isIP(hostPart)) {
+    if (isIP(hostPart) && type !== "CAA") {
       signals.push({
         name: "ip_literal_in_hostname_record",
         points: 45,

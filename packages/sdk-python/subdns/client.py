@@ -111,19 +111,26 @@ class _DnsResource:
         *,
         subdomain_id: str,
         record_type: str,
-        content: str,
+        content: Optional[str] = None,
         name: Optional[str] = None,
         ttl: int = 1,
         priority: Optional[int] = None,
         proxied: bool = False,
+        data: Optional[Dict[str, Any]] = None,
+        comment: Optional[str] = None,
     ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "subdomainId": subdomain_id,
             "type": record_type,
-            "content": content,
             "ttl": ttl,
             "proxied": proxied,
         }
+        if content is not None:
+            payload["content"] = content
+        if data is not None:
+            payload["data"] = data
+        if comment is not None:
+            payload["comment"] = comment
         if name is not None:
             payload["name"] = name
         if priority is not None:

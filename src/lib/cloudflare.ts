@@ -288,7 +288,11 @@ export async function checkDnsPropagation(domain: string): Promise<{
 export async function validateDnsRecord(
   type: string,
   value: string,
-  extra?: { priority?: number | null },
+  extra?: {
+    priority?: number | null;
+    data?: Record<string, unknown> | null;
+    name?: string | null;
+  },
 ): Promise<DnsValidationResult> {
   return validateDnsRecordInput(type, value, extra);
 }

@@ -22,6 +22,8 @@ export interface DnsRecord {
     ttl: number;
     priority: number | null;
     proxied: boolean;
+    comment?: string | null;
+    data?: Record<string, unknown> | null;
     cloudflareId: string | null;
     createdAt: string;
     updatedAt?: string;
@@ -74,6 +76,10 @@ export interface CreateDnsRecordParams {
     content?: string;
     /** Deprecated alias for `content`. */
     value?: string;
+    /** Structured record data (e.g. `{ priority, weight, port, target }` for SRV or `{ flags, tag, value }` for CAA). */
+    data?: Record<string, unknown>;
+    /** Optional reference comment (max 100 chars). */
+    comment?: string;
     ttl?: number;
     priority?: number;
     proxied?: boolean;
@@ -85,9 +91,12 @@ export interface CreateDnsRecordParams {
     autoDeleteStale?: boolean;
 }
 export interface UpdateDnsRecordParams {
+    name?: string;
     content?: string;
     /** Deprecated alias for `content`. */
     value?: string;
+    data?: Record<string, unknown>;
+    comment?: string | null;
     ttl?: number;
     priority?: number;
     proxied?: boolean;

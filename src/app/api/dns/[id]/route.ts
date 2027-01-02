@@ -5,8 +5,10 @@ import { logActivity } from "@/lib/activity";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import {
   isCloudflareRecordMissingError,
+  isProxiableRecordType,
   normalizeDnsName,
   resolveOwnedSubdomainTarget,
+  validateDnsComment,
   validateDnsRecordInput,
 } from "@/lib/dns-validation";
 import { buildDnsDryRunDiff, computeLeaseUpdateFields } from "@/lib/dns-ownership";
@@ -31,6 +33,8 @@ export async function PATCH(
     type: requestedType,
     name: requestedName,
     content,
+    data,
+    comment,
     ttl,
     priority,
     proxied,
@@ -122,7 +126,18 @@ export async function PATCH(
     return NextResponse.json({ error: perm.error }, { status: perm.status });
   }
 
-  const nextContent = content !== undefined ? String(content) : String(record.content);
+  const commentCheck = validateDnsComment(comment);
+  if (!commentCheck.valid) {
+    return NextResponse.json(
+      { error: commentCheck.error || "Invalid comment" },
+      { status: 400 },
+    );
+  }
+  const hasComment = comment !== undefined;
+  const normalizedComment = commentCheck.comment ?? null;
+  const hasData = Boolean(data && typeof data === "object" && !Array.isArray(data));
+
+  const nextContentRaw = content !== undefined ? String(content) : String(record.content);
   const nextPriority =
     priority !== undefined
       ? (priority === null || priority === "" ? null : Number(priority))
@@ -137,13 +152,21 @@ export async function PATCH(
     );
   }
 
+  let nextContent = nextContentRaw;
+  let nextData: Record<string, unknown> | undefined = hasData
+    ? (data as Record<string, unknown>)
+    : (record.data && typeof record.data === "object" ? (record.data as Record<string, unknown>) : undefined);
+
   if (
     content !== undefined ||
+    hasData ||
     priority !== undefined ||
     requestedName !== undefined
   ) {
-    const validation = validateDnsRecordInput(recordType, nextContent, {
+    const validation = validateDnsRecordInput(recordType, nextContentRaw, {
       priority: nextPriority,
+      data: hasData ? (data as Record<string, unknown>) : null,
+      name: nextName,
     });
     if (!validation.valid) {
       return NextResponse.json(
@@ -151,9 +174,15 @@ export async function PATCH(
         { status: 400 },
       );
     }
+    if (validation.normalizedContent !== undefined) {
+      nextContent = validation.normalizedContent;
+    }
+    if (validation.cfData) {
+      nextData = validation.cfData;
+    }
   }
 
-  const isProxiable = recordType === "A" || recordType === "AAAA" || recordType === "CNAME";
+  const isProxiable = isProxiableRecordType(recordType);
   const effectiveProxied = isProxiable ? Boolean(proxied ?? record.proxied) : false;
   const effectiveTtl = effectiveProxied ? 1 : (Number(ttl ?? record.ttl ?? 1) || 1);
 
@@ -161,6 +190,7 @@ export async function PATCH(
     type: recordType,
     name: nextName,
     content: nextContent,
+    data: nextData ?? null,
     targetDomain: subInfo?.domain,
   });
   if (!targetSafety.allowed) {
@@ -214,19 +244,22 @@ export async function PATCH(
     let nextCloudflareId = record.cloudflare_id as string | null;
     const shouldSyncCloudflare =
       content !== undefined ||
+      hasData ||
+      hasComment ||
       requestedName !== undefined ||
       ttl !== undefined ||
       priority !== undefined ||
       proxied !== undefined;
 
     if (shouldSyncCloudflare) {
-      const cfParams = {
+      const cfParams: Parameters<typeof cloudflare.createDnsRecord>[0] = {
         type: recordType,
         name: nextName,
-        content: nextContent,
+        ...(nextData ? { data: nextData } : { content: nextContent }),
         proxied: effectiveProxied,
         ttl: effectiveTtl,
-        ...(nextPriority !== null ? { priority: nextPriority } : {}),
+        ...(nextPriority !== null && !nextData ? { priority: nextPriority } : {}),
+        ...(hasComment ? { comment: normalizedComment ?? "" } : {}),
       };
 
       if (nextCloudflareId) {
@@ -248,14 +281,20 @@ export async function PATCH(
 
     const coreUpdates: Record<string, unknown> = {
       ...(requestedName !== undefined && { name: nextName }),
-      ...(content !== undefined && { content: nextContent }),
+      ...((content !== undefined || hasData) && { content: nextContent }),
       ...(ttl !== undefined || proxied !== undefined ? { ttl: effectiveTtl } : {}),
       ...(priority !== undefined && { priority: nextPriority }),
       ...(proxied !== undefined && { proxied: effectiveProxied }),
       ...(nextCloudflareId && nextCloudflareId !== record.cloudflare_id ? { cloudflare_id: nextCloudflareId } : {}),
     };
 
-    const payloadWithLease = { ...coreUpdates, ...leaseUpdates };
+    const extendedUpdates: Record<string, unknown> = {
+      ...coreUpdates,
+      ...(hasComment ? { comment: normalizedComment } : {}),
+      ...(nextData && (hasData || content !== undefined || priority !== undefined) ? { data: nextData } : {}),
+    };
+
+    const payloadWithLease = { ...extendedUpdates, ...leaseUpdates };
     let updated = record;
     if (Object.keys(payloadWithLease).length > 0) {
       const firstUpdate = await supabase

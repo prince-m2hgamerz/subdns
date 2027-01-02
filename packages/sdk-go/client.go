@@ -117,12 +117,14 @@ type DNSRecord struct {
 	ID          string `json:"id"`
 	SubdomainID string `json:"subdomainId"`
 	Type        string `json:"type"`
-	Name        string `json:"name"`
-	Content     string `json:"content"`
-	TTL         int    `json:"ttl"`
-	Priority    *int   `json:"priority,omitempty"`
-	Proxied     bool   `json:"proxied"`
-	CreatedAt   string `json:"createdAt"`
+	Name        string         `json:"name"`
+	Content     string         `json:"content"`
+	TTL         int            `json:"ttl"`
+	Priority    *int           `json:"priority,omitempty"`
+	Proxied     bool           `json:"proxied"`
+	Comment     *string        `json:"comment,omitempty"`
+	Data        map[string]any `json:"data,omitempty"`
+	CreatedAt   string         `json:"createdAt"`
 }
 
 type Subdomain struct {
@@ -152,13 +154,25 @@ type CreateSubdomainRequest struct {
 }
 
 type CreateDNSRecordRequest struct {
-	SubdomainID string `json:"subdomainId"`
-	Type        string `json:"type"`
-	Name        string `json:"name,omitempty"`
-	Content     string `json:"content"`
-	TTL         int    `json:"ttl,omitempty"`
-	Priority    *int   `json:"priority,omitempty"`
-	Proxied     bool   `json:"proxied"`
+	SubdomainID string         `json:"subdomainId"`
+	Type        string         `json:"type"`
+	Name        string         `json:"name,omitempty"`
+	Content     string         `json:"content,omitempty"`
+	Data        map[string]any `json:"data,omitempty"`
+	Comment     string         `json:"comment,omitempty"`
+	TTL         int            `json:"ttl,omitempty"`
+	Priority    *int           `json:"priority,omitempty"`
+	Proxied     bool           `json:"proxied"`
+}
+
+type UpdateDNSRecordRequest struct {
+	Name     *string        `json:"name,omitempty"`
+	Content  *string        `json:"content,omitempty"`
+	Data     map[string]any `json:"data,omitempty"`
+	Comment  *string        `json:"comment,omitempty"`
+	TTL      *int           `json:"ttl,omitempty"`
+	Priority *int           `json:"priority,omitempty"`
+	Proxied  *bool          `json:"proxied,omitempty"`
 }
 
 type DomainsResponse struct {
@@ -300,6 +314,16 @@ func (c *Client) CreateDNSRecord(ctx context.Context, req CreateDNSRecordRequest
 		Record DNSRecord `json:"record"`
 	}
 	if err := c.do(ctx, http.MethodPost, "/api/dns", req, &res); err != nil {
+		return nil, err
+	}
+	return &res.Record, nil
+}
+
+func (c *Client) UpdateDNSRecord(ctx context.Context, id string, req UpdateDNSRecordRequest) (*DNSRecord, error) {
+	var res struct {
+		Record DNSRecord `json:"record"`
+	}
+	if err := c.do(ctx, http.MethodPatch, "/api/dns/"+url.PathEscape(id), req, &res); err != nil {
 		return nil, err
 	}
 	return &res.Record, nil

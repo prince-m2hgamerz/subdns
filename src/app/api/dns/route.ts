@@ -3,7 +3,12 @@ import { supabase } from "@/lib/supabase";
 import * as cloudflare from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
-import { normalizeDnsName, resolveOwnedSubdomainTarget } from "@/lib/dns-validation";
+import {
+  isProxiableRecordType,
+  normalizeDnsName,
+  resolveOwnedSubdomainTarget,
+  validateDnsComment,
+} from "@/lib/dns-validation";
 import {
   buildDnsDryRunDiff,
   classifyCloudflareRecordOwnership,
@@ -29,6 +34,8 @@ export async function POST(req: NextRequest) {
     type,
     name,
     content,
+    data,
+    comment,
     ttl = 1,
     priority,
     proxied = false,
@@ -43,12 +50,22 @@ export async function POST(req: NextRequest) {
   const dryRun = bodyDryRun === true || urlObj.searchParams.get("dryRun") === "true";
   const adopt = bodyAdopt === true || urlObj.searchParams.get("adopt") === "true";
 
-  if (!subdomainId || !type || !content) {
+  const hasData = Boolean(data && typeof data === "object" && !Array.isArray(data));
+  if (!subdomainId || !type || (!content && !hasData)) {
     return NextResponse.json(
-      { error: "subdomainId, type, and content are required" },
+      { error: "subdomainId, type, and content (or structured data) are required" },
       { status: 400 }
     );
   }
+
+  const commentCheck = validateDnsComment(comment);
+  if (!commentCheck.valid) {
+    return NextResponse.json(
+      { error: commentCheck.error || "Invalid comment" },
+      { status: 400 },
+    );
+  }
+  const normalizedComment = commentCheck.comment;
 
   const normalizedType = String(type).trim().toUpperCase();
   const parsedPriority =
@@ -61,14 +78,15 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  const effectiveProxied =
-    normalizedType === "A" || normalizedType === "AAAA" || normalizedType === "CNAME"
-      ? Boolean(proxied)
-      : false;
+  const effectiveProxied = isProxiableRecordType(normalizedType)
+    ? Boolean(proxied)
+    : false;
   const effectiveTtl = effectiveProxied ? 1 : (Number(ttl) || 1);
 
-  const validation = await cloudflare.validateDnsRecord(normalizedType, content, {
+  const validation = await cloudflare.validateDnsRecord(normalizedType, String(content ?? ""), {
     priority: parsedPriority ?? null,
+    data: hasData ? (data as Record<string, unknown>) : null,
+    name: typeof name === "string" ? name : null,
   });
   if (!validation.valid) {
     return NextResponse.json(
@@ -76,6 +94,10 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  const resolvedContent = validation.normalizedContent ?? String(content ?? "");
+  const resolvedData = validation.cfData ?? (hasData ? (data as Record<string, unknown>) : undefined);
+  const resolvedPriority =
+    parsedPriority !== undefined ? parsedPriority : validation.priority;
 
   const { data: subdomain } = await supabase
     .from("subdomains")
@@ -145,7 +167,8 @@ export async function POST(req: NextRequest) {
   const targetSafety = inspectDnsTargetSafety({
     type: normalizedType,
     name: hostResolution.relativeName,
-    content: String(content),
+    content: resolvedContent,
+    data: resolvedData ?? null,
     targetDomain: subdomain.domain,
   });
   if (!targetSafety.allowed) {
@@ -218,7 +241,7 @@ export async function POST(req: NextRequest) {
   // For _acme-challenge TXT (e.g. apex + wildcard certs sharing _acme-challenge.<host>),
   // only match an existing Cloudflare record when its value also matches so distinct tokens coexist.
   const matchingCf = isMultiValueAcmeTxt
-    ? matchingCfList.find((r) => r.content === content)
+    ? matchingCfList.find((r) => r.content === resolvedContent)
     : matchingCfList[0];
 
   const ownershipStatus = classifyCloudflareRecordOwnership({
@@ -249,9 +272,9 @@ export async function POST(req: NextRequest) {
             proxied: matchingCf.proxied,
           },
           after: {
-            content: String(content),
-            ttl,
-            proxied,
+            content: resolvedContent,
+            ttl: effectiveTtl,
+            proxied: effectiveProxied,
             leaseExpiresAt: (leaseFields.lease_expires_at as string | undefined) ?? null,
           },
           warnings: adopt
@@ -277,12 +300,12 @@ export async function POST(req: NextRequest) {
   }
 
   const isDuplicate =
-    matchingCfList.some((r) => r.content === content) ||
+    matchingCfList.some((r) => r.content === resolvedContent) ||
     (!matchingCf
       ? await cloudflare.detectDuplicateRecords(
           normalizedType,
           hostResolution.relativeName,
-          content,
+          resolvedContent,
           zoneId,
         )
       : false);
@@ -307,9 +330,9 @@ export async function POST(req: NextRequest) {
             }
           : null,
         after: {
-          content: String(content),
-          ttl,
-          proxied,
+          content: resolvedContent,
+          ttl: effectiveTtl,
+          proxied: effectiveProxied,
           leaseExpiresAt: (leaseFields.lease_expires_at as string | undefined) ?? null,
         },
         warnings: targetSafety.signals.map((s) => s.detail),
@@ -319,38 +342,30 @@ export async function POST(req: NextRequest) {
 
   try {
     let cfId = "";
+    const cfPayload: Parameters<typeof cloudflare.createDnsRecord>[0] = {
+      type: normalizedType,
+      name: hostResolution.relativeName,
+      ...(resolvedData ? { data: resolvedData } : { content: resolvedContent }),
+      proxied: effectiveProxied,
+      ttl: effectiveTtl,
+      ...(resolvedPriority !== undefined && !resolvedData ? { priority: resolvedPriority } : {}),
+      ...(normalizedComment !== undefined && normalizedComment !== null ? { comment: normalizedComment } : {}),
+    };
+
     if (matchingCf && ownershipStatus === "unmanaged" && adopt) {
-      await cloudflare.updateDnsRecord(
-        matchingCf.id,
-        {
-          type: normalizedType,
-          name: hostResolution.relativeName,
-          content,
-          proxied: effectiveProxied,
-          ttl: effectiveTtl,
-          ...(parsedPriority !== undefined ? { priority: parsedPriority } : {}),
-        },
-        zoneId,
-      );
+      await cloudflare.updateDnsRecord(matchingCf.id, cfPayload, zoneId);
       cfId = matchingCf.id;
     } else {
-      const cfRecord = await cloudflare.createDnsRecord({
-        type: normalizedType,
-        name: hostResolution.relativeName,
-        content,
-        proxied: effectiveProxied,
-        ttl: effectiveTtl,
-        ...(parsedPriority !== undefined ? { priority: parsedPriority } : {}),
-      }, zoneId);
+      const cfRecord = await cloudflare.createDnsRecord(cfPayload, zoneId);
       cfId = cfRecord.result?.id ?? "";
     }
 
     const baseInsert = {
       type: normalizedType,
       name: hostResolution.relativeName,
-      content,
+      content: resolvedContent,
       ttl: effectiveTtl,
-      priority: parsedPriority ?? null,
+      priority: resolvedPriority ?? null,
       proxied: effectiveProxied,
       status: "ACTIVE",
       cloudflare_id: cfId,
@@ -362,6 +377,8 @@ export async function POST(req: NextRequest) {
       .from("dns_records")
       .insert({
         ...baseInsert,
+        ...(normalizedComment !== undefined ? { comment: normalizedComment } : {}),
+        ...(resolvedData ? { data: resolvedData } : {}),
         managed_by_subdns: true,
         ...(adopt ? { adopted_at: nowIso } : {}),
         ...leaseFields,
@@ -391,7 +408,7 @@ export async function POST(req: NextRequest) {
         type: normalizedType,
         name: hostResolution.relativeName,
         fqdn: hostResolution.fqdn,
-        content,
+        content: resolvedContent,
         adopted: Boolean(adopt && ownershipStatus === "unmanaged"),
       },
       ip: req.headers.get("x-forwarded-for") ?? undefined,
@@ -406,7 +423,7 @@ export async function POST(req: NextRequest) {
         domain: subdomain.domain,
         recordType: normalizedType,
         recordName: hostResolution.relativeName,
-        recordContent: content,
+        recordContent: resolvedContent,
       });
     } catch {}
 

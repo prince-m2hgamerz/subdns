@@ -6,6 +6,8 @@ export interface DnsRecord {
   ttl: number | null;
   priority: number | null;
   proxied: boolean;
+  comment?: string | null;
+  data?: Record<string, unknown> | null;
   status: string;
   cloudflareId: string | null;
   createdAt: string;

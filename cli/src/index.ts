@@ -700,6 +700,8 @@ dnsCmd
   .option("-n, --name <name>", "Host label relative to subdomain")
   .option("-c, --content <content>", "Record content/value")
   .option("-v, --value <value>", "Alias for --content")
+  .option("--data <json>", "Structured record data JSON (e.g. SRV/CAA fields)")
+  .option("--comment <text>", "Optional reference comment (max 100 chars)")
   .option("--ttl <ttl>", "TTL in seconds (1 = Auto)", "1")
   .option("-p, --priority <priority>", "Priority (MX / SRV)")
   .option("--proxied", "Proxy record through Cloudflare")
@@ -717,6 +719,8 @@ dnsCmd
         name?: string;
         content?: string;
         value?: string;
+        data?: string;
+        comment?: string;
         ttl?: string;
         priority?: string;
         proxied?: boolean;
@@ -731,14 +735,24 @@ dnsCmd
       try {
         const sub = await resolveSubdomain(subdomainIdOrName);
         const content = (opts.content ?? opts.value ?? "").trim();
-        if (!content) {
-          throw new CliApiError("Pass --content <value> (or --value <value>).", 400);
+        let parsedData: Record<string, unknown> | undefined;
+        if (opts.data) {
+          try {
+            parsedData = JSON.parse(opts.data) as Record<string, unknown>;
+          } catch {
+            throw new CliApiError("--data must be valid JSON object.", 400);
+          }
+        }
+        if (!content && !parsedData) {
+          throw new CliApiError("Pass --content <value> (or --data <json>).", 400);
         }
 
         const payload: Record<string, unknown> = {
           subdomainId: sub.id,
           type: opts.type.toUpperCase(),
-          content,
+          ...(content ? { content } : {}),
+          ...(parsedData ? { data: parsedData } : {}),
+          ...(opts.comment !== undefined ? { comment: opts.comment } : {}),
           ttl: Number(opts.ttl ?? 1) || 1,
           proxied: Boolean(opts.proxied),
         };
@@ -773,8 +787,11 @@ dnsCmd
 dnsCmd
   .command("update <recordId>")
   .description("Update an existing DNS record")
+  .option("-n, --name <name>", "Host label relative to subdomain")
   .option("-c, --content <content>", "New record value")
   .option("-v, --value <value>", "Alias for --content")
+  .option("--data <json>", "Structured record data JSON")
+  .option("--comment <text>", "Optional reference comment (max 100 chars)")
   .option("--ttl <ttl>", "New TTL in seconds")
   .option("-p, --priority <priority>", "New priority")
   .option("--proxied", "Enable Cloudflare proxy")
@@ -786,8 +803,11 @@ dnsCmd
     async (
       recordId: string,
       opts: {
+        name?: string;
         content?: string;
         value?: string;
+        data?: string;
+        comment?: string;
         ttl?: string;
         priority?: string;
         proxied?: boolean;
@@ -798,8 +818,19 @@ dnsCmd
     ) => {
       try {
         const content = opts.content ?? opts.value;
+        let parsedData: Record<string, unknown> | undefined;
+        if (opts.data) {
+          try {
+            parsedData = JSON.parse(opts.data) as Record<string, unknown>;
+          } catch {
+            throw new CliApiError("--data must be valid JSON object.", 400);
+          }
+        }
         const payload: Record<string, unknown> = {};
+        if (opts.name !== undefined) payload.name = opts.name;
         if (content !== undefined) payload.content = content;
+        if (parsedData !== undefined) payload.data = parsedData;
+        if (opts.comment !== undefined) payload.comment = opts.comment;
         if (opts.ttl !== undefined) payload.ttl = Number(opts.ttl);
         if (opts.priority !== undefined) payload.priority = Number(opts.priority);
         if (opts.proxied !== undefined) payload.proxied = opts.proxied;
@@ -807,7 +838,7 @@ dnsCmd
         if (opts.dryRun) payload.dryRun = true;
 
         if (Object.keys(payload).length === 0) {
-          throw new CliApiError("Specify at least one field (--content, --ttl, --priority, --proxied, --lease-days).", 400);
+          throw new CliApiError("Specify at least one field (--name, --content, --data, --comment, --ttl, --priority, --proxied, --lease-days).", 400);
         }
 
         const res = await api.patch<{ record?: DnsRecordItem; dryRun?: boolean }>(

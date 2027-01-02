@@ -161,6 +161,9 @@ export function DnsRecordRow({
               )}
               <span className="hidden shrink-0 text-subtle-foreground sm:inline">→</span>
               <span className="break-all font-mono text-xs text-muted-foreground sm:text-sm">{displayValue}</span>
+              {record.comment && (
+                <span className="truncate text-xs text-subtle-foreground">· {record.comment}</span>
+              )}
             </div>
           </div>
         </div>

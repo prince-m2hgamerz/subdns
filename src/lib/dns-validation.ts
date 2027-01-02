@@ -422,9 +422,44 @@ export function parseCaaValue(rawValue: string):
   };
 }
 
+export const PHASE_1_RECORD_TYPES = [
+  "A",
+  "AAAA",
+  "CNAME",
+  "TXT",
+  "MX",
+  "NS",
+  "SRV",
+  "CAA",
+] as const;
+
+export const PROXIABLE_RECORD_TYPES = new Set(["A", "AAAA", "CNAME"]);
+
+export function isProxiableRecordType(type: string): boolean {
+  return PROXIABLE_RECORD_TYPES.has(String(type || "").trim().toUpperCase());
+}
+
+export function validateDnsComment(comment: unknown): {
+  valid: boolean;
+  error?: string;
+  comment?: string | null;
+} {
+  if (comment === undefined) return { valid: true };
+  if (comment === null) return { valid: true, comment: null };
+  if (typeof comment !== "string") {
+    return { valid: false, error: "Comment must be a string" };
+  }
+  const trimmed = comment.trim();
+  if (trimmed.length > 100) {
+    return { valid: false, error: "Comment must be 100 characters or fewer" };
+  }
+  return { valid: true, comment: trimmed || null };
+}
+
 export interface DnsValidationResult {
   valid: boolean;
   error?: string;
+  normalizedContent?: string;
   cfContent?: string;
   cfData?: Record<string, unknown>;
   priority?: number;
@@ -437,16 +472,42 @@ export function isCloudflareRecordMissingError(err: unknown): boolean {
   );
 }
 
+function parseIntInRange(
+  val: unknown,
+  label: string,
+  min: number,
+  max: number,
+): { ok: true; value: number } | { ok: false; error: string } {
+  const n =
+    typeof val === "number"
+      ? val
+      : typeof val === "string" && /^\d+$/.test(val.trim())
+        ? Number(val.trim())
+        : NaN;
+  if (!Number.isInteger(n) || n < min || n > max) {
+    return { ok: false, error: `${label} must be an integer between ${min} and ${max}` };
+  }
+  return { ok: true, value: n };
+}
+
 export function validateDnsRecordInput(
   type: string,
   value: string,
-  extra?: { priority?: number | null },
+  extra?: {
+    priority?: number | null;
+    data?: Record<string, unknown> | null;
+    name?: string | null;
+  },
 ): DnsValidationResult {
   const upperType = String(type || "").trim().toUpperCase();
   const raw = String(value ?? "");
   const trimmed = raw.trim();
+  const data =
+    extra?.data && typeof extra.data === "object" && !Array.isArray(extra.data)
+      ? extra.data
+      : null;
 
-  if (!trimmed) {
+  if (!trimmed && !data) {
     return { valid: false, error: `${upperType || "DNS"} record value is required` };
   }
 
@@ -455,19 +516,20 @@ export function validateDnsRecordInput(
       if (!isValidIpv4(trimmed)) {
         return { valid: false, error: "Invalid IPv4 address (expected 4 octets 0-255, e.g. 203.0.113.10)" };
       }
-      return { valid: true, cfContent: trimmed };
+      return { valid: true, normalizedContent: trimmed, cfContent: trimmed };
     }
     case "AAAA": {
       if (!isValidIpv6(trimmed)) {
         return { valid: false, error: "Invalid IPv6 address (expected valid hex groups, e.g. 2001:db8::1)" };
       }
-      return { valid: true, cfContent: trimmed.replace(/^\[|\]$/g, "") };
+      const clean = trimmed.replace(/^\[|\]$/g, "");
+      return { valid: true, normalizedContent: clean, cfContent: clean };
     }
     case "CNAME": {
       if (!isValidDnsHostnameTarget(trimmed)) {
         return { valid: false, error: "Invalid CNAME target: enter a valid hostname (underscores and trailing dots allowed; no IP addresses or URLs)" };
       }
-      return { valid: true, cfContent: trimmed };
+      return { valid: true, normalizedContent: trimmed, cfContent: trimmed };
     }
     case "MX": {
       if (!isValidDnsHostnameTarget(trimmed)) {
@@ -478,15 +540,23 @@ export function validateDnsRecordInput(
           return { valid: false, error: "MX priority must be between 0 and 65535" };
         }
       }
-      return { valid: true, cfContent: trimmed };
+      return {
+        valid: true,
+        normalizedContent: trimmed,
+        cfContent: trimmed,
+        ...(extra?.priority !== undefined && extra?.priority !== null ? { priority: extra.priority } : {}),
+      };
     }
     case "NS": {
       if (!isValidDnsHostnameTarget(trimmed)) {
         return { valid: false, error: "Invalid NS nameserver: enter a valid hostname" };
       }
-      return { valid: true, cfContent: trimmed };
+      return { valid: true, normalizedContent: trimmed, cfContent: trimmed };
     }
     case "TXT": {
+      if (!trimmed) {
+        return { valid: false, error: "TXT record content is required" };
+      }
       if (trimmed.includes("\0")) {
         return { valid: false, error: "TXT record cannot contain null bytes" };
       }
@@ -494,9 +564,44 @@ export function validateDnsRecordInput(
         return { valid: false, error: "TXT record exceeds maximum 4096-byte length" };
       }
       const cfContent = formatTxtForCloudflare(trimmed);
-      return { valid: true, cfContent };
+      return { valid: true, normalizedContent: trimmed, cfContent };
     }
     case "SRV": {
+      if (extra?.name && extra.name.trim()) {
+        const cleanName = normalizeDnsName(extra.name);
+        const labels = cleanName.split(".");
+        if (labels.length < 3 || !labels[0].startsWith("_") || !labels[1].startsWith("_")) {
+          return {
+            valid: false,
+            error: "SRV name must begin with _service._protocol (e.g. _sip._tcp)",
+          };
+        }
+      }
+
+      if (data) {
+        const p = parseIntInRange(data.priority ?? extra?.priority ?? 0, "SRV priority", 0, 65535);
+        if (!p.ok) return { valid: false, error: p.error };
+        const w = parseIntInRange(data.weight ?? 0, "SRV weight", 0, 65535);
+        if (!w.ok) return { valid: false, error: w.error };
+        const port = parseIntInRange(data.port, "SRV port", 1, 65535);
+        if (!port.ok) return { valid: false, error: port.error };
+        const target = String(data.target ?? "").trim();
+        if (target !== "." && !isValidDnsHostnameTarget(target)) {
+          return { valid: false, error: "SRV target must be a valid hostname" };
+        }
+        return {
+          valid: true,
+          priority: p.value,
+          normalizedContent: `${p.value} ${w.value} ${port.value} ${target}`,
+          cfData: {
+            priority: p.value,
+            weight: w.value,
+            port: port.value,
+            target,
+          },
+        };
+      }
+
       const parsed = parseSrvValue(trimmed, extra?.priority);
       if (!parsed.ok) {
         return { valid: false, error: parsed.error };
@@ -504,6 +609,7 @@ export function validateDnsRecordInput(
       return {
         valid: true,
         priority: parsed.priority,
+        normalizedContent: parsed.formatted,
         cfData: {
           priority: parsed.priority,
           weight: parsed.weight,
@@ -513,12 +619,41 @@ export function validateDnsRecordInput(
       };
     }
     case "CAA": {
+      if (data) {
+        const flags = parseIntInRange(data.flags ?? 0, "CAA flags", 0, 255);
+        if (!flags.ok) return { valid: false, error: flags.error };
+        const tag = String(data.tag ?? "").trim().toLowerCase();
+        if (tag !== "issue" && tag !== "issuewild" && tag !== "iodef") {
+          return { valid: false, error: "CAA tag must be issue, issuewild, or iodef" };
+        }
+        const caaVal = String(data.value ?? "").trim();
+        if (!caaVal) {
+          return { valid: false, error: "CAA value cannot be empty" };
+        }
+        if ((tag === "issue" || tag === "issuewild") && caaVal !== ";" && !isValidDnsHostnameTarget(caaVal)) {
+          return { valid: false, error: "CAA CA domain must be a valid hostname or ';'" };
+        }
+        if (tag === "iodef" && !/^(mailto:|https?:\/\/)/i.test(caaVal)) {
+          return { valid: false, error: "CAA iodef value must start with mailto:, http://, or https://" };
+        }
+        return {
+          valid: true,
+          normalizedContent: `${flags.value} ${tag} "${caaVal}"`,
+          cfData: {
+            flags: flags.value,
+            tag,
+            value: caaVal,
+          },
+        };
+      }
+
       const parsed = parseCaaValue(trimmed);
       if (!parsed.ok) {
         return { valid: false, error: parsed.error };
       }
       return {
         valid: true,
+        normalizedContent: parsed.formatted,
         cfData: {
           flags: parsed.flags,
           tag: parsed.tag,
