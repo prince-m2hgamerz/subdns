@@ -12,6 +12,7 @@ export type EmailTemplate =
   | "dns_stale_warning"
   | "dns_auto_delete_warning"
   | "subdomain_down"
+  | "subdomain_suspended"
   | "account_banned"
   | "account_unbanned"
   | "plan_changed"
@@ -119,6 +120,7 @@ export function getSubject(template: EmailTemplate, data: EmailData): string {
     dns_stale_warning: `Stale DNS record warning: ${subFull}`,
     dns_auto_delete_warning: `Final notice before auto-delete: ${subFull}`,
     subdomain_down: `Uptime alert: ${subFull} is down`,
+    subdomain_suspended: `Subdomain suspended: ${subFull}`,
     account_banned: `Your ${appName} account has been suspended`,
     account_unbanned: `Your ${appName} account has been restored`,
     plan_changed: `Plan updated to ${plan}`,
@@ -472,6 +474,25 @@ export function buildHtml(template: EmailTemplate, data: EmailData, accountEmail
           `,
           ctaHtml: pillButton(`${baseUrl}/dashboard/uptime`, "Inspect Uptime Monitor", "danger"),
           showNotificationSettings: true,
+        };
+
+      case "subdomain_suspended":
+        return {
+          eyebrow: "Subdomain Notice",
+          eyebrowTone: "danger",
+          heading: "Subdomain suspended pending review",
+          bodyHtml: `
+            <p style="margin:0 0 12px 0;">Your subdomain <strong>${escapeHtml(subFull)}</strong> has been suspended and its DNS records were removed due to a security or abuse finding. Your account itself remains active for your other subdomains.</p>
+            ${detailCard(
+              [
+                { label: "Subdomain", value: subFull, mono: true },
+                { label: "Reason", value: strVal(data, "reason") || "URL reputation / abuse policy match" },
+              ],
+              "danger",
+            )}
+            <p style="margin:0;color:#6b7280;">If this was a false positive or the target has been remediated, open a support ticket so an administrator can review and restore this subdomain.</p>
+          `,
+          ctaHtml: pillButton(`${baseUrl}/dashboard/support`, "Request Review", "primary"),
         };
 
       case "account_banned":

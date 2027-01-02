@@ -188,6 +188,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Subdomain already taken" }, { status: 409 });
   }
 
+  // Block delete-then-recreate bypass if this hostname has an unresolved/rejected abuse takedown
+  const { data: rejectedFlag } = await supabase
+    .from("abuse_flags")
+    .select("id")
+    .eq("subdomain_name", name)
+    .eq("target_domain", domain)
+    .eq("review_status", "rejected")
+    .limit(1);
+  if (Array.isArray(rejectedFlag) && rejectedFlag.length > 0) {
+    return NextResponse.json(
+      { error: "This subdomain name was suspended for abuse and cannot be recreated until cleared by an administrator." },
+      { status: 403 },
+    );
+  }
+
   const kycRequired = subSettings.requireKyc === "true";
   if (kycRequired) {
     const { data: kyc } = await supabase

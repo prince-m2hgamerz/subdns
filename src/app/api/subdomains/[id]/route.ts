@@ -81,6 +81,13 @@ export async function PATCH(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  if (subdomain.status === "SUSPENDED") {
+    return NextResponse.json(
+      { error: "This subdomain is suspended and cannot be modified until restored by an administrator." },
+      { status: 403 },
+    );
+  }
+
   const { data: rootDomain } = await supabase
     .from("root_domains")
     .select("zone_id")
@@ -328,6 +335,13 @@ export async function DELETE(
 
   if (!subdomain) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  if (subdomain.status === "SUSPENDED") {
+    return NextResponse.json(
+      { error: "Suspended subdomains cannot be deleted. Please contact support or wait for admin review." },
+      { status: 403 },
+    );
   }
 
   const { data: rootDomain } = await supabase

@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
 
   const { data: records } = await supabase
     .from("dns_records")
-    .select("*, subdomains!inner(user_id, name, domain)")
+    .select("*, subdomains!inner(user_id, name, domain, status)")
     .in("id", ids)
     .eq("subdomains.user_id", userId);
 
@@ -41,8 +41,14 @@ export async function POST(req: NextRequest) {
 
   for (const record of records) {
     const subInfo = Array.isArray(record.subdomains)
-      ? (record.subdomains[0] as { name: string; domain: string } | undefined)
-      : (record.subdomains as { name: string; domain: string } | undefined);
+      ? (record.subdomains[0] as { name: string; domain: string; status?: string } | undefined)
+      : (record.subdomains as { name: string; domain: string; status?: string } | undefined);
+    if (subInfo?.status === "SUSPENDED") {
+      return NextResponse.json(
+        { error: "Cannot delete DNS records belonging to a suspended subdomain." },
+        { status: 403 },
+      );
+    }
     const domainName = subInfo?.domain || "";
     const zoneId = domainName ? zoneByDomain.get(domainName.toLowerCase()) : undefined;
     const hostRes = subInfo ? resolveOwnedSubdomainTarget(record.name, subInfo.name, subInfo.domain) : null;

@@ -561,7 +561,7 @@ async function main() {
       getSettings: async () => ({}),
       checkHostReputation: async (host) =>
         host === "evil-c2.bad.example"
-          ? { malicious: true, provider: "urlhaus-mock", reason: "Confirmed C2 host" }
+          ? { malicious: true, urlStatus: "online", provider: "urlhaus-mock", reason: "Confirmed C2 host" }
           : { malicious: false, provider: "clean" },
     });
 
@@ -997,7 +997,7 @@ async function main() {
       logActivity: async () => {},
       checkHostReputation: async (host) =>
         host.endsWith("github.io") || host.endsWith("vercel.app")
-          ? { malicious: true, provider: "urlhaus", reason: "Shared host matched" }
+          ? { malicious: true, urlStatus: "online", provider: "urlhaus", reason: "Shared host matched" }
           : { malicious: false, provider: "clean" },
     });
 

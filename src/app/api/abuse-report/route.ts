@@ -96,13 +96,13 @@ export async function POST(req: NextRequest) {
     flagId = flagRow?.id ?? null;
   }
 
-  // Record in reports table (tolerates pre-migration schema cleanly)
+  // Never assign reports.user_id to the reported subdomain owner — reporter details are admin-only
   let reportId: string | null = null;
   const reportInsertPayload: Record<string, unknown> = {
     type: "ISSUE",
     subject: `[Abuse: ${category}] ${hostname}`,
     description: `${reporterEmail ? `Reporter: ${reporterEmail}\n` : "Anonymous reporter\n"}URL/Host: ${rawDomain}\n\n${details}`,
-    ...(matchedSub ? { user_id: matchedSub.user_id } : {}),
+    user_id: null,
     reported_domain: hostname,
     reporter_email: reporterEmail || null,
   };
@@ -115,14 +115,14 @@ export async function POST(req: NextRequest) {
   if (!repErr && repRow?.id) {
     reportId = repRow.id;
   } else {
-    // Fallback without migration 024 extra columns if schema hasn't run yet
+    // Fallback without migration 024 extra columns if schema hasn't run yet; still never set user_id to owner
     const fallbackInsert = await supabase
       .from("reports")
       .insert({
         type: "ISSUE",
         subject: `[Abuse: ${category}] ${hostname}`,
         description: `${reporterEmail ? `Reporter: ${reporterEmail}\n` : "Anonymous reporter\n"}URL/Host: ${rawDomain}\n\n${details}`,
-        ...(matchedSub ? { user_id: matchedSub.user_id } : {}),
+        user_id: null,
       })
       .select("id")
       .maybeSingle();
@@ -131,7 +131,6 @@ export async function POST(req: NextRequest) {
 
   const clientIp = getTrustedClientIp(req.headers) || undefined;
   await logActivity({
-    userId: matchedSub?.user_id,
     subdomainId: matchedSub?.id,
     type: "SECURITY_EVENT",
     description: `Public abuse report (${category}) filed for ${hostname}`,

@@ -3,6 +3,7 @@ export type WebhookEvent =
   | "subdomain.updated"
   | "subdomain.deleted"
   | "subdomain.flagged"
+  | "subdomain.suspended"
   | "subdomain.down"
   | "dns.created"
   | "dns.updated"
@@ -38,6 +39,7 @@ export const ALL_WEBHOOK_EVENTS: WebhookEvent[] = [
   "subdomain.updated",
   "subdomain.deleted",
   "subdomain.flagged",
+  "subdomain.suspended",
   "subdomain.down",
   "dns.created",
   "dns.updated",
@@ -74,6 +76,7 @@ export const WEBHOOK_EVENT_LABELS: Record<WebhookEvent, string> = {
   "subdomain.updated": "Subdomain Updated",
   "subdomain.deleted": "Subdomain Deleted",
   "subdomain.flagged": "Subdomain Flagged",
+  "subdomain.suspended": "Subdomain Suspended",
   "subdomain.down": "Subdomain Down",
   "dns.created": "DNS Record Created",
   "dns.updated": "DNS Record Updated",

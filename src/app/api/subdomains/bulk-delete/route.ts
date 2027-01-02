@@ -39,6 +39,12 @@ export async function POST(req: NextRequest) {
   );
 
   for (const subdomain of subdomains) {
+    if (subdomain.status === "SUSPENDED") {
+      return NextResponse.json(
+        { error: "Suspended subdomains cannot be deleted." },
+        { status: 403 },
+      );
+    }
     const zoneId = zoneByDomain.get(String(subdomain.domain).toLowerCase());
     const perm = await authorizeTokenScope(auth.context, {
       resource: "subdomains",

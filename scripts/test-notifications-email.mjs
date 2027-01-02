@@ -205,6 +205,7 @@ async function main() {
       ["subdomain_created", { name: "app.m2hio.in", subdomainName: "app.m2hio.in", target: "edge.vercel-dns.com", type: "CNAME", subdomainId: "sub-1" }],
       ["subdomain_updated", { subdomainName: "app.m2hio.in", target: "198.51.100.10", status: "ACTIVE", dnsMode: "STANDARD" }],
       ["subdomain_deleted", { subdomainName: "app.m2hio.in" }],
+      ["subdomain_suspended", { subdomainName: "app.m2hio.in", fqdn: "app.m2hio.in", reason: "Malicious C2 target" }],
       ["dns_created", { subdomainName: "app.m2hio.in", recordType: "TXT", recordName: "_verify", recordContent: "ok", subdomainId: "sub-1" }],
       ["dns_updated", { subdomainName: "app.m2hio.in", recordType: "TXT", recordName: "_verify", recordContent: "updated", subdomainId: "sub-1" }],
       ["dns_deleted", { subdomainName: "app.m2hio.in", recordType: "TXT", recordName: "_verify", subdomainId: "sub-1" }],

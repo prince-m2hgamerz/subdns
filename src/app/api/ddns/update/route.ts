@@ -350,7 +350,7 @@ export async function GET(req: NextRequest) {
 
   const { data: subdomain } = await supabase
     .from("subdomains")
-    .select("id, name, domain, full_domain, user_id, cloudflare_id")
+    .select("id, name, domain, full_domain, status, user_id, cloudflare_id")
     .eq("full_domain", hostname)
     .single();
 
@@ -360,6 +360,10 @@ export async function GET(req: NextRequest) {
 
   if (subdomain.user_id !== userId) {
     return ddnsResponse("nohost", 404);
+  }
+
+  if (subdomain.status === "SUSPENDED") {
+    return ddnsResponse("abuse", 403);
   }
 
   const { data: rootDomain } = await supabase
@@ -471,12 +475,19 @@ export async function POST(req: NextRequest) {
 
   const { data: subdomain } = await supabase
     .from("subdomains")
-    .select("id, name, domain, full_domain, user_id, cloudflare_id")
+    .select("id, name, domain, full_domain, status, user_id, cloudflare_id")
     .eq("full_domain", hostname)
     .single();
 
   if (!subdomain || subdomain.user_id !== userId) {
     return NextResponse.json({ error: "nohost" }, { status: 404 });
+  }
+
+  if (subdomain.status === "SUSPENDED") {
+    return NextResponse.json(
+      { error: "Subdomain is suspended and cannot be updated via DDNS." },
+      { status: 403 },
+    );
   }
 
   const { data: rootDomain } = await supabase

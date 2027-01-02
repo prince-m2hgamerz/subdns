@@ -3,9 +3,9 @@ import { supabase } from "@/lib/supabase";
 import { logActivity } from "@/lib/activity";
 import { requireAdmin } from "@/lib/admin-auth-guard";
 import { sanitizeSearchTerm } from "@/lib/utils";
-import { deleteDnsRecord } from "@/lib/cloudflare";
+import { deleteDnsRecord, listDnsRecords } from "@/lib/cloudflare";
 import { notify } from "@/lib/notifications";
-import { restoreSubdomainFromSuspension } from "@/lib/url-reputation";
+import { restoreSubdomainFromSuspension, takedownSubdomainRecords } from "@/lib/url-reputation";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAdmin();
@@ -142,30 +142,24 @@ export async function PATCH(req: NextRequest) {
       const zoneId = rootDomain?.zone_id || undefined;
 
       for (const sub of subs) {
-        const cfIds = new Set<string>();
-        if (sub.cloudflare_id) cfIds.add(sub.cloudflare_id);
-        for (const rec of sub.dns_records || []) {
-          if (rec.cloudflare_id) cfIds.add(rec.cloudflare_id);
-        }
-
-        for (const cfId of cfIds) {
-          try {
-            await deleteDnsRecord(cfId, zoneId);
-            removedRecords += 1;
-          } catch {
-            // Best-effort cleanup of already-absent CF records
-          }
-        }
-
-        await supabase
-          .from("dns_records")
-          .update({ status: "SUSPENDED", cloudflare_id: "" })
-          .eq("subdomain_id", sub.id);
-        await supabase
-          .from("subdomains")
-          .update({ status: "SUSPENDED", cloudflare_id: "" })
-          .eq("id", sub.id);
+        const td = await takedownSubdomainRecords({
+          supabase,
+          subdomainId: sub.id,
+          zoneId,
+          deleteDnsRecord,
+          listDnsRecords,
+        });
+        removedRecords += td.removedRecords;
         suspendedSubdomain = true;
+        if (!banUser && sub.user_id) {
+          try {
+            await notify(sub.user_id, "subdomain_suspended", {
+              subdomainName: `${sub.name}.${sub.domain}`,
+              fqdn: `${sub.name}.${sub.domain}`,
+              reason: reviewNote || `DNS abuse takedown for ${sub.name}.${sub.domain}`,
+            });
+          } catch {}
+        }
       }
     }
 

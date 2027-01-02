@@ -38,7 +38,7 @@ export async function PATCH(
 
   const { data: record } = await supabase
     .from("dns_records")
-    .select("*, subdomains!inner(user_id, name, domain)")
+    .select("*, subdomains!inner(user_id, name, domain, status)")
     .eq("id", id)
     .eq("subdomains.user_id", userId)
     .single();
@@ -48,8 +48,15 @@ export async function PATCH(
   }
 
   const subInfo = Array.isArray(record.subdomains)
-    ? (record.subdomains[0] as { name: string; domain: string } | undefined)
-    : (record.subdomains as { name: string; domain: string } | undefined);
+    ? (record.subdomains[0] as { name: string; domain: string; status?: string } | undefined)
+    : (record.subdomains as { name: string; domain: string; status?: string } | undefined);
+
+  if (subInfo?.status === "SUSPENDED") {
+    return NextResponse.json(
+      { error: "This subdomain is suspended. DNS updates are disabled until restored by an administrator." },
+      { status: 403 },
+    );
+  }
 
   const { data: rootDomain } = subInfo?.domain
     ? await supabase.from("root_domains").select("zone_id").eq("domain", subInfo.domain).maybeSingle()
@@ -208,7 +215,7 @@ export async function DELETE(
 
   const { data: record } = await supabase
     .from("dns_records")
-    .select("*, subdomains!inner(user_id, name, domain)")
+    .select("*, subdomains!inner(user_id, name, domain, status)")
     .eq("id", id)
     .eq("subdomains.user_id", userId)
     .single();
@@ -218,8 +225,15 @@ export async function DELETE(
   }
 
   const subInfo = Array.isArray(record.subdomains)
-    ? (record.subdomains[0] as { name: string; domain: string } | undefined)
-    : (record.subdomains as { name: string; domain: string } | undefined);
+    ? (record.subdomains[0] as { name: string; domain: string; status?: string } | undefined)
+    : (record.subdomains as { name: string; domain: string; status?: string } | undefined);
+
+  if (subInfo?.status === "SUSPENDED") {
+    return NextResponse.json(
+      { error: "This subdomain is suspended. DNS deletions are disabled until restored by an administrator." },
+      { status: 403 },
+    );
+  }
 
   const { data: rootDomain } = subInfo?.domain
     ? await supabase.from("root_domains").select("zone_id").eq("domain", subInfo.domain).maybeSingle()

@@ -76,5 +76,14 @@ export async function GET(req: NextRequest) {
   if (status) query = query.eq("status", status);
 
   const { data: reports } = await query;
-  return NextResponse.json({ reports: camelCaseKeys(reports) });
+  // Never leak abuse reports or reporter metadata to non-admin users
+  const sanitized = (Array.isArray(reports) ? reports : [])
+    .filter((r) => !String(r.subject || "").startsWith("[Abuse:"))
+    .map((r) => {
+      const copy = { ...r };
+      delete copy.reporter_email;
+      delete copy.reported_domain;
+      return copy;
+    });
+  return NextResponse.json({ reports: camelCaseKeys(sanitized) });
 }

@@ -3,6 +3,7 @@ import { supabase as defaultSupabase } from "@/lib/supabase";
 import {
   createDnsRecord as cfCreateDnsRecord,
   deleteDnsRecord as cfDeleteDnsRecord,
+  listDnsRecords as cfListDnsRecords,
 } from "@/lib/cloudflare";
 import { inspectDnsTargetSafety } from "@/lib/abuse-detection";
 import { logActivity } from "@/lib/activity";
@@ -20,6 +21,17 @@ export interface ReputationMatch {
   warning?: string;
   isSharedHost?: boolean;
   requiresManualReview?: boolean;
+  autoSuspend?: boolean;
+  urlStatus?: "online" | "offline" | "unknown";
+}
+
+export interface ReputationExemption {
+  subdomainId: string;
+  fqdn: string;
+  target: string;
+  approvedAt: string;
+  approvedBy?: string | null;
+  reason?: string | null;
 }
 
 export interface ReputationDeps {
@@ -27,6 +39,7 @@ export interface ReputationDeps {
   supabase?: any;
   createDnsRecord?: typeof cfCreateDnsRecord;
   deleteDnsRecord?: typeof cfDeleteDnsRecord;
+  listDnsRecords?: typeof cfListDnsRecords;
   logActivity?: typeof logActivity;
   sendAdminAlert?: (params: {
     to: string;
@@ -37,7 +50,15 @@ export interface ReputationDeps {
     ctaUrl?: string;
   }) => Promise<unknown>;
   sendOwnerNotice?: (email: string, fqdn: string, reason: string) => Promise<unknown>;
-  checkHostReputation?: (target: string, recordType: string) => Promise<Partial<ReputationMatch> & { malicious: boolean; provider: string }>;
+  checkHostReputation?: (
+    target: string,
+    recordType: string,
+  ) => Promise<
+    Partial<ReputationMatch> & {
+      malicious: boolean;
+      provider: string;
+    }
+  >;
   getSettings?: typeof getSettings;
   updateSetting?: typeof updateSetting;
   warnLog?: (msg: string) => void;
@@ -46,33 +67,45 @@ export interface ReputationDeps {
   concurrency?: number;
   maxItems?: number;
   timeBudgetMs?: number;
+  queryPageSize?: number;
 }
 
 /**
- * Multi-tenant / shared PaaS hosting suffixes where a host-level reputation hit
- * must trigger manual review rather than automatic subdomain suspension.
+ * Multi-tenant / shared PaaS & CNAME target suffixes where host-level hits
+ * must go to manual review rather than automatic subdomain suspension.
  */
 const SHARED_HOSTING_SUFFIXES = new Set([
+  "vercel-dns.com",
+  "vercel.app",
+  "now.sh",
+  "netlifyglobalcdn.com",
+  "netlify.app",
+  "herokudns.com",
+  "herokuapp.com",
   "github.io",
+  "github.map.fastly.net",
   "githubusercontent.com",
   "gitlab.io",
   "bitbucket.io",
-  "vercel.app",
-  "now.sh",
-  "netlify.app",
   "pages.dev",
   "workers.dev",
   "r2.dev",
   "trycloudflare.com",
-  "herokuapp.com",
+  "cloudflare.net",
+  "cdn.cloudflare.net",
+  "ghs.googlehosted.com",
+  "googlehosted.com",
   "onrender.com",
   "railway.app",
   "fly.dev",
+  "fly.io",
   "appspot.com",
   "web.app",
   "firebaseapp.com",
   "cloudfront.net",
   "azurewebsites.net",
+  "azurefd.net",
+  "trafficmanager.net",
   "blob.core.windows.net",
   "s3.amazonaws.com",
   "storage.googleapis.com",
@@ -90,6 +123,58 @@ const SHARED_HOSTING_SUFFIXES = new Set([
   "notion.site",
 ]);
 
+/**
+ * Well-known shared PaaS, reverse-proxy, and CDN anycast IPv4 ranges.
+ */
+const SHARED_HOSTING_IPV4_CIDRS: Array<[string, number]> = [
+  ["76.76.21.0", 24],     // Vercel edge
+  ["216.198.79.0", 24],   // Vercel anycast
+  ["185.199.108.0", 22],  // GitHub Pages
+  ["140.82.112.0", 20],   // GitHub infrastructure
+  ["75.2.60.5", 32],      // Netlify load balancer
+  ["99.83.231.61", 32],   // Netlify load balancer
+  ["104.16.0.0", 12],     // Cloudflare anycast
+  ["172.64.0.0", 13],     // Cloudflare anycast
+  ["151.101.0.0", 16],    // Fastly CDN
+  ["13.32.0.0", 15],      // AWS CloudFront
+  ["52.84.0.0", 15],      // AWS CloudFront
+];
+
+function ipv4ToInt(ip: string): number | null {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  let val = 0;
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) return null;
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+    val = (val << 8) | n;
+  }
+  return val >>> 0;
+}
+
+export function isSharedHostingIp(rawIp: string, extraSharedIps: string[] = []): boolean {
+  const ip = String(rawIp || "").trim().toLowerCase();
+  if (!ip || !isIP(ip)) return false;
+
+  if (extraSharedIps.some((x) => x.trim().toLowerCase() === ip)) {
+    return true;
+  }
+
+  const targetInt = ipv4ToInt(ip);
+  if (targetInt === null) return false;
+
+  for (const [baseIp, prefix] of SHARED_HOSTING_IPV4_CIDRS) {
+    const baseInt = ipv4ToInt(baseIp);
+    if (baseInt === null) continue;
+    const mask = prefix === 0 ? 0 : (~((1 << (32 - prefix)) - 1)) >>> 0;
+    if ((targetInt & mask) === (baseInt & mask)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isSharedHostingDomain(rawHost: string): boolean {
   const host = String(rawHost || "").trim().toLowerCase().replace(/\.+$/, "");
   if (!host || isIP(host)) return false;
@@ -101,12 +186,66 @@ export function isSharedHostingDomain(rawHost: string): boolean {
   return false;
 }
 
+export function isSharedHostingTarget(rawHost: string, extraSharedIps: string[] = []): boolean {
+  return isSharedHostingDomain(rawHost) || isSharedHostingIp(rawHost, extraSharedIps);
+}
+
 function normalizeTargetHost(type: string, rawContent: string): string {
   const clean = String(rawContent || "").trim().toLowerCase().replace(/\.+$/, "");
   if (type === "MX" || type === "SRV") {
     return clean.split(/\s+/).pop() || clean;
   }
   return clean;
+}
+
+function parseExemptions(raw: string | undefined): ReputationExemption[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ReputationExemption[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function isTargetExempted(
+  exemptions: ReputationExemption[],
+  subdomainId: string,
+  fqdn: string,
+  recordType: string,
+  rawTarget: string,
+): boolean {
+  const normalizedTarget = normalizeTargetHost(recordType, rawTarget);
+  const cleanFqdn = String(fqdn || "").trim().toLowerCase().replace(/\.+$/, "");
+  if (!normalizedTarget) return false;
+  return exemptions.some(
+    (ex) =>
+      (ex.subdomainId === subdomainId ||
+        (cleanFqdn && ex.fqdn.toLowerCase() === cleanFqdn)) &&
+      ex.target.toLowerCase() === normalizedTarget,
+  );
+}
+
+function isCloudflareNotFoundError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /record does not exist|not found|81044|404/i.test(msg);
+}
+
+async function fetchAllPaginated<T>(
+  fetchPage: (from: number, to: number) => Promise<{ data: T[] | null; error?: unknown }>,
+  pageSize = 200,
+): Promise<T[]> {
+  const size = Math.max(1, pageSize);
+  const all: T[] = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await fetchPage(from, from + size - 1);
+    if (error || !Array.isArray(data) || data.length === 0) break;
+    all.push(...data);
+    if (data.length < size) break;
+    from += size;
+  }
+  return all;
 }
 
 async function queryUrlhausHost(
@@ -166,6 +305,7 @@ async function queryUrlhausHost(
       query_status?: string;
       urls_count?: number;
       blacklists?: Record<string, string>;
+      urls?: Array<{ url_status?: string }>;
     } | null;
 
     if (!data || !data.query_status) {
@@ -180,24 +320,44 @@ async function queryUrlhausHost(
       };
     }
 
+    const onlineUrls = Array.isArray(data.urls)
+      ? data.urls.filter((u) => String(u.url_status || "").toLowerCase() === "online")
+      : [];
+
     const blHits = Object.entries(data.blacklists || {}).filter(
       ([, v]) => typeof v === "string" && v !== "not listed",
     );
-    if (
-      data.query_status === "ok" &&
-      ((data.urls_count ?? 0) > 0 || blHits.length > 0)
-    ) {
+
+    if (data.query_status === "ok" && onlineUrls.length > 0) {
       return {
         malicious: true,
+        autoSuspend: true,
+        urlStatus: "online",
         checked: true,
         status: "malicious",
         provider: "urlhaus",
-        reason: `Confirmed malicious host on Abuse.ch URLhaus (${data.urls_count ?? 0} URLs, blacklists: ${blHits.map(([k]) => k).join(", ") || "listed"})`,
+        reason: `Confirmed currently online URLhaus threat (${onlineUrls.length} online URL(s)${blHits.length > 0 ? `, blacklists: ${blHits.map(([k]) => k).join(", ")}` : ""})`,
+      };
+    }
+
+    // Blacklist match without any live online URLhaus URL -> manual review only, never auto-suspend
+    if (data.query_status === "ok" && blHits.length > 0) {
+      return {
+        malicious: false,
+        autoSuspend: false,
+        urlStatus: "offline",
+        checked: true,
+        status: "review",
+        requiresManualReview: true,
+        provider: "urlhaus-blacklist",
+        reason: `URLhaus reported blacklist hit(s) (${blHits.map(([k]) => k).join(", ")}) with no currently online URLs; queued for manual review.`,
       };
     }
 
     return {
       malicious: false,
+      autoSuspend: false,
+      urlStatus: Array.isArray(data.urls) && data.urls.length > 0 ? "offline" : "unknown",
       checked: true,
       status: "clean",
       provider: "urlhaus",
@@ -216,7 +376,7 @@ async function queryUrlhausHost(
 }
 
 /**
- * Commercial-licensed Google Cloud Web Risk API lookup (replaces non-commercial Safe Browsing).
+ * Commercial Google Cloud Web Risk API lookup (routed to manual review rather than auto-suspend).
  */
 async function queryGoogleWebRisk(
   host: string,
@@ -268,11 +428,13 @@ async function queryGoogleWebRisk(
       }
       if (json.threat?.threatTypes && json.threat.threatTypes.length > 0) {
         return {
-          malicious: true,
+          malicious: false,
+          autoSuspend: false,
           checked: true,
-          status: "malicious",
+          status: "review",
+          requiresManualReview: true,
           provider: "google-webrisk",
-          reason: `Matched Google Web Risk threat: ${json.threat.threatTypes.join(", ")}`,
+          reason: `Google Web Risk flagged "${host}" (${json.threat.threatTypes.join(", ")}); queued for manual review.`,
         };
       }
     } catch (err) {
@@ -296,18 +458,54 @@ async function queryGoogleWebRisk(
   };
 }
 
-function applySharedHostPolicy(host: string, hit: ReputationMatch): ReputationMatch {
-  if (!hit.malicious) return hit;
-  if (!isSharedHostingDomain(host)) return hit;
+function applySharedAndOnlinePolicy(
+  host: string,
+  hit: ReputationMatch,
+  extraSharedIps: string[] = [],
+): ReputationMatch {
+  if (!hit.malicious && !hit.requiresManualReview) return hit;
+
+  if (isSharedHostingTarget(host, extraSharedIps)) {
+    return {
+      malicious: false,
+      autoSuspend: false,
+      checked: true,
+      status: "review",
+      provider: hit.provider,
+      isSharedHost: true,
+      requiresManualReview: true,
+      reason: `Shared hosting/IP target "${host}" matched ${hit.provider} (${hit.reason || "host match"}); queued for manual review instead of auto-suspending.`,
+    };
+  }
+
+  if (hit.urlStatus === "offline") {
+    return {
+      malicious: false,
+      autoSuspend: false,
+      urlStatus: "offline",
+      checked: true,
+      status: "clean",
+      provider: hit.provider,
+    };
+  }
+
+  // Require live online URLhaus signal (or explicit autoSuspend for local policy) for automated takedown
+  const isLiveOnlineUrlhaus =
+    hit.provider.startsWith("urlhaus") &&
+    (hit.urlStatus === "online" || hit.autoSuspend === true);
+
+  if (hit.provider === "local-policy" || isLiveOnlineUrlhaus || hit.autoSuspend === true) {
+    return { ...hit, malicious: true, autoSuspend: true, status: "malicious" };
+  }
 
   return {
     malicious: false,
+    autoSuspend: false,
     checked: true,
     status: "review",
-    provider: hit.provider,
-    isSharedHost: true,
     requiresManualReview: true,
-    reason: `Shared hosting target "${host}" matched ${hit.provider} (${hit.reason || "host match"}); queued for manual review instead of auto-suspending.`,
+    provider: hit.provider,
+    reason: hit.reason || `Reputation signal from ${hit.provider} queued for manual review.`,
   };
 }
 
@@ -325,6 +523,7 @@ export async function checkTargetReputation(
 
   let blockedDomains: string[] = [];
   let blockedIps: string[] = [];
+  let sharedTargetIps: string[] = [];
   try {
     const settings = await (deps.getSettings ?? getSettings)();
     blockedDomains = String(settings.blockedTargetDomains || "")
@@ -332,6 +531,10 @@ export async function checkTargetReputation(
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
     blockedIps = String(settings.blockedTargetIps || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    sharedTargetIps = String(settings.sharedTargetIps || "")
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
@@ -346,6 +549,7 @@ export async function checkTargetReputation(
   if (!safety.allowed) {
     return {
       malicious: true,
+      autoSuspend: true,
       checked: true,
       status: "malicious",
       provider: "local-policy",
@@ -358,6 +562,8 @@ export async function checkTargetReputation(
       const rawCustom = await deps.checkHostReputation(host, type);
       const custom: ReputationMatch = {
         malicious: Boolean(rawCustom.malicious),
+        autoSuspend: rawCustom.autoSuspend,
+        urlStatus: rawCustom.urlStatus,
         checked: rawCustom.checked ?? true,
         status:
           rawCustom.status ??
@@ -365,9 +571,9 @@ export async function checkTargetReputation(
         provider: rawCustom.provider || "custom",
         reason: rawCustom.reason,
         warning: rawCustom.warning,
+        requiresManualReview: rawCustom.requiresManualReview,
       };
-      if (custom.malicious) return applySharedHostPolicy(host, custom);
-      return custom;
+      return applySharedAndOnlinePolicy(host, custom, sharedTargetIps);
     } catch (err) {
       const warning = `Custom reputation lookup failed for "${host}": ${err instanceof Error ? err.message : String(err)}`;
       warnLog(`[url-reputation] ${warning}`);
@@ -383,12 +589,15 @@ export async function checkTargetReputation(
 
   if (type === "A" || type === "AAAA" || type === "CNAME" || type === "MX" || type === "NS") {
     const urlhaus = await queryUrlhausHost(host, warnLog);
-    if (urlhaus.malicious) return applySharedHostPolicy(host, urlhaus);
+    if (urlhaus.malicious || urlhaus.requiresManualReview) {
+      return applySharedAndOnlinePolicy(host, urlhaus, sharedTargetIps);
+    }
 
     const webRisk = await queryGoogleWebRisk(host, warnLog);
-    if (webRisk?.malicious) return applySharedHostPolicy(host, webRisk);
+    if (webRisk && (webRisk.malicious || webRisk.requiresManualReview)) {
+      return applySharedAndOnlinePolicy(host, webRisk, sharedTargetIps);
+    }
 
-    // Never mark a target checked & safe unless at least one configured external feed verified it cleanly
     if (urlhaus.checked || webRisk?.checked) {
       if (!urlhaus.checked && webRisk?.status === "error") {
         return webRisk;
@@ -416,19 +625,133 @@ export async function checkTargetReputation(
 }
 
 /**
- * Reverses a suspension by re-creating Cloudflare DNS records from stored DB metadata
- * and restoring subdomains + child dns_records back to ACTIVE.
+ * Suspends a subdomain and deletes EVERY Cloudflare DNS record belonging to it
+ * (primary, DB child records, and any untracked live zone records under its FQDN).
+ * Preserves any cloudflare_id whose deletion fails so later sweeps can retry cleanly.
+ */
+export async function takedownSubdomainRecords(params: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase?: any;
+  subdomainId: string;
+  zoneId?: string;
+  deleteDnsRecord?: typeof cfDeleteDnsRecord;
+  listDnsRecords?: typeof cfListDnsRecords;
+  warnLog?: (msg: string) => void;
+}): Promise<{
+  ok: boolean;
+  removedRecords: number;
+  failedDeletions: number;
+}> {
+  const sb = params.supabase ?? defaultSupabase;
+  const delDns = params.deleteDnsRecord ?? cfDeleteDnsRecord;
+  const listDns = params.listDnsRecords ?? cfListDnsRecords;
+  const warnLog = params.warnLog ?? ((m: string) => console.warn(m));
+
+  const { data: sub } = await sb
+    .from("subdomains")
+    .select("id, name, domain, full_domain, cloudflare_id, status, dns_records(id, cloudflare_id, name)")
+    .eq("id", params.subdomainId)
+    .maybeSingle();
+
+  if (!sub) {
+    return { ok: false, removedRecords: 0, failedDeletions: 0 };
+  }
+
+  let zoneId = params.zoneId;
+  if (!zoneId) {
+    const { data: rootDomain } = await sb
+      .from("root_domains")
+      .select("zone_id")
+      .eq("domain", sub.domain)
+      .maybeSingle();
+    zoneId = rootDomain?.zone_id || undefined;
+  }
+
+  const subFull = String(sub.full_domain || `${sub.name}.${sub.domain}`).toLowerCase();
+  const cfIdsToDelete = new Set<string>();
+
+  if (sub.cloudflare_id) cfIdsToDelete.add(String(sub.cloudflare_id));
+  const dbChildren = Array.isArray(sub.dns_records) ? sub.dns_records : [];
+  for (const rec of dbChildren) {
+    if (rec.cloudflare_id) cfIdsToDelete.add(String(rec.cloudflare_id));
+  }
+
+  // Also sweep live Cloudflare zone records matching apex or *.subFull (e.g. untracked _acme-challenge or extra records)
+  try {
+    let page = 1;
+    while (page <= 10) {
+      const cfList = await listDns({ page, per_page: 100 }, zoneId);
+      const batch = Array.isArray(cfList?.result) ? cfList.result : [];
+      for (const r of batch) {
+        const rName = String(r.name || "").toLowerCase().replace(/\.+$/, "");
+        if (rName === subFull || rName.endsWith(`.${subFull}`)) {
+          if (r.id) cfIdsToDelete.add(String(r.id));
+        }
+      }
+      if (batch.length < 100) break;
+      page += 1;
+    }
+  } catch (err) {
+    warnLog(
+      `[url-reputation] Could not list live Cloudflare records for ${subFull}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  // Immediately mark subdomain + DB records SUSPENDED so all user writes are blocked
+  await sb.from("dns_records").update({ status: "SUSPENDED" }).eq("subdomain_id", sub.id);
+  await sb.from("subdomains").update({ status: "SUSPENDED" }).eq("id", sub.id);
+
+  let removedRecords = 0;
+  let failedDeletions = 0;
+  const succeededCfIds = new Set<string>();
+
+  for (const cfId of cfIdsToDelete) {
+    try {
+      await delDns(cfId, zoneId);
+      succeededCfIds.add(cfId);
+      removedRecords += 1;
+    } catch (err) {
+      if (isCloudflareNotFoundError(err)) {
+        succeededCfIds.add(cfId);
+      } else {
+        failedDeletions += 1;
+        warnLog(
+          `[url-reputation] Failed to delete Cloudflare record ${cfId} for ${subFull} (will retry): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
+
+  // Clear cloudflare_id ONLY after deletion succeeded
+  if (sub.cloudflare_id && succeededCfIds.has(String(sub.cloudflare_id))) {
+    await sb.from("subdomains").update({ cloudflare_id: "" }).eq("id", sub.id);
+  }
+
+  for (const rec of dbChildren) {
+    if (rec.cloudflare_id && succeededCfIds.has(String(rec.cloudflare_id))) {
+      await sb.from("dns_records").update({ cloudflare_id: "" }).eq("id", rec.id);
+    }
+  }
+
+  return { ok: true, removedRecords, failedDeletions };
+}
+
+/**
+ * Reverses a suspension by re-creating Cloudflare DNS records from stored DB metadata,
+ * restoring subdomains + child dns_records back to ACTIVE, and adding target-specific exemptions.
  */
 export async function restoreSubdomainFromSuspension(
   subdomainId: string,
   deps: Pick<
     ReputationDeps,
-    "supabase" | "createDnsRecord" | "logActivity" | "now"
-  > & { actorUserId?: string; reason?: string } = {},
+    "supabase" | "createDnsRecord" | "logActivity" | "now" | "getSettings" | "updateSetting"
+  > & { actorUserId?: string; reason?: string; skipExemption?: boolean } = {},
 ): Promise<{ ok: boolean; restoredRecords: number; error?: string }> {
   const sb = deps.supabase ?? defaultSupabase;
   const createDns = deps.createDnsRecord ?? cfCreateDnsRecord;
   const logFn = deps.logActivity ?? logActivity;
+  const getSettingsFn = deps.getSettings ?? getSettings;
+  const updateSettingFn = deps.updateSetting ?? updateSetting;
 
   const { data: sub } = await sb
     .from("subdomains")
@@ -517,7 +840,6 @@ export async function restoreSubdomainFromSuspension(
       }
     }
 
-    // Re-provision any other suspended child DNS records
     for (const rec of childRecords) {
       if (rec.status !== "SUSPENDED") continue;
       if (sub.dns_mode === "DELEGATED" && String(rec.type).toUpperCase() === "NS") continue;
@@ -563,17 +885,53 @@ export async function restoreSubdomainFromSuspension(
       .update({ status: "ACTIVE", cloudflare_id: newPrimaryCfId })
       .eq("id", sub.id);
 
+    const nowIso = (deps.now?.() ?? new Date()).toISOString();
     await sb
       .from("abuse_flags")
       .update({
         review_status: "approved",
         reviewer_id: deps.actorUserId ?? null,
         review_note: deps.reason || "Admin restored suspended subdomain",
-        reviewed_at: (deps.now?.() ?? new Date()).toISOString(),
+        reviewed_at: nowIso,
       })
       .eq("subdomain_name", sub.name)
       .eq("target_domain", sub.domain)
       .in("review_status", ["pending", "rejected"]);
+
+    // Add target-specific exemptions so scanner respects this admin restore without exempting future target swaps
+    if (!deps.skipExemption) {
+      try {
+        const settings = await getSettingsFn().catch(() => ({} as Record<string, string>));
+        const existing = parseExemptions(settings.reputation_exemptions);
+        const subFull = String(sub.full_domain || `${sub.name}.${sub.domain}`).toLowerCase();
+        const targetsToExempt = new Set<string>();
+        if (sub.target) {
+          targetsToExempt.add(normalizeTargetHost(String(sub.type || "A"), String(sub.target)));
+        }
+        for (const rec of childRecords) {
+          if (rec.content) {
+            targetsToExempt.add(normalizeTargetHost(String(rec.type || "A"), String(rec.content)));
+          }
+        }
+        for (const tgt of targetsToExempt) {
+          if (!tgt) continue;
+          const idx = existing.findIndex(
+            (e) => e.subdomainId === sub.id && e.target.toLowerCase() === tgt,
+          );
+          const entry: ReputationExemption = {
+            subdomainId: sub.id,
+            fqdn: subFull,
+            target: tgt,
+            approvedAt: nowIso,
+            approvedBy: deps.actorUserId ?? null,
+            reason: deps.reason || "Admin restored suspended subdomain",
+          };
+          if (idx >= 0) existing[idx] = entry;
+          else existing.push(entry);
+        }
+        await updateSettingFn("reputation_exemptions", JSON.stringify(existing.slice(-500)));
+      } catch {}
+    }
 
     await logFn({
       userId: deps.actorUserId ?? sub.user_id,
@@ -595,6 +953,7 @@ export async function restoreSubdomainFromSuspension(
 
 export interface ReputationScanSummary {
   scanned: number;
+  exempted: number;
   verifiedClean: number;
   unchecked: number;
   failed: number;
@@ -602,9 +961,13 @@ export interface ReputationScanSummary {
   flaggedForReview: number;
   suspendedSubdomains: number;
   removedRecords: number;
+  retriedDeletions: number;
   alertedAdmins: number;
   batchesProcessed: number;
   timedOut: boolean;
+  durationMs: number;
+  fullPassCompleted: boolean;
+  fullPassDurationMs: number | null;
 }
 
 export async function runTargetReputationRescan(
@@ -612,78 +975,167 @@ export async function runTargetReputationRescan(
 ): Promise<ReputationScanSummary> {
   const sb = deps.supabase ?? defaultSupabase;
   const delDns = deps.deleteDnsRecord ?? cfDeleteDnsRecord;
+  const listDns = deps.listDnsRecords ?? cfListDnsRecords;
   const logFn = deps.logActivity ?? logActivity;
   const warnLog = deps.warnLog ?? ((msg: string) => console.warn(msg));
   const getSettingsFn = deps.getSettings ?? getSettings;
   const updateSettingFn = deps.updateSetting ?? updateSetting;
 
+  const queryPageSize = Math.max(1, deps.queryPageSize ?? 200);
   const batchSize = Math.max(1, deps.batchSize ?? 25);
   const concurrency = Math.max(1, deps.concurrency ?? 5);
   const maxItems = Math.max(1, deps.maxItems ?? 150);
   const timeBudgetMs = Math.max(100, deps.timeBudgetMs ?? 20_000);
   const startedAt = Date.now();
 
-  const [{ data: activeRecords }, { data: activeSubs }, { data: rootDomains }, settings] =
+  const [activeRecords, activeSubs, suspendedSubsCleanup, suspendedRecsCleanup, rootDomains, settings] =
     await Promise.all([
-      sb
-        .from("dns_records")
-        .select(
-          "id, subdomain_id, type, name, content, status, cloudflare_id, subdomains!inner(id, user_id, name, domain, full_domain, status)",
-        )
-        .eq("status", "ACTIVE")
-        .order("id", { ascending: true }),
-      sb
-        .from("subdomains")
-        .select("id, user_id, name, domain, full_domain, type, target, cloudflare_id, status")
-        .eq("status", "ACTIVE")
-        .order("id", { ascending: true }),
-      sb.from("root_domains").select("domain, zone_id"),
-      getSettingsFn().catch(() => ({} as Record<string, string>)),
-    ]);
-
-  const zoneByDomain = new Map<string, string | undefined>(
-    (Array.isArray(rootDomains) ? rootDomains : []).map(
-      (r: { domain: string; zone_id?: string | null }) => [
-        String(r.domain).toLowerCase(),
-        r.zone_id || undefined,
-      ],
-    ),
-  );
-
-  type ScanTask =
-    | {
-        kind: "dns_record";
-        rec: {
-          id: string;
-          type: string;
-          content: string;
-          cloudflare_id?: string | null;
-          subdomains: {
-            id: string;
-            user_id: string;
-            name: string;
-            domain: string;
-            full_domain: string;
-          };
-        };
-      }
-    | {
-        kind: "subdomain";
-        sub: {
+      fetchAllPaginated<{
+        id: string;
+        subdomain_id: string;
+        type: string;
+        name: string;
+        content: string;
+        status: string;
+        cloudflare_id: string | null;
+        subdomains: {
           id: string;
           user_id: string;
           name: string;
           domain: string;
           full_domain: string;
-          type?: string | null;
-          target?: string | null;
-          cloudflare_id?: string | null;
+          status: string;
         };
+      }>(
+        (from, to) =>
+          sb
+            .from("dns_records")
+            .select(
+              "id, subdomain_id, type, name, content, status, cloudflare_id, subdomains!inner(id, user_id, name, domain, full_domain, status)",
+            )
+            .eq("status", "ACTIVE")
+            .order("id", { ascending: true })
+            .range(from, to),
+        queryPageSize,
+      ),
+      fetchAllPaginated<{
+        id: string;
+        user_id: string;
+        name: string;
+        domain: string;
+        full_domain: string;
+        type: string | null;
+        target: string | null;
+        cloudflare_id: string | null;
+        status: string;
+      }>(
+        (from, to) =>
+          sb
+            .from("subdomains")
+            .select("id, user_id, name, domain, full_domain, type, target, cloudflare_id, status")
+            .eq("status", "ACTIVE")
+            .order("id", { ascending: true })
+            .range(from, to),
+        queryPageSize,
+      ),
+      fetchAllPaginated<{
+        id: string;
+        domain: string;
+        full_domain: string;
+        cloudflare_id: string | null;
+      }>(
+        (from, to) =>
+          sb
+            .from("subdomains")
+            .select("id, domain, full_domain, cloudflare_id")
+            .eq("status", "SUSPENDED")
+            .order("id", { ascending: true })
+            .range(from, to),
+        queryPageSize,
+      ),
+      fetchAllPaginated<{
+        id: string;
+        cloudflare_id: string | null;
+        subdomains?: { domain?: string; full_domain?: string };
+      }>(
+        (from, to) =>
+          sb
+            .from("dns_records")
+            .select("id, cloudflare_id, subdomains!inner(domain, full_domain)")
+            .eq("status", "SUSPENDED")
+            .order("id", { ascending: true })
+            .range(from, to),
+        queryPageSize,
+      ),
+      fetchAllPaginated<{ domain: string; zone_id?: string | null }>(
+        (from, to) =>
+          sb
+            .from("root_domains")
+            .select("domain, zone_id")
+            .order("domain", { ascending: true })
+            .range(from, to),
+        queryPageSize,
+      ),
+      getSettingsFn().catch(() => ({} as Record<string, string>)),
+    ]);
+
+  const zoneByDomain = new Map<string, string | undefined>(
+    rootDomains.map((r) => [String(r.domain).toLowerCase(), r.zone_id || undefined]),
+  );
+  const exemptions = parseExemptions(settings.reputation_exemptions);
+
+  // Step A: Retry any previous failed Cloudflare record deletions on SUSPENDED subdomains/records
+  let retriedDeletions = 0;
+  for (const s of suspendedSubsCleanup) {
+    if (!s.cloudflare_id) continue;
+    const z = zoneByDomain.get(String(s.domain).toLowerCase());
+    try {
+      await delDns(s.cloudflare_id, z);
+      await sb.from("subdomains").update({ cloudflare_id: "" }).eq("id", s.id);
+      retriedDeletions += 1;
+    } catch (err) {
+      if (isCloudflareNotFoundError(err)) {
+        await sb.from("subdomains").update({ cloudflare_id: "" }).eq("id", s.id);
+      } else {
+        warnLog(
+          `[url-reputation] Retry delete failed for suspended subdomain ${s.full_domain} (${s.cloudflare_id}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
+  for (const r of suspendedRecsCleanup) {
+    if (!r.cloudflare_id) continue;
+    const z = r.subdomains?.domain
+      ? zoneByDomain.get(String(r.subdomains.domain).toLowerCase())
+      : undefined;
+    try {
+      await delDns(r.cloudflare_id, z);
+      await sb.from("dns_records").update({ cloudflare_id: "" }).eq("id", r.id);
+      retriedDeletions += 1;
+    } catch (err) {
+      if (isCloudflareNotFoundError(err)) {
+        await sb.from("dns_records").update({ cloudflare_id: "" }).eq("id", r.id);
+      } else {
+        warnLog(
+          `[url-reputation] Retry delete failed for suspended DNS record ${r.id} (${r.cloudflare_id}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
+
+  type ScanTask =
+    | {
+        kind: "dns_record";
+        rec: (typeof activeRecords)[number];
+      }
+    | {
+        kind: "subdomain";
+        sub: (typeof activeSubs)[number];
       };
 
   const allTasks: ScanTask[] = [];
   const seenTargets = new Set<string>();
-  for (const rec of Array.isArray(activeRecords) ? activeRecords : []) {
+  for (const rec of activeRecords) {
     if (!rec.content) continue;
     allTasks.push({ kind: "dns_record", rec });
     if (rec.subdomain_id) {
@@ -692,7 +1144,7 @@ export async function runTargetReputationRescan(
       );
     }
   }
-  for (const sub of Array.isArray(activeSubs) ? activeSubs : []) {
+  for (const sub of activeSubs) {
     if (!sub.target) continue;
     const subType = String(sub.type || "A").toUpperCase();
     const dedupKey = `${sub.id}:${subType}:${normalizeTargetHost(subType, String(sub.target))}`;
@@ -700,22 +1152,27 @@ export async function runTargetReputationRescan(
     allTasks.push({ kind: "subdomain", sub });
   }
 
-  // Deterministic cursor rotation when total tasks exceed maxItems so cron never times out
   const totalTasks = allTasks.length;
   const rawCursor = Number(settings.reputation_scan_cursor || "0");
   const startOffset =
-    totalTasks > maxItems && Number.isFinite(rawCursor) && rawCursor >= 0
-      ? rawCursor % totalTasks
+    totalTasks > maxItems && Number.isFinite(rawCursor) && rawCursor > 0 && rawCursor < totalTasks
+      ? rawCursor
       : 0;
-  const windowSize = Math.min(totalTasks, maxItems);
-  const selectedTasks: ScanTask[] = [];
-  for (let i = 0; i < windowSize; i++) {
-    selectedTasks.push(allTasks[(startOffset + i) % totalTasks]);
-  }
-  const nextCursor =
-    totalTasks > maxItems ? (startOffset + windowSize) % totalTasks : 0;
+  const windowSize = Math.min(totalTasks - startOffset, maxItems);
+  const selectedTasks: ScanTask[] = allTasks.slice(startOffset, startOffset + Math.max(0, windowSize));
 
-  // Deduplicate reputation queries ONLY for conclusive checks; never cache transient lookup errors
+  let fullPassStartMs = startedAt;
+  if (startOffset === 0) {
+    try {
+      await updateSettingFn("reputation_full_pass_started_at", String(startedAt));
+    } catch {}
+  } else {
+    const persisted = Number(settings.reputation_full_pass_started_at || "");
+    if (Number.isFinite(persisted) && persisted > 0) {
+      fullPassStartMs = persisted;
+    }
+  }
+
   const reputationCache = new Map<string, ReputationMatch>();
   let warnedMissingKey = false;
   async function evaluateCached(type: string, target: string): Promise<ReputationMatch> {
@@ -740,6 +1197,7 @@ export async function runTargetReputationRescan(
   }
 
   let scanned = 0;
+  let exempted = 0;
   let verifiedClean = 0;
   let unchecked = 0;
   let failed = 0;
@@ -757,117 +1215,21 @@ export async function runTargetReputationRescan(
   const ownerNotices = new Map<string, { userId: string; fqdn: string; reason: string }>();
 
   async function processSingleTask(task: ScanTask): Promise<void> {
-    if (task.kind === "dns_record") {
-      const { rec } = task;
-      const sub = rec.subdomains;
-      if (!sub || suspendedSubIds.has(sub.id)) return;
+    const isRec = task.kind === "dns_record";
+    const sub = isRec ? task.rec.subdomains : task.sub;
+    const type = String(isRec ? task.rec.type : task.sub.type || "A");
+    const content = String(isRec ? task.rec.content : task.sub.target || "");
+    if (!sub || !content || suspendedSubIds.has(sub.id)) return;
 
-      scanned += 1;
-      const match = await evaluateCached(String(rec.type), String(rec.content));
-      if (suspendedSubIds.has(sub.id)) return;
+    scanned += 1;
 
-      if (match.status === "error") {
-        failed += 1;
-        return;
-      }
-      if (!match.checked && !match.malicious) {
-        unchecked += 1;
-        return;
-      }
-      if (match.requiresManualReview && !match.malicious) {
-        matches += 1;
-        if (!reviewedSubIds.has(sub.id)) {
-          reviewedSubIds.add(sub.id);
-          flaggedForReview += 1;
-          await sb.from("abuse_flags").insert({
-            subdomain_name: sub.name,
-            target_domain: sub.domain,
-            user_id: sub.user_id,
-            score: 50,
-            signals: [{ name: match.provider, points: 50, detail: match.reason || "Shared host match" }],
-            verdict: "review_async",
-            review_status: "pending",
-          });
-          await logFn({
-            userId: sub.user_id,
-            subdomainId: sub.id,
-            type: "SECURITY_EVENT",
-            description: `Shared hosting match queued for review on ${sub.full_domain}: ${match.reason}`,
-            metadata: { fqdn: sub.full_domain, provider: match.provider, target: rec.content, sharedHost: true },
-          });
-          reviewSummaries.push(`${sub.full_domain} -> ${rec.content} [${match.provider}, shared host]`);
-        }
-        return;
-      }
-      if (!match.malicious) {
-        verifiedClean += 1;
-        return;
-      }
-
-      matches += 1;
-      const shouldSuspendSub = !suspendedSubIds.has(sub.id);
-      if (shouldSuspendSub) {
-        suspendedSubIds.add(sub.id);
-        suspendedSubdomains += 1;
-      }
-
-      const zoneId = zoneByDomain.get(String(sub.domain).toLowerCase());
-      if (rec.cloudflare_id) {
-        try {
-          await delDns(rec.cloudflare_id, zoneId);
-          removedRecords += 1;
-        } catch (err) {
-          warnLog(`[url-reputation] Failed to remove CF record ${rec.cloudflare_id}: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-      await sb
-        .from("dns_records")
-        .update({ status: "SUSPENDED", cloudflare_id: "" })
-        .eq("id", rec.id);
-
-      if (shouldSuspendSub) {
-        await sb
-          .from("subdomains")
-          .update({
-            status: "SUSPENDED",
-            ...(rec.cloudflare_id ? { cloudflare_id: "" } : {}),
-          })
-          .eq("id", sub.id);
-
-        await sb.from("abuse_flags").insert({
-          subdomain_name: sub.name,
-          target_domain: sub.domain,
-          user_id: sub.user_id,
-          score: 100,
-          signals: [{ name: match.provider, points: 100, detail: match.reason || "Malicious target" }],
-          verdict: "block",
-          review_status: "rejected",
-          review_note: `Automated daily URL reputation rescan (${match.provider}): ${match.reason || "confirmed match"}`,
-          reviewed_at: (deps.now?.() ?? new Date()).toISOString(),
-        });
-
-        await logFn({
-          userId: sub.user_id,
-          subdomainId: sub.id,
-          type: "SECURITY_EVENT",
-          description: `Automated reputation takedown on ${sub.full_domain}: ${match.reason}`,
-          metadata: { fqdn: sub.full_domain, provider: match.provider, target: rec.content },
-        });
-
-        incidentSummaries.push(`${sub.full_domain} (${rec.type} -> ${rec.content}) [${match.provider}]`);
-        ownerNotices.set(sub.id, {
-          userId: sub.user_id,
-          fqdn: sub.full_domain,
-          reason: match.reason || "URL reputation match",
-        });
-      }
+    if (isTargetExempted(exemptions, sub.id, sub.full_domain, type, content)) {
+      exempted += 1;
+      verifiedClean += 1;
       return;
     }
 
-    const { sub } = task;
-    if (!sub.target || suspendedSubIds.has(sub.id)) return;
-    scanned += 1;
-    const match = await evaluateCached(String(sub.type || "A"), String(sub.target));
+    const match = await evaluateCached(type, content);
     if (suspendedSubIds.has(sub.id)) return;
 
     if (match.status === "error") {
@@ -888,11 +1250,23 @@ export async function runTargetReputationRescan(
           target_domain: sub.domain,
           user_id: sub.user_id,
           score: 50,
-          signals: [{ name: match.provider, points: 50, detail: match.reason || "Shared host match" }],
+          signals: [{ name: match.provider, points: 50, detail: match.reason || "Shared host / review hit" }],
           verdict: "review_async",
           review_status: "pending",
         });
-        reviewSummaries.push(`${sub.full_domain} -> ${sub.target} [${match.provider}, shared host]`);
+        await logFn({
+          userId: sub.user_id,
+          subdomainId: sub.id,
+          type: "SECURITY_EVENT",
+          description: `Manual review queued for ${sub.full_domain}: ${match.reason}`,
+          metadata: {
+            fqdn: sub.full_domain,
+            provider: match.provider,
+            target: content,
+            sharedHost: Boolean(match.isSharedHost),
+          },
+        });
+        reviewSummaries.push(`${sub.full_domain} -> ${content} [${match.provider}]`);
       }
       return;
     }
@@ -902,35 +1276,32 @@ export async function runTargetReputationRescan(
     }
 
     matches += 1;
-    const zoneId = zoneByDomain.get(String(sub.domain).toLowerCase());
-    if (sub.cloudflare_id) {
-      try {
-        await delDns(sub.cloudflare_id, zoneId);
-        removedRecords += 1;
-      } catch (err) {
-        warnLog(`[url-reputation] Failed to remove primary CF record ${sub.cloudflare_id}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-    await sb
-      .from("dns_records")
-      .update({ status: "SUSPENDED", cloudflare_id: "" })
-      .eq("subdomain_id", sub.id);
-    await sb
-      .from("subdomains")
-      .update({ status: "SUSPENDED", cloudflare_id: "" })
-      .eq("id", sub.id);
+    const shouldSuspendSub = !suspendedSubIds.has(sub.id);
+    if (!shouldSuspendSub) return;
+
     suspendedSubIds.add(sub.id);
     suspendedSubdomains += 1;
+
+    const zoneId = zoneByDomain.get(String(sub.domain).toLowerCase());
+    const td = await takedownSubdomainRecords({
+      supabase: sb,
+      subdomainId: sub.id,
+      zoneId,
+      deleteDnsRecord: delDns,
+      listDnsRecords: listDns,
+      warnLog,
+    });
+    removedRecords += td.removedRecords;
 
     await sb.from("abuse_flags").insert({
       subdomain_name: sub.name,
       target_domain: sub.domain,
       user_id: sub.user_id,
       score: 100,
-      signals: [{ name: match.provider, points: 100, detail: match.reason || "Malicious target" }],
+      signals: [{ name: match.provider, points: 100, detail: match.reason || "Online URLhaus match" }],
       verdict: "block",
       review_status: "rejected",
-      review_note: `Automated daily URL reputation rescan (${match.provider}): ${match.reason || "confirmed match"}`,
+      review_note: `Automated daily URL reputation rescan (${match.provider}): ${match.reason || "confirmed online match"}`,
       reviewed_at: (deps.now?.() ?? new Date()).toISOString(),
     });
 
@@ -939,21 +1310,30 @@ export async function runTargetReputationRescan(
       subdomainId: sub.id,
       type: "SECURITY_EVENT",
       description: `Automated reputation takedown on ${sub.full_domain}: ${match.reason}`,
-      metadata: { fqdn: sub.full_domain, provider: match.provider, target: sub.target },
+      metadata: {
+        fqdn: sub.full_domain,
+        provider: match.provider,
+        target: content,
+        removedRecords: td.removedRecords,
+        failedDeletions: td.failedDeletions,
+      },
     });
 
-    incidentSummaries.push(`${sub.full_domain} (${sub.type} -> ${sub.target}) [${match.provider}]`);
+    incidentSummaries.push(`${sub.full_domain} (${type} -> ${content}) [${match.provider}]`);
     ownerNotices.set(sub.id, {
       userId: sub.user_id,
       fqdn: sub.full_domain,
-      reason: match.reason || "URL reputation match",
+      reason: match.reason || "Confirmed online URLhaus threat",
     });
   }
 
+  let tasksProcessedInRun = 0;
   for (let i = 0; i < selectedTasks.length; i += batchSize) {
     if (Date.now() - startedAt >= timeBudgetMs) {
       timedOut = true;
-      warnLog(`[url-reputation] Stopped rescan after ${batchesProcessed} batch(es) to stay within ${timeBudgetMs}ms time budget.`);
+      warnLog(
+        `[url-reputation] Stopped rescan after ${batchesProcessed} batch(es) to stay within ${timeBudgetMs}ms time budget.`,
+      );
       break;
     }
 
@@ -963,30 +1343,46 @@ export async function runTargetReputationRescan(
     for (let j = 0; j < batch.length; j += concurrency) {
       const slice = batch.slice(j, j + concurrency);
       const settled = await Promise.allSettled(slice.map((t) => processSingleTask(t)));
+      tasksProcessedInRun += slice.length;
       for (const s of settled) {
         if (s.status === "rejected") {
           failed += 1;
-          warnLog(`[url-reputation] Task failed inside batch: ${s.reason instanceof Error ? s.reason.message : String(s.reason)}`);
+          warnLog(
+            `[url-reputation] Task failed inside batch: ${s.reason instanceof Error ? s.reason.message : String(s.reason)}`,
+          );
         }
       }
     }
   }
 
-  if (totalTasks > maxItems) {
-    try {
-      await updateSettingFn("reputation_scan_cursor", String(nextCursor));
-    } catch {}
-  }
+  const endOffset = startOffset + tasksProcessedInRun;
+  const fullPassCompleted = !timedOut && (totalTasks === 0 || endOffset >= totalTasks);
+  const nowEnd = Date.now();
+  const durationMs = Math.max(1, nowEnd - startedAt);
+  const fullPassDurationMs = fullPassCompleted ? Math.max(1, nowEnd - fullPassStartMs) : null;
+
+  const nextCursor = fullPassCompleted ? 0 : endOffset % Math.max(1, totalTasks);
+  try {
+    await updateSettingFn("reputation_scan_cursor", String(nextCursor));
+    if (fullPassCompleted) {
+      await updateSettingFn("reputation_last_full_pass_ms", String(fullPassDurationMs));
+    }
+  } catch {}
 
   let alertedAdmins = 0;
   if (incidentSummaries.length > 0 || reviewSummaries.length > 0) {
-    const { data: admins } = await sb
-      .from("users")
-      .select("email, role")
-      .in("role", ["ADMIN", "SUPER_ADMIN"]);
+    const admins = await fetchAllPaginated<{ email?: string | null }>(
+      (from, to) =>
+        sb
+          .from("users")
+          .select("email, role")
+          .in("role", ["ADMIN", "SUPER_ADMIN"])
+          .range(from, to),
+      queryPageSize,
+    );
     const adminEmails = new Set<string>(
-      (Array.isArray(admins) ? admins : [])
-        .map((a: { email?: string | null }) => (a.email || "").trim().toLowerCase())
+      admins
+        .map((a) => (a.email || "").trim().toLowerCase())
         .filter(Boolean),
     );
     if (process.env.ADMIN_EMAIL?.trim()) {
@@ -1015,7 +1411,7 @@ export async function runTargetReputationRescan(
     }
     if (reviewSummaries.length > 0) {
       parts.push(
-        `Queued ${reviewSummaries.length} shared-host target(s) for manual review (kept active pending review):\n${reviewSummaries.map((s) => `- ${s}`).join("\n")}`,
+        `Queued ${reviewSummaries.length} target(s) for manual review (kept active pending review):\n${reviewSummaries.map((s) => `- ${s}`).join("\n")}`,
       );
     }
 
@@ -1044,8 +1440,10 @@ export async function runTargetReputationRescan(
           if (deps.sendOwnerNotice) {
             await deps.sendOwnerNotice(owner.email, notice.fqdn, notice.reason);
           } else {
-            await sendNotificationEmail(owner.email, "account_banned", {
-              reason: `Subdomain ${notice.fqdn} suspended by automated URL reputation scan: ${notice.reason}`,
+            await sendNotificationEmail(owner.email, "subdomain_suspended", {
+              subdomainName: notice.fqdn,
+              fqdn: notice.fqdn,
+              reason: notice.reason,
             });
           }
         }
@@ -1055,6 +1453,7 @@ export async function runTargetReputationRescan(
 
   return {
     scanned,
+    exempted,
     verifiedClean,
     unchecked,
     failed,
@@ -1062,8 +1461,12 @@ export async function runTargetReputationRescan(
     flaggedForReview,
     suspendedSubdomains,
     removedRecords,
+    retriedDeletions,
     alertedAdmins,
     batchesProcessed,
     timedOut,
+    durationMs,
+    fullPassCompleted,
+    fullPassDurationMs,
   };
 }

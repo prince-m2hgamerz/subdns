@@ -67,13 +67,20 @@ export async function POST(req: NextRequest) {
 
   const { data: subdomain } = await supabase
     .from("subdomains")
-    .select("id, name, domain, cloudflare_id, user_id")
+    .select("id, name, domain, status, cloudflare_id, user_id")
     .eq("id", subdomainId)
     .eq("user_id", userId)
     .single();
 
   if (!subdomain) {
     return NextResponse.json({ error: "Subdomain not found" }, { status: 404 });
+  }
+
+  if (subdomain.status === "SUSPENDED") {
+    return NextResponse.json(
+      { error: "This subdomain is suspended. DNS modifications are disabled until restored by an administrator." },
+      { status: 403 },
+    );
   }
 
   // Strict hostname boundary validation (blocks sibling subdomain, prefix lookalike, and root-zone hijacks)
