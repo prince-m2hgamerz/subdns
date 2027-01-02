@@ -133,6 +133,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, updated: matched.length });
   }
 
+  if (action === "delete") {
+    for (const row of matched) {
+      const sub = row.subdomains as { domain: string };
+      const rawZone = zoneByDomain.get(String(sub.domain).toLowerCase());
+      const zoneId = typeof rawZone === "string" ? rawZone.trim() : "";
+      if (!zoneId) {
+        return NextResponse.json(
+          {
+            error: `Cloudflare zone_id is not configured for domain "${sub.domain}". DNS deletion refused.`,
+          },
+          { status: 422 },
+        );
+      }
+    }
+  }
+
   let deleted = 0;
   for (const row of matched) {
     const sub = row.subdomains as { id: string; domain: string; cloudflare_id?: string | null };

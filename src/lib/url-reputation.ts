@@ -679,14 +679,19 @@ export async function takedownSubdomainRecords(params: {
     return { ok: false, removedRecords: 0, failedDeletions: 0 };
   }
 
-  let zoneId = params.zoneId;
+  let zoneId = typeof params.zoneId === "string" && params.zoneId.trim()
+    ? params.zoneId.trim()
+    : undefined;
   if (!zoneId) {
     const { data: rootDomain } = await sb
       .from("root_domains")
       .select("zone_id")
       .eq("domain", sub.domain)
       .maybeSingle();
-    zoneId = rootDomain?.zone_id || undefined;
+    zoneId =
+      typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+        ? rootDomain.zone_id.trim()
+        : undefined;
   }
 
   const subFull = String(sub.full_domain || `${sub.name}.${sub.domain}`).toLowerCase();
@@ -696,6 +701,19 @@ export async function takedownSubdomainRecords(params: {
   const dbChildren = Array.isArray(sub.dns_records) ? sub.dns_records : [];
   for (const rec of dbChildren) {
     if (rec.cloudflare_id) cfIdsToDelete.add(String(rec.cloudflare_id));
+  }
+
+  if (!zoneId) {
+    warnLog(
+      `[url-reputation] Refusing Cloudflare DNS takedown for ${subFull}: root domain "${sub.domain}" has no zone_id`,
+    );
+    await sb.from("dns_records").update({ status: "SUSPENDED" }).eq("subdomain_id", sub.id);
+    await sb.from("subdomains").update({ status: "SUSPENDED" }).eq("id", sub.id);
+    return {
+      ok: false,
+      removedRecords: 0,
+      failedDeletions: cfIdsToDelete.size,
+    };
   }
 
   // Also sweep live Cloudflare zone records matching apex or *.subFull (e.g. untracked _acme-challenge or extra records)
@@ -812,7 +830,18 @@ export async function restoreSubdomainFromSuspension(
     .select("zone_id")
     .eq("domain", sub.domain)
     .maybeSingle();
-  const zoneId = rootDomain?.zone_id || undefined;
+  const zoneId =
+    typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+      ? rootDomain.zone_id.trim()
+      : null;
+
+  if (!zoneId) {
+    return {
+      ok: false,
+      restoredRecords: 0,
+      error: `Cloudflare zone_id is not configured for domain "${sub.domain}". DNS restore refused.`,
+    };
+  }
 
   let restoredRecords = 0;
   let newPrimaryCfId = sub.cloudflare_id || "";
@@ -1133,6 +1162,12 @@ export async function runTargetReputationRescan(
   for (const s of suspendedSubsCleanup) {
     if (!s.cloudflare_id) continue;
     const z = zoneByDomain.get(String(s.domain).toLowerCase());
+    if (!z) {
+      warnLog(
+        `[url-reputation] Skipping retry delete for ${s.full_domain}: root domain "${s.domain}" has no zone_id`,
+      );
+      continue;
+    }
     try {
       await delDns(s.cloudflare_id, z);
       await sb.from("subdomains").update({ cloudflare_id: "" }).eq("id", s.id);
@@ -1152,6 +1187,12 @@ export async function runTargetReputationRescan(
     const z = r.subdomains?.domain
       ? zoneByDomain.get(String(r.subdomains.domain).toLowerCase())
       : undefined;
+    if (!z) {
+      warnLog(
+        `[url-reputation] Skipping retry delete for suspended DNS record ${r.id}: missing zone_id`,
+      );
+      continue;
+    }
     try {
       await delDns(r.cloudflare_id, z);
       await sb.from("dns_records").update({ cloudflare_id: "" }).eq("id", r.id);
@@ -1172,8 +1213,16 @@ export async function runTargetReputationRescan(
   if (pendingLive.length > 0) {
     const remainingLive: PendingCfDeletion[] = [];
     for (const item of pendingLive) {
+      const z = typeof item.zoneId === "string" && item.zoneId.trim() ? item.zoneId.trim() : "";
+      if (!z) {
+        remainingLive.push(item);
+        warnLog(
+          `[url-reputation] Skipping retry live CF delete for ${item.fqdn} (${item.cfId}): missing zone_id`,
+        );
+        continue;
+      }
       try {
-        await delDns(item.cfId, item.zoneId || undefined);
+        await delDns(item.cfId, z);
         retriedDeletions += 1;
       } catch (err) {
         if (!isCloudflareNotFoundError(err)) {

@@ -46,7 +46,16 @@ export async function POST(req: NextRequest) {
         { status: 403 },
       );
     }
-    const zoneId = zoneByDomain.get(String(subdomain.domain).toLowerCase());
+    const rawZoneId = zoneByDomain.get(String(subdomain.domain).toLowerCase());
+    const zoneId = typeof rawZoneId === "string" ? rawZoneId.trim() : "";
+    if (!zoneId) {
+      return NextResponse.json(
+        {
+          error: `Cloudflare zone_id is not configured for domain "${subdomain.domain}". Subdomain deletion refused.`,
+        },
+        { status: 422 },
+      );
+    }
     const perm = await authorizeTokenScope(auth.context, {
       resource: "subdomains",
       operation: "DELETE",
@@ -61,7 +70,16 @@ export async function POST(req: NextRequest) {
 
   try {
     for (const subdomain of subdomains) {
-      const zoneId = zoneByDomain.get(String(subdomain.domain).toLowerCase());
+      const rawZoneId = zoneByDomain.get(String(subdomain.domain).toLowerCase());
+    const zoneId = typeof rawZoneId === "string" ? rawZoneId.trim() : "";
+    if (!zoneId) {
+      return NextResponse.json(
+        {
+          error: `Cloudflare zone_id is not configured for domain "${subdomain.domain}". Subdomain deletion refused.`,
+        },
+        { status: 422 },
+      );
+    }
       if (subdomain.cloudflare_id) {
         try {
           await deleteDnsRecord(subdomain.cloudflare_id, zoneId);

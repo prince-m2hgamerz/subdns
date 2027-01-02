@@ -139,7 +139,18 @@ export async function PATCH(req: NextRequest) {
         .select("zone_id")
         .eq("domain", flag.target_domain)
         .maybeSingle();
-      const zoneId = rootDomain?.zone_id || undefined;
+      const zoneId =
+        typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+          ? rootDomain.zone_id.trim()
+          : "";
+      if (!zoneId) {
+        return NextResponse.json(
+          {
+            error: `Cloudflare zone_id is not configured for domain "${flag.target_domain}". DNS takedown refused.`,
+          },
+          { status: 422 },
+        );
+      }
 
       for (const sub of subs) {
         const td = await takedownSubdomainRecords({

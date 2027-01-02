@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState, LoadingState } from "@/components/ui/state";
 import { Plus, Globe, Trash2, Search, Pencil } from "lucide-react";
-import { ALL_RECORD_TYPES } from "@/lib/dns-validation";
+import { PUBLIC_RECORD_TYPES } from "@/lib/dns-validation";
 import { DnsRecordFormModal } from "@/components/dns/dns-record-form-modal";
 import type { DnsRecord as UiDnsRecord } from "@/components/dns/types";
 
@@ -178,7 +178,7 @@ export default function AdminDnsPage() {
           className="h-10 w-full rounded-xl border border-border bg-card px-3 text-sm text-foreground sm:w-44"
         >
           <option value="">All types</option>
-          {ALL_RECORD_TYPES.map((t) => (
+          {PUBLIC_RECORD_TYPES.map((t) => (
             <option key={t} value={t}>
               {t}
             </option>

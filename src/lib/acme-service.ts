@@ -444,8 +444,15 @@ export async function cleanupChallengeRecords(
   for (let i = 0; i < records.length; i++) {
     const rec = records[i];
     if (!rec.txtRecordId || rec.cleanedUp) continue;
+    const effectiveZoneId = (rec.zoneId || cert.zone_id || "").trim();
+    if (!effectiveZoneId) {
+      console.error(
+        `ACME TXT cleanup refused for certificate ${cert.id} record ${rec.txtRecordId}: root domain has no zone_id`,
+      );
+      continue;
+    }
     try {
-      await delDns(rec.txtRecordId, rec.zoneId || cert.zone_id || undefined);
+      await delDns(rec.txtRecordId, effectiveZoneId);
       records[i] = { ...rec, cleanedUp: true };
       changed = true;
     } catch (err) {
@@ -481,6 +488,12 @@ async function prepareOrderAndTxtRecords(params: {
   challengeRecords: AcmeChallengeRecordState[];
 }> {
   const { domains, rootDomain, zoneId, client, deps } = params;
+  const cleanZoneId = typeof zoneId === "string" ? zoneId.trim() : "";
+  if (!cleanZoneId) {
+    throw new Error(
+      `Cloudflare zone_id is not configured for domain "${rootDomain}". ACME DNS-01 operations are disabled.`,
+    );
+  }
   const createDns = deps.createDnsRecord ?? cfCreateDnsRecord;
   const delDns = deps.deleteDnsRecord ?? cfDeleteDnsRecord;
 
@@ -516,7 +529,7 @@ async function prepareOrderAndTxtRecords(params: {
           ttl: 60,
           proxied: false,
         },
-        zoneId || undefined,
+        cleanZoneId,
       );
 
       const txtRecordId = cfRes?.result?.id || null;
@@ -682,7 +695,16 @@ export async function requestAcmeCertificate(
     .select("zone_id")
     .eq("domain", subdomain.domain)
     .maybeSingle();
-  const zoneId: string | null = rootDomain?.zone_id || null;
+  const zoneId = typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+    ? rootDomain.zone_id.trim()
+    : null;
+  if (!zoneId) {
+    return {
+      ok: false,
+      status: 422,
+      error: `Cloudflare zone_id is not configured for domain "${subdomain.domain}". ACME DNS-01 operations are disabled until configured.`,
+    };
+  }
 
   for (const targetDomain of uniqueDomains) {
     if (!isValidCanonicalFqdn(targetDomain, { allowWildcard: true })) {
@@ -1279,6 +1301,23 @@ export async function renewOrRetryCertificate(
   const gate = await planCheckFn(cert.user_id, "acme");
   if (!gate.ok) {
     return { ok: false, status: 403, error: gate.error || "Active Silver or Gold plan required." };
+  }
+
+  let effectiveZoneId = typeof cert.zone_id === "string" ? cert.zone_id.trim() : "";
+  if (!effectiveZoneId) {
+    const { data: rootDomain } = await sb
+      .from("root_domains")
+      .select("zone_id")
+      .eq("domain", cert.domain)
+      .maybeSingle();
+    effectiveZoneId = typeof rootDomain?.zone_id === "string" ? rootDomain.zone_id.trim() : "";
+  }
+  if (!effectiveZoneId) {
+    return {
+      ok: false,
+      status: 422,
+      error: `Cloudflare zone_id is not configured for domain "${cert.domain}". ACME DNS-01 operations are disabled until configured.`,
+    };
   }
 
   if (action === "retry" && cert.status === "PENDING_CHALLENGE" && cert.acme_order_url) {

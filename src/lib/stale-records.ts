@@ -317,6 +317,12 @@ export async function runStaleRecordsSweep(
     const noticeAgeMs = Number.isFinite(preNotifiedMs) ? now.getTime() - preNotifiedMs : -1;
 
     if (leaseStatus === "expired" && noticeAgeMs >= PRE_DELETE_NOTICE_MS) {
+      if (row.cloudflare_id && !zoneId) {
+        console.warn(
+          `[stale-records] Refusing auto-delete for ${fqdn}: root domain "${sub.domain}" has no zone_id`,
+        );
+        continue;
+      }
       if (row.cloudflare_id) {
         try {
           await delDns(row.cloudflare_id, zoneId);

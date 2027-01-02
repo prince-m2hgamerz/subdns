@@ -97,14 +97,22 @@ export async function PATCH(
     .maybeSingle();
 
   const zoneId =
-    rootDomain?.zone_id ||
-    (await cloudflare.findZoneIdByDomain?.(subdomain.domain)) ||
-    undefined;
+    typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+      ? rootDomain.zone_id.trim()
+      : "";
+  if (!zoneId) {
+    return NextResponse.json(
+      {
+        error: `Cloudflare zone_id is not configured for domain "${subdomain.domain}". Subdomain update refused until configured.`,
+      },
+      { status: 422 },
+    );
+  }
   const effectiveType = newDnsMode === "DELEGATED" ? "NS" : String(type ?? subdomain.type ?? "CNAME").toUpperCase();
   const updatePerm = await authorizeTokenScope(auth.context, {
     resource: "subdomains",
     operation: "UPDATE",
-    zoneId: zoneId ?? null,
+    zoneId,
     domain: subdomain.domain,
     hostname: `${subdomain.name}.${subdomain.domain}`,
     recordType: effectiveType,
@@ -367,13 +375,21 @@ export async function DELETE(
     .maybeSingle();
 
   const zoneId =
-    rootDomain?.zone_id ||
-    (await cloudflare.findZoneIdByDomain?.(subdomain.domain)) ||
-    undefined;
+    typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+      ? rootDomain.zone_id.trim()
+      : "";
+  if (!zoneId) {
+    return NextResponse.json(
+      {
+        error: `Cloudflare zone_id is not configured for domain "${subdomain.domain}". Subdomain deletion refused until configured.`,
+      },
+      { status: 422 },
+    );
+  }
   const delPerm = await authorizeTokenScope(auth.context, {
     resource: "subdomains",
     operation: "DELETE",
-    zoneId: zoneId ?? null,
+    zoneId,
     domain: subdomain.domain,
     hostname: `${subdomain.name}.${subdomain.domain}`,
   }, req);

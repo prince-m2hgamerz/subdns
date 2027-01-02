@@ -6,19 +6,7 @@ export type RecordType =
   | "MX"
   | "NS"
   | "SRV"
-  | "CAA"
-  | "CERT"
-  | "DNSKEY"
-  | "DS"
-  | "HTTPS"
-  | "LOC"
-  | "NAPTR"
-  | "OPENPGPKEY"
-  | "PTR"
-  | "SMIMEA"
-  | "SSHFP"
-  | "SVCB"
-  | "TLSA";
+  | "CAA";
 
 export type DnsMode = "STANDARD" | "DELEGATED";
 

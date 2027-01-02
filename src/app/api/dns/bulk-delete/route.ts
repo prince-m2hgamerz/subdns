@@ -50,7 +50,16 @@ export async function POST(req: NextRequest) {
       );
     }
     const domainName = subInfo?.domain || "";
-    const zoneId = domainName ? zoneByDomain.get(domainName.toLowerCase()) : undefined;
+    const rawZoneId = domainName ? zoneByDomain.get(domainName.toLowerCase()) : undefined;
+    const zoneId = typeof rawZoneId === "string" ? rawZoneId.trim() : "";
+    if (!zoneId) {
+      return NextResponse.json(
+        {
+          error: `Cloudflare zone_id is not configured for domain "${domainName || "unknown"}". DNS deletion refused.`,
+        },
+        { status: 422 },
+      );
+    }
     const hostRes = subInfo ? resolveOwnedSubdomainTarget(record.name, subInfo.name, subInfo.domain) : null;
     const fqdn = hostRes?.ok ? hostRes.fqdn : (subInfo ? `${subInfo.name}.${subInfo.domain}` : String(record.name));
 

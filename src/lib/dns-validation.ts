@@ -453,6 +453,20 @@ export const ALL_RECORD_TYPES = [
   ...PHASE_2_RECORD_TYPES,
 ] as const;
 
+/** Phase 2 record types remain hidden from user/SDK/CLI menus until each passes a real Cloudflare test. */
+export const PHASE_2_VERIFIED_TYPES = new Set<string>([]);
+
+export const PUBLIC_RECORD_TYPES = [
+  ...PHASE_1_RECORD_TYPES,
+  ...PHASE_2_RECORD_TYPES.filter((t) => PHASE_2_VERIFIED_TYPES.has(t)),
+] as const;
+
+export function normalizeZoneId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 export const STRUCTURED_DATA_RECORD_TYPES = new Set([
   "SRV",
   "CAA",

@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState, LoadingState } from "@/components/ui/state";
-import { ALL_RECORD_TYPES } from "@/lib/dns-validation";
+import { PUBLIC_RECORD_TYPES } from "@/lib/dns-validation";
 
 const SCOPE_OPTIONS = [
   { value: "subdomains:read", label: "Subdomains (Read)" },
@@ -23,7 +23,7 @@ const SCOPE_OPTIONS = [
   { value: "webhooks:write", label: "Webhooks (Read/Write)" },
 ];
 
-const DNS_TYPE_OPTIONS = ALL_RECORD_TYPES;
+const DNS_TYPE_OPTIONS = PUBLIC_RECORD_TYPES;
 const OPERATION_OPTIONS = ["CREATE", "READ", "UPDATE", "DELETE"] as const;
 
 interface DnsTokenPolicy {

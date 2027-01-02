@@ -165,13 +165,21 @@ export async function POST(req: NextRequest) {
   }
 
   const zoneId =
-    rootDomain.zone_id ||
-    (await cloudflare.findZoneIdByDomain?.(domain)) ||
-    undefined;
+    typeof rootDomain.zone_id === "string" && rootDomain.zone_id.trim()
+      ? rootDomain.zone_id.trim()
+      : "";
+  if (!zoneId) {
+    return NextResponse.json(
+      {
+        error: `Cloudflare zone_id is not configured for domain "${domain}". Subdomain creation refused until configured.`,
+      },
+      { status: 422 },
+    );
+  }
   const createPerm = await authorizeTokenScope(auth.context, {
     resource: "subdomains",
     operation: "CREATE",
-    zoneId: zoneId ?? null,
+    zoneId,
     domain,
     hostname: `${name}.${domain}`,
     recordType: dnsMode === "DELEGATED" ? "NS" : String(type).toUpperCase(),

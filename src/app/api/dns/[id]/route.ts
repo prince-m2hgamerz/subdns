@@ -84,9 +84,17 @@ export async function PATCH(
     ? await supabase.from("root_domains").select("zone_id").eq("domain", subInfo.domain).maybeSingle()
     : { data: null };
   const zoneId =
-    rootDomain?.zone_id ||
-    (subInfo?.domain ? await cloudflare.findZoneIdByDomain?.(subInfo.domain) : null) ||
-    undefined;
+    typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+      ? rootDomain.zone_id.trim()
+      : "";
+  if (!zoneId) {
+    return NextResponse.json(
+      {
+        error: `Cloudflare zone_id is not configured for domain "${subInfo?.domain || "unknown"}". DNS operations are disabled until configured.`,
+      },
+      { status: 422 },
+    );
+  }
 
   let nextName = String(record.name);
   let fqdn = subInfo ? `${subInfo.name}.${subInfo.domain}` : String(record.name);
@@ -386,7 +394,18 @@ export async function DELETE(
   const { data: rootDomain } = subInfo?.domain
     ? await supabase.from("root_domains").select("zone_id").eq("domain", subInfo.domain).maybeSingle()
     : { data: null };
-  const zoneId = rootDomain?.zone_id || undefined;
+  const zoneId =
+    typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+      ? rootDomain.zone_id.trim()
+      : "";
+  if (!zoneId) {
+    return NextResponse.json(
+      {
+        error: `Cloudflare zone_id is not configured for domain "${subInfo?.domain || "unknown"}". DNS deletion refused.`,
+      },
+      { status: 422 },
+    );
+  }
 
   const resolvedHost = subInfo
     ? resolveOwnedSubdomainTarget(record.name, subInfo.name, subInfo.domain)

@@ -14,14 +14,28 @@ export async function deleteUserAccount(userId: string): Promise<{ success: bool
     .select("*, dns_records(*)")
     .eq("user_id", userId);
 
-  if (subdomains) {
+  if (subdomains && subdomains.length > 0) {
+    const { data: rootDomains } = await supabase.from("root_domains").select("domain, zone_id");
+    const zoneByDomain = new Map<string, string>(
+      (rootDomains ?? [])
+        .filter((r) => typeof r.zone_id === "string" && r.zone_id.trim().length > 0)
+        .map((r) => [String(r.domain).toLowerCase(), String(r.zone_id).trim()]),
+    );
+
     for (const subdomain of subdomains) {
+      const zoneId = zoneByDomain.get(String(subdomain.domain ?? "").toLowerCase());
+      if (!zoneId) {
+        return {
+          success: false,
+          error: `Cloudflare zone_id is not configured for domain "${subdomain.domain}". Account DNS cleanup refused.`,
+        };
+      }
       if (subdomain.cloudflare_id) {
-        try { await deleteDnsRecord(subdomain.cloudflare_id); } catch { }
+        try { await deleteDnsRecord(subdomain.cloudflare_id, zoneId); } catch { }
       }
       for (const record of subdomain.dns_records ?? []) {
         if (record.cloudflare_id) {
-          try { await deleteDnsRecord(record.cloudflare_id); } catch { }
+          try { await deleteDnsRecord(record.cloudflare_id, zoneId); } catch { }
         }
       }
     }

@@ -23,7 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  ALL_RECORD_TYPES,
+  PUBLIC_RECORD_TYPES,
   formatTxtForCloudflare,
   isProxiableRecordType,
   parseCaaValue,
@@ -835,7 +835,10 @@ export function DnsRecordFormModal({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {ALL_RECORD_TYPES.map((t) => (
+                  {(isEdit && !(PUBLIC_RECORD_TYPES as readonly string[]).includes(upperType)
+                    ? [...PUBLIC_RECORD_TYPES, upperType]
+                    : PUBLIC_RECORD_TYPES
+                  ).map((t) => (
                     <SelectItem key={t} value={t}>
                       <span className="font-mono text-xs font-medium">{t}</span>
                     </SelectItem>

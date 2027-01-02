@@ -19,7 +19,7 @@ async function cfFetch<T>(
   options: RequestInit = {},
   zoneId?: string
 ): Promise<CfResponse<T>> {
-  const zone = (zoneId || process.env.CLOUDFLARE_ZONE_ID || "").trim();
+  const zone = typeof zoneId === "string" ? zoneId.trim() : "";
   const token = (process.env.CLOUDFLARE_API_TOKEN || "").trim();
   const email = (process.env.CLOUDFLARE_API_EMAIL || "").trim();
   const key = (process.env.CLOUDFLARE_API_KEY || "").trim();
@@ -31,7 +31,9 @@ async function cfFetch<T>(
     throw new Error("Cloudflare credentials not configured");
   }
   if (!path.startsWith("/") && !zone) {
-    throw new Error("Cloudflare zone ID not configured");
+    throw new Error(
+      "Cloudflare zone ID is required for DNS operations (root domain has no zone_id)"
+    );
   }
 
   const url = `${CF_API}${path.startsWith("/") ? "" : `/zones/${zone}/`}${path.startsWith("/") ? path.slice(0) : path}`;
@@ -234,6 +236,11 @@ export async function detectDuplicateRecords(
   content: string,
   zoneId?: string
 ): Promise<boolean> {
+  if (typeof zoneId !== "string" || !zoneId.trim()) {
+    throw new Error(
+      "Cloudflare zone ID is required for DNS operations (root domain has no zone_id)"
+    );
+  }
   try {
     const records = await listDnsRecords({ type, name }, zoneId);
     return records.result.some(

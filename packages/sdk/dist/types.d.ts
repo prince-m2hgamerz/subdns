@@ -1,4 +1,4 @@
-export type RecordType = "A" | "AAAA" | "CNAME" | "TXT" | "MX" | "NS" | "SRV" | "CAA" | "CERT" | "DNSKEY" | "DS" | "HTTPS" | "LOC" | "NAPTR" | "OPENPGPKEY" | "PTR" | "SMIMEA" | "SSHFP" | "SVCB" | "TLSA";
+export type RecordType = "A" | "AAAA" | "CNAME" | "TXT" | "MX" | "NS" | "SRV" | "CAA";
 export type DnsMode = "STANDARD" | "DELEGATED";
 export type AgreementType = "terms_of_service" | "privacy_policy" | "aup" | "dmca" | "refunds" | "cookies" | "disclaimer";
 export interface SubdnsOptions {

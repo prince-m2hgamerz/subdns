@@ -137,9 +137,18 @@ export async function POST(req: NextRequest) {
   ]);
   const plan = effective.plan;
   const zoneId =
-    rootDomain?.zone_id ||
-    (await cloudflare.findZoneIdByDomain?.(subdomain.domain)) ||
-    undefined;
+    typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+      ? rootDomain.zone_id.trim()
+      : "";
+
+  if (!zoneId) {
+    return NextResponse.json(
+      {
+        error: `Cloudflare zone_id is not configured for domain "${subdomain.domain}". DNS operations are disabled until configured.`,
+      },
+      { status: 422 },
+    );
+  }
 
   if (
     normalizedType === "NS" &&
@@ -154,7 +163,7 @@ export async function POST(req: NextRequest) {
   const perm = await authorizeTokenScope(auth.context, {
     resource: "dns",
     operation: "CREATE",
-    zoneId: zoneId ?? null,
+    zoneId,
     domain: subdomain.domain,
     hostname: hostResolution.fqdn,
     recordType: normalizedType,

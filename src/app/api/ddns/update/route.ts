@@ -372,14 +372,17 @@ export async function GET(req: NextRequest) {
     .eq("domain", subdomain.domain)
     .maybeSingle();
 
-  const zoneId = rootDomain?.zone_id || undefined;
+  const zoneId =
+    typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+      ? rootDomain.zone_id.trim()
+      : "";
 
   const scopeCheck = await authorizeTokenScope(
     authContext,
     {
       resource: "dns",
       operation: "UPDATE",
-      zoneId: zoneId ?? null,
+      zoneId: zoneId || null,
       domain: subdomain.domain,
       hostname: subdomain.full_domain,
       recordType: type,
@@ -388,6 +391,10 @@ export async function GET(req: NextRequest) {
   );
   if (!scopeCheck.allowed) {
     return ddnsResponse("badauth", 403);
+  }
+
+  if (!zoneId) {
+    return ddnsResponse("911", 422);
   }
 
   const ip = detectIp(req, myip);
@@ -496,14 +503,17 @@ export async function POST(req: NextRequest) {
     .eq("domain", subdomain.domain)
     .maybeSingle();
 
-  const zoneId = rootDomain?.zone_id || undefined;
+  const zoneId =
+    typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+      ? rootDomain.zone_id.trim()
+      : "";
 
   const scopeCheck = await authorizeTokenScope(
     authContext,
     {
       resource: "dns",
       operation: "UPDATE",
-      zoneId: zoneId ?? null,
+      zoneId: zoneId || null,
       domain: subdomain.domain,
       hostname: subdomain.full_domain,
       recordType: type,
@@ -512,6 +522,15 @@ export async function POST(req: NextRequest) {
   );
   if (!scopeCheck.allowed) {
     return NextResponse.json({ error: scopeCheck.error }, { status: 403 });
+  }
+
+  if (!zoneId) {
+    return NextResponse.json(
+      {
+        error: `Cloudflare zone_id is not configured for domain "${subdomain.domain}". DDNS update refused.`,
+      },
+      { status: 422 },
+    );
   }
 
   const ip = detectIp(req, myip);

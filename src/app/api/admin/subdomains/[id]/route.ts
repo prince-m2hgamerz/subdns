@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/admin-auth-guard";
-import { deleteDnsRecord, findZoneIdByDomain } from "@/lib/cloudflare";
+import { deleteDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { isCloudflareRecordMissingError } from "@/lib/dns-validation";
 import { deleteSubdomainRows } from "@/lib/subdomain-delete";
@@ -137,9 +137,17 @@ export async function DELETE(
     .eq("domain", subdomain.domain)
     .maybeSingle();
   const zoneId =
-    rootDomain?.zone_id ||
-    (await findZoneIdByDomain(subdomain.domain).catch(() => null)) ||
-    undefined;
+    typeof rootDomain?.zone_id === "string" && rootDomain.zone_id.trim()
+      ? rootDomain.zone_id.trim()
+      : "";
+  if (!zoneId) {
+    return NextResponse.json(
+      {
+        error: `Cloudflare zone_id is not configured for domain "${subdomain.domain}". Subdomain deletion refused.`,
+      },
+      { status: 422 },
+    );
+  }
 
   const cfIds = new Set<string>();
   if (subdomain.cloudflare_id) cfIds.add(subdomain.cloudflare_id);
