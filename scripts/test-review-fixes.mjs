@@ -91,6 +91,8 @@ function createInMemorySupabase(seed, opts = {}) {
     api_keys: [...(seed.api_keys || [])],
     abuse_flags: [...(seed.abuse_flags || [])],
     reports: [...(seed.reports || [])],
+    acme_accounts: [...(seed.acme_accounts || [])],
+    acme_certificates: [...(seed.acme_certificates || [])],
     activities: [],
   };
   const queryLog = [];
@@ -294,9 +296,10 @@ async function main() {
     { id: "cf-multi-child-ok", type: "TXT", name: "txt.multi.example.com", content: "hello", ttl: 60, proxied: false },
     { id: "cf-multi-child-fail", type: "A", name: "api.multi.example.com", content: "198.51.100.50", ttl: 1, proxied: false },
     { id: "cf-multi-live-untracked", type: "TXT", name: "_acme-challenge.multi.example.com", content: "stale-tok", ttl: 60, proxied: false },
+    { id: "cf-multi-live-only-fail", type: "TXT", name: "liveonly.multi.example.com", content: "orphan", ttl: 60, proxied: false },
   ];
   const cfCalls = [];
-  const failDeleteIds = new Set(["cf-multi-child-fail"]);
+  const failDeleteIds = new Set(["cf-multi-child-fail", "cf-multi-live-only-fail"]);
   const sentEmails = [];
   const adminAlerts = [];
 
@@ -503,6 +506,8 @@ async function main() {
   const reportRoute = loader.loadTs("@/app/api/report/route");
   const adminSubIdRoute = loader.loadTs("@/app/api/admin/subdomains/[id]/route");
   const repMod = loader.loadTs("@/lib/url-reputation");
+  const acmeMod = loader.loadTs("@/lib/acme-service");
+  const staleMod = loader.loadTs("@/lib/stale-records");
 
   let failures = 0;
   let passes = 0;
@@ -735,7 +740,8 @@ async function main() {
       assert.ok(sentEmails.some((e) => e.template === "subdomain_suspended"), "Expected subdomain_suspended email");
       assert.equal(sentEmails.some((e) => e.template === "account_banned"), false, "Must never send account_banned");
 
-      // Now Cloudflare recovers -> retry on pass 2 must delete cf-multi-child-fail and clear ID
+      // Now Cloudflare recovers -> retry on pass 2 must delete BOTH cf-multi-child-fail AND live-only cf-multi-live-only-fail
+      // even when listDnsRecords returns [] (because its failed live ID must have been persisted for retry)!
       failDeleteIds.clear();
       await repMod.runTargetReputationRescan({
         supabase,
@@ -761,6 +767,7 @@ async function main() {
       const failedRow2 = supabase.db.dns_records.find((r) => r.id === "rec-multi-child-fail");
       assert.equal(failedRow2.cloudflare_id, "", "Retried deletion clears cloudflare_id only after success");
       assert.equal(cfRecords.some((r) => r.id === "cf-multi-child-fail"), false);
+      assert.equal(cfRecords.some((r) => r.id === "cf-multi-live-only-fail"), false, "Live-only failed CF record must be retried and deleted");
     } finally {
       globalThis.fetch = origFetch;
       if (prevKey !== undefined) process.env.URLHAUS_AUTH_KEY = prevKey;
@@ -1005,6 +1012,173 @@ async function main() {
       if (prevKey !== undefined) process.env.URLHAUS_AUTH_KEY = prevKey;
       else delete process.env.URLHAUS_AUTH_KEY;
     }
+  });
+
+  // 7. Block ACME requests, verification, and renewal for SUSPENDED subdomains
+  await check("7. Block ACME certificate request, verification (advance), and renewal on SUSPENDED subdomains", async () => {
+    const encKey = crypto.randomBytes(32).toString("base64");
+    const mockAcmeDeps = {
+      supabase,
+      encryptionKeyOverride: encKey,
+      directoryUrlOverride: "staging",
+      checkPlanFeature: async () => ({
+        ok: true,
+        plan: { name: "Gold", maxAcmeCertificates: 25, allowAcme: true },
+      }),
+      createDnsRecord: async (payload) => ({ result: { id: `cf-acme-${Math.random()}`, ...payload } }),
+      deleteDnsRecord: async (id) => ({ result: { id } }),
+      createAcmeClient: () => ({
+        getAccountUrl: () => "https://acme.example/acct/1",
+        createAccount: async () => ({}),
+        createOrder: async () => ({ url: "https://acme.example/order/1", authorizations: [] }),
+        getOrder: async (o) => o,
+        getAuthorizations: async () => [],
+        getChallengeKeyAuthorization: async () => "authz-tok",
+        completeChallenge: async () => ({}),
+        waitForValidStatus: async (x) => x,
+        finalizeOrder: async (o) => o,
+        getCertificate: async () => "-----BEGIN CERTIFICATE-----\nMII=\n-----END CERTIFICATE-----",
+      }),
+      generateAccountKey: async () => "acct-key-pem",
+      checkTxtPropagation: async () => true,
+      logActivity: async () => {},
+      deliverWebhooks: async () => {},
+    };
+
+    const ownerAuth = {
+      userId: "owner-1",
+      role: "USER",
+      isAdmin: false,
+      authType: "session",
+      isUnrestricted: true,
+      apiKeyId: null,
+      dnsPolicy: null,
+    };
+
+    // a) Request on suspended subdomain sub-susp -> 403
+    const reqSusp = await acmeMod.requestAcmeCertificate(
+      ownerAuth,
+      { subdomainId: "sub-susp", commonName: "susp.example.com" },
+      undefined,
+      mockAcmeDeps,
+    );
+    assert.equal(reqSusp.ok, false);
+    assert.equal(reqSusp.status, 403, `Expected 403 on suspended ACME request, got ${reqSusp.status}`);
+
+    // b) Seed pending + expiring certs for suspended subdomain -> advanceCertificateOrder & renewOrRetryCertificate must return 403
+    const futureSoon = new Date(Date.now() + 5 * 86400_000).toISOString();
+    supabase.db.acme_certificates.push(
+      {
+        id: "cert-susp-pending",
+        user_id: "owner-1",
+        subdomain_id: "sub-susp",
+        domain: "example.com",
+        zone_id: "zone-1",
+        common_name: "susp.example.com",
+        san_domains: ["susp.example.com"],
+        environment: "staging",
+        status: "PENDING_CHALLENGE",
+        acme_order_url: "https://acme.example/order/susp1",
+        challenge_records: [],
+        retry_count: 0,
+      },
+      {
+        id: "cert-susp-expiring",
+        user_id: "owner-1",
+        subdomain_id: "sub-susp",
+        domain: "example.com",
+        zone_id: "zone-1",
+        common_name: "susp.example.com",
+        san_domains: ["susp.example.com"],
+        environment: "staging",
+        status: "ISSUED",
+        expires_at: futureSoon,
+        issued_at: new Date().toISOString(),
+        challenge_records: [],
+        retry_count: 0,
+      },
+    );
+
+    const advSusp = await acmeMod.advanceCertificateOrder(
+      "cert-susp-pending",
+      ownerAuth,
+      undefined,
+      mockAcmeDeps,
+    );
+    assert.equal(advSusp.ok, false);
+    assert.equal(advSusp.status, 403, `Expected 403 on suspended ACME advance, got ${advSusp.status}`);
+
+    const renSusp = await acmeMod.renewOrRetryCertificate(
+      "cert-susp-expiring",
+      ownerAuth,
+      "renew",
+      undefined,
+      mockAcmeDeps,
+    );
+    assert.equal(renSusp.ok, false);
+    assert.equal(renSusp.status, 403, `Expected 403 on suspended ACME renew, got ${renSusp.status}`);
+  });
+
+  // 8. runStaleRecordsSweep paginates past default 1,000-row Supabase cap
+  await check("8. runStaleRecordsSweep paginates DB queries across >pageSize rows", async () => {
+    const staleDate = new Date(Date.now() - 10 * 86400_000).toISOString();
+    const expiredDate = new Date(Date.now() - 3600_000).toISOString();
+    const preNotified80h = new Date(Date.now() - 80 * 3600_000).toISOString();
+
+    const pagedStaleSb = createInMemorySupabase(
+      {
+        users: [{ id: "owner-1", email: "owner@example.com", role: "USER" }],
+        root_domains: [{ id: "rd-1", domain: "example.com", zone_id: "zone-1" }],
+        subdomains: [
+          {
+            id: "stale-sub-1",
+            user_id: "owner-1",
+            name: "stalebulk",
+            domain: "example.com",
+            full_domain: "stalebulk.example.com",
+            type: "A",
+            target: "198.51.100.1",
+            status: "ACTIVE",
+            cloudflare_id: "cf-sb-1",
+          },
+        ],
+        dns_records: Array.from({ length: 11 }, (_, idx) => ({
+          id: `st-rec-${idx}`,
+          subdomain_id: "stale-sub-1",
+          type: "A",
+          name: `s${idx}.stalebulk`,
+          content: `198.51.100.${20 + idx}`,
+          ttl: 1,
+          proxied: false,
+          status: "ACTIVE",
+          cloudflare_id: `cf-sr-${idx}`,
+          managed_by_subdns: true,
+          last_seen_at: staleDate,
+          lease_expires_at: expiredDate,
+          auto_delete_stale: true,
+          stale_notified_at: staleDate,
+          pre_delete_notified_at: preNotified80h,
+        })),
+      },
+      { enforceRangeOnScan: true, maxUnpaginatedRows: 4, maxPageSize: 4 },
+    );
+
+    const sweepRes = await staleMod.runStaleRecordsSweep({
+      supabase: pagedStaleSb,
+      queryPageSize: 4,
+      deleteDnsRecord: async (id) => ({ result: { id } }),
+      logActivity: async () => {},
+      deliverWebhooks: async () => {},
+      sendNotificationEmail: async () => true,
+    });
+    assert.equal(sweepRes.checked, 11, `Expected all 11 paginated stale rows checked, got ${sweepRes.checked}`);
+    assert.equal(sweepRes.reaped, 11, `Expected all 11 paginated expired rows reaped, got ${sweepRes.reaped}`);
+  });
+
+  // 9. CLI acme auth-hook defaults --wait to 30 seconds for DNS propagation
+  await check("9. CLI acme auth-hook defaults --wait to 30s", async () => {
+    const cliSrc = fs.readFileSync(path.join(ROOT, "cli/src/index.ts"), "utf8");
+    assert.match(cliSrc, /\.option\("--wait <seconds>",[^\n]*"30"\)/, "Expected auth-hook --wait default to be \"30\"");
   });
 
   console.log(`\nSummary: ${passes} passed, ${failures} failed\n`);

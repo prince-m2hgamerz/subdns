@@ -614,12 +614,13 @@ export async function requestAcmeCertificate(
     domain: string;
     full_domain: string;
     user_id: string;
+    status?: string;
   } | null = null;
 
   if (input.subdomainId) {
     const { data } = await sb
       .from("subdomains")
-      .select("id, name, domain, full_domain, user_id")
+      .select("id, name, domain, full_domain, user_id, status")
       .eq("id", input.subdomainId)
       .maybeSingle();
     if (!data || data.user_id !== authContext.userId) {
@@ -630,7 +631,7 @@ export async function requestAcmeCertificate(
     const strippedCn = requestedCnRaw.replace(/^\*\./, "");
     const { data: candidates } = await sb
       .from("subdomains")
-      .select("id, name, domain, full_domain, user_id")
+      .select("id, name, domain, full_domain, user_id, status")
       .eq("user_id", authContext.userId);
     const list = Array.isArray(candidates) ? candidates : [];
     // Pick longest matching owned full_domain boundary
@@ -650,6 +651,14 @@ export async function requestAcmeCertificate(
       ok: false,
       status: 404,
       error: "No owned subdomain matches the requested certificate domain.",
+    };
+  }
+
+  if (subdomain.status === "SUSPENDED") {
+    return {
+      ok: false,
+      status: 403,
+      error: "This subdomain is suspended. ACME certificate issuance is disabled until restored by an administrator.",
     };
   }
 
@@ -905,6 +914,30 @@ export async function advanceCertificateOrder(
   }
 
   const cert = certRow as AcmeCertificateRow;
+  if (cert.subdomain_id) {
+    const { data: subStatus } = await sb
+      .from("subdomains")
+      .select("status")
+      .eq("id", cert.subdomain_id)
+      .maybeSingle();
+    if (subStatus?.status === "SUSPENDED") {
+      await cleanupChallengeRecords(cert, deps);
+      await sb
+        .from("acme_certificates")
+        .update({
+          status: "FAILED",
+          last_error: "Subdomain is suspended; ACME verification blocked.",
+          locked_until: null,
+          updated_at: nowIso,
+        })
+        .eq("id", cert.id);
+      return {
+        ok: false,
+        status: 403,
+        error: "This subdomain is suspended. ACME verification is disabled until restored by an administrator.",
+      };
+    }
+  }
   if (authContext) {
     const scopeCheck = await authorizeTokenScope(
       authContext,
@@ -1210,6 +1243,20 @@ export async function renewOrRetryCertificate(
   }
 
   const cert = certRow as AcmeCertificateRow;
+  if (cert.subdomain_id) {
+    const { data: subStatus } = await sb
+      .from("subdomains")
+      .select("status")
+      .eq("id", cert.subdomain_id)
+      .maybeSingle();
+    if (subStatus?.status === "SUSPENDED") {
+      return {
+        ok: false,
+        status: 403,
+        error: "This subdomain is suspended. ACME certificate renewal and retries are disabled until restored by an administrator.",
+      };
+    }
+  }
   if (authContext) {
     const scopeCheck = await authorizeTokenScope(
       authContext,

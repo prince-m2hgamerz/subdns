@@ -629,6 +629,23 @@ export async function checkTargetReputation(
  * (primary, DB child records, and any untracked live zone records under its FQDN).
  * Preserves any cloudflare_id whose deletion fails so later sweeps can retry cleanly.
  */
+export interface PendingCfDeletion {
+  cfId: string;
+  zoneId?: string | null;
+  subdomainId: string;
+  fqdn: string;
+}
+
+function parsePendingCfDeletions(raw: string | undefined): PendingCfDeletion[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PendingCfDeletion[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function takedownSubdomainRecords(params: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase?: any;
@@ -636,6 +653,8 @@ export async function takedownSubdomainRecords(params: {
   zoneId?: string;
   deleteDnsRecord?: typeof cfDeleteDnsRecord;
   listDnsRecords?: typeof cfListDnsRecords;
+  getSettings?: typeof getSettings;
+  updateSetting?: typeof updateSetting;
   warnLog?: (msg: string) => void;
 }): Promise<{
   ok: boolean;
@@ -645,6 +664,8 @@ export async function takedownSubdomainRecords(params: {
   const sb = params.supabase ?? defaultSupabase;
   const delDns = params.deleteDnsRecord ?? cfDeleteDnsRecord;
   const listDns = params.listDnsRecords ?? cfListDnsRecords;
+  const getSettingsFn = params.getSettings ?? getSettings;
+  const updateSettingFn = params.updateSetting ?? updateSetting;
   const warnLog = params.warnLog ?? ((m: string) => console.warn(m));
 
   const { data: sub } = await sb
@@ -704,6 +725,12 @@ export async function takedownSubdomainRecords(params: {
   let removedRecords = 0;
   let failedDeletions = 0;
   const succeededCfIds = new Set<string>();
+  const failedCfIds = new Set<string>();
+  const storedDbCfIds = new Set<string>();
+  if (sub.cloudflare_id) storedDbCfIds.add(String(sub.cloudflare_id));
+  for (const rec of dbChildren) {
+    if (rec.cloudflare_id) storedDbCfIds.add(String(rec.cloudflare_id));
+  }
 
   for (const cfId of cfIdsToDelete) {
     try {
@@ -715,6 +742,7 @@ export async function takedownSubdomainRecords(params: {
         succeededCfIds.add(cfId);
       } else {
         failedDeletions += 1;
+        failedCfIds.add(cfId);
         warnLog(
           `[url-reputation] Failed to delete Cloudflare record ${cfId} for ${subFull} (will retry): ${err instanceof Error ? err.message : String(err)}`,
         );
@@ -731,6 +759,21 @@ export async function takedownSubdomainRecords(params: {
     if (rec.cloudflare_id && succeededCfIds.has(String(rec.cloudflare_id))) {
       await sb.from("dns_records").update({ cloudflare_id: "" }).eq("id", rec.id);
     }
+  }
+
+  // Persist failed deletions for records discovered ONLY in live Cloudflare listing (so retries can still delete them)
+  const failedLiveOnlyIds = Array.from(failedCfIds).filter((id) => !storedDbCfIds.has(id));
+  if (failedLiveOnlyIds.length > 0) {
+    try {
+      const sMap = await getSettingsFn().catch(() => ({} as Record<string, string>));
+      const pending = parsePendingCfDeletions(sMap.reputation_pending_cf_deletes);
+      for (const cfId of failedLiveOnlyIds) {
+        if (!pending.some((p) => p.cfId === cfId)) {
+          pending.push({ cfId, zoneId: zoneId ?? null, subdomainId: sub.id, fqdn: subFull });
+        }
+      }
+      await updateSettingFn("reputation_pending_cf_deletes", JSON.stringify(pending.slice(-500)));
+    } catch {}
   }
 
   return { ok: true, removedRecords, failedDeletions };
@@ -1123,6 +1166,28 @@ export async function runTargetReputationRescan(
     }
   }
 
+  // Retry failed live-only Cloudflare deletions saved during takedownSubdomainRecords
+  const pendingLive = parsePendingCfDeletions(settings.reputation_pending_cf_deletes);
+  if (pendingLive.length > 0) {
+    const remainingLive: PendingCfDeletion[] = [];
+    for (const item of pendingLive) {
+      try {
+        await delDns(item.cfId, item.zoneId || undefined);
+        retriedDeletions += 1;
+      } catch (err) {
+        if (!isCloudflareNotFoundError(err)) {
+          remainingLive.push(item);
+          warnLog(
+            `[url-reputation] Retry live CF delete failed for ${item.fqdn} (${item.cfId}): ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    }
+    try {
+      await updateSettingFn("reputation_pending_cf_deletes", JSON.stringify(remainingLive));
+    } catch {}
+  }
+
   type ScanTask =
     | {
         kind: "dns_record";
@@ -1289,6 +1354,8 @@ export async function runTargetReputationRescan(
       zoneId,
       deleteDnsRecord: delDns,
       listDnsRecords: listDns,
+      getSettings: getSettingsFn,
+      updateSetting: updateSettingFn,
       warnLog,
     });
     removedRecords += td.removedRecords;

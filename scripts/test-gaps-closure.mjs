@@ -737,7 +737,7 @@ async function main() {
 
       // Run Certbot auth-hook for two parallel challenge values on alpha.example.com (e.g. apex + wildcard)
       const hook1 = await runCli(
-        ["acme", "auth-hook", "--state-file", stateFile],
+        ["acme", "auth-hook", "--state-file", stateFile, "--wait", "0"],
         {
           SUBDNS_API_KEY: certbotKey,
           SUBDNS_API_URL: apiBase,
@@ -749,7 +749,7 @@ async function main() {
       const id1 = hook1.stdout.trim();
 
       const hook2 = await runCli(
-        ["acme", "auth-hook", "--state-file", stateFile],
+        ["acme", "auth-hook", "--state-file", stateFile, "--wait", "0"],
         {
           SUBDNS_API_KEY: certbotKey,
           SUBDNS_API_URL: apiBase,

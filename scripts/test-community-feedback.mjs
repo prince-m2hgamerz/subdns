@@ -175,6 +175,10 @@ function createInMemorySupabase(seed) {
         state.orderBy = { col, ascending: opts?.ascending !== false };
         return builder;
       },
+      range(from, to) {
+        state.rangeSlice = [from, to];
+        return builder;
+      },
       single() {
         return exec(true, true);
       },
@@ -220,7 +224,10 @@ function createInMemorySupabase(seed) {
         db[table] = kept;
         return { data: singleMode ? (removed[0] ?? null) : removed, error: null };
       }
-      const matched = rows.filter(matches).map((r) => enrichRow(r));
+      let matched = rows.filter(matches).map((r) => enrichRow(r));
+      if (state.rangeSlice) {
+        matched = matched.slice(state.rangeSlice[0], state.rangeSlice[1] + 1);
+      }
       if (state.head) return { data: null, count: matched.length, error: null };
       if (singleMode) {
         if (!matched.length) {

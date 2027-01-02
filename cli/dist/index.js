@@ -945,7 +945,7 @@ acmeCmd
     .option("-d, --domain <domain>", "Target domain (defaults to CERTBOT_DOMAIN)")
     .option("-v, --value <token>", "TXT validation token (defaults to CERTBOT_VALIDATION)")
     .option("--state-file <path>", "State file tracking records created by this run")
-    .option("--wait <seconds>", "Seconds to wait after creating TXT record", "0")
+    .option("--wait <seconds>", "Seconds to wait after creating TXT record", "30")
     .option("--json", "Output JSON")
     .action(async (opts) => {
     try {

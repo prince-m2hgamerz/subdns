@@ -68,6 +68,25 @@ export interface StaleSweepDeps {
   deliverWebhooks?: typeof deliverWebhooks;
   sendNotificationEmail?: typeof sendNotificationEmail;
   now?: () => Date;
+  queryPageSize?: number;
+}
+
+async function fetchAllPaginated<T>(
+  fetchPage: (from: number, to: number) => Promise<{ data: T[] | null; error?: unknown }>,
+  pageSize = 200,
+): Promise<{ data: T[]; error: unknown | null }> {
+  const size = Math.max(1, pageSize);
+  const all: T[] = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await fetchPage(from, from + size - 1);
+    if (error) return { data: all, error };
+    if (!Array.isArray(data) || data.length === 0) break;
+    all.push(...data);
+    if (data.length < size) break;
+    from += size;
+  }
+  return { data: all, error: null };
 }
 
 export async function runStaleRecordsSweep(
@@ -80,24 +99,47 @@ export async function runStaleRecordsSweep(
   const emailFn = deps.sendNotificationEmail ?? sendNotificationEmail;
   const now = deps.now?.() ?? new Date();
   const nowIso = now.toISOString();
+  const pageSize = Math.max(1, deps.queryPageSize ?? 200);
 
-  const { data: rows, error } = await sb
-    .from("dns_records")
-    .select(
-      "*, subdomains!inner(id, user_id, name, domain, full_domain, cloudflare_id)",
-    )
-    .neq("status", "SUSPENDED");
+  type SweptRecord = LeaseAwareDnsRecord & {
+    subdomains?: {
+      id: string;
+      user_id: string;
+      name: string;
+      domain: string;
+      full_domain: string;
+      cloudflare_id?: string | null;
+    };
+  };
 
-  if (error || !Array.isArray(rows)) {
+  const { data: rows, error } = await fetchAllPaginated<SweptRecord>(
+    (from, to) =>
+      sb
+        .from("dns_records")
+        .select(
+          "*, subdomains!inner(id, user_id, name, domain, full_domain, cloudflare_id)",
+        )
+        .neq("status", "SUSPENDED")
+        .order("id", { ascending: true })
+        .range(from, to),
+    pageSize,
+  );
+
+  if (error) {
     return { checked: 0, warned: 0, preDeleteWarned: 0, reaped: 0 };
   }
 
-  const { data: rootDomains } = await sb.from("root_domains").select("domain, zone_id");
+  const { data: rootDomains } = await fetchAllPaginated<{ domain: string; zone_id?: string | null }>(
+    (from, to) =>
+      sb
+        .from("root_domains")
+        .select("domain, zone_id")
+        .order("domain", { ascending: true })
+        .range(from, to),
+    pageSize,
+  );
   const zoneByDomain = new Map<string, string | undefined>(
-    (Array.isArray(rootDomains) ? rootDomains : []).map((r: { domain: string; zone_id?: string | null }) => [
-      String(r.domain).toLowerCase(),
-      r.zone_id || undefined,
-    ]),
+    rootDomains.map((r) => [String(r.domain).toLowerCase(), r.zone_id || undefined]),
   );
 
   const ownerEmailCache = new Map<string, string | null>();
