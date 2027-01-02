@@ -845,9 +845,10 @@ async function runTests() {
       }),
     );
     assert.equal(okRes.status, 201);
-    assert.equal(cfCalls.length, 1);
-    assert.equal(cfCalls[0].zoneId, "zone-a");
-    assert.equal(cfCalls[0].payload.name, "api.alpha");
+    const createdCalls = () => cfCalls.filter((c) => c.op === "create");
+    assert.equal(createdCalls().length, 1);
+    assert.equal(createdCalls()[0].zoneId, "zone-a");
+    assert.equal(createdCalls()[0].payload.name, "api.alpha");
 
     // Legacy plaintext unrestricted token still works for authorized target & resolves zone-b cleanly
     const legRes = await dnsRoute.POST(
@@ -866,7 +867,8 @@ async function runTests() {
       }),
     );
     assert.equal(legRes.status, 201);
-    assert.equal(cfCalls[1].zoneId, "zone-b");
+    assert.equal(createdCalls().length, 2);
+    assert.equal(createdCalls()[1].zoneId, "zone-b");
 
     // Bulk delete sends correct per-zone IDs to Cloudflare
     cfCalls.length = 0;
