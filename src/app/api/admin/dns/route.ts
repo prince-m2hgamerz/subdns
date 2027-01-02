@@ -4,8 +4,10 @@ import * as cloudflare from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { requireAdmin } from "@/lib/admin-auth-guard";
 import {
+  PUBLIC_RECORD_TYPES,
   isCloudflareRecordMissingError,
   isProxiableRecordType,
+  isPublicRecordType,
   resolveOwnedSubdomainTarget,
   validateDnsComment,
   validateDnsRecordInput,
@@ -51,6 +53,14 @@ export async function POST(req: NextRequest) {
   const normalizedComment = commentCheck.comment;
 
   const normalizedType = String(type).trim().toUpperCase();
+  if (!isPublicRecordType(normalizedType)) {
+    return NextResponse.json(
+      {
+        error: `DNS record type "${normalizedType}" is not enabled. Allowed types: ${PUBLIC_RECORD_TYPES.join(", ")}`,
+      },
+      { status: 400 },
+    );
+  }
   const parsedPriority =
     priority !== undefined && priority !== null && priority !== ""
       ? Number(priority)
@@ -220,6 +230,14 @@ export async function PATCH(req: NextRequest) {
   if (requestedType !== undefined && String(requestedType).trim().toUpperCase() !== recordType) {
     return NextResponse.json(
       { error: "Record type cannot be changed when editing" },
+      { status: 400 },
+    );
+  }
+  if (!isPublicRecordType(recordType)) {
+    return NextResponse.json(
+      {
+        error: `DNS record type "${recordType}" is not enabled. Allowed types: ${PUBLIC_RECORD_TYPES.join(", ")}`,
+      },
       { status: 400 },
     );
   }

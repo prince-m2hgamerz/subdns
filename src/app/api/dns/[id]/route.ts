@@ -4,8 +4,10 @@ import * as cloudflare from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import {
+  PUBLIC_RECORD_TYPES,
   isCloudflareRecordMissingError,
   isProxiableRecordType,
+  isPublicRecordType,
   normalizeDnsName,
   resolveOwnedSubdomainTarget,
   validateDnsComment,
@@ -65,6 +67,14 @@ export async function PATCH(
   ) {
     return NextResponse.json(
       { error: "DNS record type cannot be changed when editing; delete and recreate the record instead." },
+      { status: 400 },
+    );
+  }
+  if (!isPublicRecordType(recordType)) {
+    return NextResponse.json(
+      {
+        error: `DNS record type "${recordType}" is not enabled. Allowed types: ${PUBLIC_RECORD_TYPES.join(", ")}`,
+      },
       { status: 400 },
     );
   }

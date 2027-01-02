@@ -461,6 +461,12 @@ export const PUBLIC_RECORD_TYPES = [
   ...PHASE_2_RECORD_TYPES.filter((t) => PHASE_2_VERIFIED_TYPES.has(t)),
 ] as const;
 
+export function isPublicRecordType(type: string): boolean {
+  return (PUBLIC_RECORD_TYPES as readonly string[]).includes(
+    String(type || "").trim().toUpperCase(),
+  );
+}
+
 export function normalizeZoneId(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();

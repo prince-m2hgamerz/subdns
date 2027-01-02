@@ -4,7 +4,9 @@ import * as cloudflare from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import {
+  PUBLIC_RECORD_TYPES,
   isProxiableRecordType,
+  isPublicRecordType,
   normalizeDnsName,
   resolveOwnedSubdomainTarget,
   validateDnsComment,
@@ -68,6 +70,14 @@ export async function POST(req: NextRequest) {
   const normalizedComment = commentCheck.comment;
 
   const normalizedType = String(type).trim().toUpperCase();
+  if (!isPublicRecordType(normalizedType)) {
+    return NextResponse.json(
+      {
+        error: `DNS record type "${normalizedType}" is not enabled. Allowed types: ${PUBLIC_RECORD_TYPES.join(", ")}`,
+      },
+      { status: 400 },
+    );
+  }
   const parsedPriority =
     priority !== undefined && priority !== null && priority !== ""
       ? Number(priority)

@@ -476,7 +476,7 @@ await test("Phase 1: Enforce NS child-only rule, comment <=100 chars, CAA/SRV ab
   );
   assert.equal(unsafeSrv.status, 403);
 
-  // Truly unsupported record type rejected cleanly
+  // Truly unsupported & unverified Phase 2 record types rejected cleanly with 400 on /api/dns & /api/admin/dns
   const unsupportedRes = await dnsRoute.POST(
     new Request("http://localhost/api/dns", {
       method: "POST",
@@ -490,6 +490,67 @@ await test("Phase 1: Enforce NS child-only rule, comment <=100 chars, CAA/SRV ab
     }),
   );
   assert.equal(unsupportedRes.status, 400);
+
+  const phase2CreateDenied = await dnsRoute.POST(
+    new Request("http://localhost/api/dns", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        subdomainId: "sub-1",
+        type: "TLSA",
+        name: "_443._tcp.app",
+        data: { usage: 3, selector: 1, matching_type: 1, certificate: "abcdef" },
+      }),
+    }),
+  );
+  assert.equal(phase2CreateDenied.status, 400, "POST /api/dns must reject non-public Phase 2 types with 400");
+
+  // Seed legacy Phase 2 row in DB to verify PATCH rejects editing non-public record types with 400
+  supabase.db.dns_records.push({
+    id: "rec-legacy-tlsa",
+    subdomain_id: "sub-1",
+    type: "TLSA",
+    name: "_443._tcp.app",
+    content: "3 1 1 abcdef",
+    ttl: 1,
+    proxied: false,
+    cloudflare_id: "cf-legacy-tlsa",
+    status: "ACTIVE",
+  });
+  const phase2EditDenied = await dnsIdRoute.PATCH(
+    new Request("http://localhost/api/dns/rec-legacy-tlsa", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ comment: "Should fail 400" }),
+    }),
+    { params: Promise.resolve({ id: "rec-legacy-tlsa" }) },
+  );
+  assert.equal(phase2EditDenied.status, 400, "PATCH /api/dns/[id] must reject non-public Phase 2 types with 400");
+
+  currentRole = "ADMIN";
+  const adminPhase2CreateDenied = await adminDnsRoute.POST(
+    new Request("http://localhost/api/admin/dns", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        subdomainId: "sub-1",
+        type: "HTTPS",
+        name: "app",
+        data: { priority: 1, target: ".", value: 'alpn="h2"' },
+      }),
+    }),
+  );
+  assert.equal(adminPhase2CreateDenied.status, 400, "POST /api/admin/dns must reject non-public Phase 2 types with 400");
+
+  const adminPhase2EditDenied = await adminDnsRoute.PATCH(
+    new Request("http://localhost/api/admin/dns", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "rec-legacy-tlsa", comment: "Should fail 400" }),
+    }),
+  );
+  assert.equal(adminPhase2EditDenied.status, 400, "PATCH /api/admin/dns must reject non-public Phase 2 types with 400");
+  currentRole = "USER";
 
   // Suspended subdomain blocked
   const suspRes = await dnsRoute.POST(
