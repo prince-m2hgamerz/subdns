@@ -489,12 +489,12 @@ function applySharedAndOnlinePolicy(
     };
   }
 
-  // Require live online URLhaus signal (or explicit autoSuspend for local policy) for automated takedown
+  // Require live online URLhaus signal for automated takedown (local-policy hits go to manual review)
   const isLiveOnlineUrlhaus =
     hit.provider.startsWith("urlhaus") &&
     (hit.urlStatus === "online" || hit.autoSuspend === true);
 
-  if (hit.provider === "local-policy" || isLiveOnlineUrlhaus || hit.autoSuspend === true) {
+  if (hit.provider !== "local-policy" && (isLiveOnlineUrlhaus || hit.autoSuspend === true)) {
     return { ...hit, malicious: true, autoSuspend: true, status: "malicious" };
   }
 
@@ -548,12 +548,13 @@ export async function checkTargetReputation(
   });
   if (!safety.allowed) {
     return {
-      malicious: true,
-      autoSuspend: true,
+      malicious: false,
+      autoSuspend: false,
       checked: true,
-      status: "malicious",
+      status: "review",
+      requiresManualReview: true,
       provider: "local-policy",
-      reason: safety.reason || "Blocked by SubDNS security policy",
+      reason: safety.reason || "Flagged by SubDNS security policy; queued for manual review",
     };
   }
 
