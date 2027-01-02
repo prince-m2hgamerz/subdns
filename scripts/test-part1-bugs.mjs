@@ -657,7 +657,7 @@ await test("2. CNAME/MX underscores & trailing dots + long TXT 255-byte Cloudfla
   );
   assert.equal(badCnameRes.status, 400);
 
-  // Reject "@" apex API calls to keep security boundary unchanged
+  // "@" resolves strictly inside the owned subdomain apex (alpha.example.com), never root domain
   const apexAttempt = await dnsRoute.POST(
     new Request("http://localhost/api/dns", {
       method: "POST",
@@ -665,7 +665,28 @@ await test("2. CNAME/MX underscores & trailing dots + long TXT 255-byte Cloudfla
       body: JSON.stringify({ subdomainId: "sub-active", type: "A", name: "@", content: "203.0.113.5" }),
     }),
   );
-  assert.equal(apexAttempt.status, 400);
+  assert.equal(apexAttempt.status, 201);
+  const apexBody = await apexAttempt.json();
+  assert.equal(apexBody.record.name, "alpha");
+
+  // Direct root domain and sibling writes must still be rejected with 403
+  const rootAttempt = await dnsRoute.POST(
+    new Request("http://localhost/api/dns", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subdomainId: "sub-active", type: "A", name: "m2hio.in", content: "203.0.113.5" }),
+    }),
+  );
+  assert.equal(rootAttempt.status, 403);
+
+  const siblingAttempt = await dnsRoute.POST(
+    new Request("http://localhost/api/dns", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subdomainId: "sub-active", type: "A", name: "bravo.m2hio.in", content: "203.0.113.5" }),
+    }),
+  );
+  assert.equal(siblingAttempt.status, 403);
 
   // Long TXT (>255 bytes) create & edit & admin create -> split into <=255-byte quoted chunks for Cloudflare
   const longTxt = `v=DKIM1; k=rsa; p=${"A".repeat(320)}é${"B".repeat(220)}`;

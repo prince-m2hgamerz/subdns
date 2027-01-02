@@ -16,6 +16,10 @@ import {
   classifyCloudflareRecordOwnership,
   computeLeaseUpdateFields,
 } from "@/lib/dns-ownership";
+import {
+  buildCnameConflictResponsePayload,
+  findCnameConflicts,
+} from "@/lib/dns-conflicts";
 import { hasUnresolvedAbuseFlags, inspectDnsTargetSafety } from "@/lib/abuse-detection";
 import { camelCaseKeys } from "@/lib/transform";
 import { getEffectiveUserPlan } from "@/lib/subscription";
@@ -236,27 +240,64 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // Ownership check: inspect Cloudflare for pre-existing unmanaged records at this name & type
+  // Ownership & CNAME conflict check: inspect tracked DB records + live Cloudflare records at this FQDN
   const [{ data: trackedRows }, cfExistingRes] = await Promise.all([
     supabase
       .from("dns_records")
-      .select("id, cloudflare_id, managed_by_subdns")
+      .select("id, type, name, content, cloudflare_id, managed_by_subdns")
       .eq("subdomain_id", subdomainId),
-    cloudflare.listDnsRecords({ type: normalizedType, name: hostResolution.fqdn }, zoneId).catch(() => ({
+    cloudflare.listDnsRecords({ name: hostResolution.fqdn }, zoneId).catch(() => ({
       result: [],
     })),
   ]);
+
+  const allCfForHost = (cfExistingRes.result || []).filter(
+    (r) =>
+      r.name.toLowerCase() === hostResolution.fqdn.toLowerCase() ||
+      r.name.toLowerCase() === hostResolution.relativeName.toLowerCase(),
+  );
 
   const isMultiValueAcmeTxt =
     normalizedType === "TXT" &&
     (hostResolution.relativeName === "_acme-challenge" ||
       hostResolution.relativeName.startsWith("_acme-challenge."));
 
-  const matchingCfList = (cfExistingRes.result || []).filter(
-    (r) =>
-      r.name.toLowerCase() === hostResolution.fqdn.toLowerCase() ||
-      r.name.toLowerCase() === hostResolution.relativeName.toLowerCase(),
+  const matchingCfList = allCfForHost.filter(
+    (r) => String(r.type || "").toUpperCase() === normalizedType,
   );
+
+  const cnameConflicts = findCnameConflicts({
+    proposedType: normalizedType,
+    targetName: hostResolution.relativeName,
+    subdomainName: subdomain.name,
+    rootDomain: subdomain.domain,
+    records: [
+      ...(trackedRows || []),
+      ...allCfForHost.map((r) => ({
+        type: r.type,
+        name: r.name,
+        content: r.content,
+        cloudflare_id: r.id,
+        managed_by_subdns: false,
+      })),
+    ],
+  });
+
+  if (
+    cnameConflicts.length > 0 &&
+    !(adopt && matchingCfList.length > 0 && cnameConflicts.length === 1 && cnameConflicts[0].type === normalizedType)
+  ) {
+    return NextResponse.json(
+      buildCnameConflictResponsePayload({
+        proposedType: normalizedType,
+        fqdn: hostResolution.fqdn,
+        subdomainName: subdomain.name,
+        rootDomain: subdomain.domain,
+        conflicts: cnameConflicts,
+      }),
+      { status: 409 },
+    );
+  }
   // For _acme-challenge TXT (e.g. apex + wildcard certs sharing _acme-challenge.<host>),
   // only match an existing Cloudflare record when its value also matches so distinct tokens coexist.
   const matchingCf = isMultiValueAcmeTxt

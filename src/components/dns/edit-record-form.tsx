@@ -7,11 +7,12 @@ interface Props {
   record: DnsRecord;
   subdomainName: string;
   domain?: string;
+  existingRecords?: DnsRecord[];
   onSaved: () => void;
   onCancel: () => void;
 }
 
-export function EditRecordForm({ record, subdomainName, domain, onSaved, onCancel }: Props) {
+export function EditRecordForm({ record, subdomainName, domain, existingRecords, onSaved, onCancel }: Props) {
   return (
     <DnsRecordFormModal
       mode="edit"
@@ -22,6 +23,7 @@ export function EditRecordForm({ record, subdomainName, domain, onSaved, onCance
       subdomainName={subdomainName}
       domain={domain}
       record={record}
+      existingRecords={existingRecords}
       onSaved={onSaved}
     />
   );

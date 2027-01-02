@@ -5,7 +5,8 @@ import { deleteDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { isCloudflareRecordMissingError } from "@/lib/dns-validation";
 import { deleteSubdomainRows } from "@/lib/subdomain-delete";
-import { restoreSubdomainFromSuspension } from "@/lib/url-reputation";
+import { restoreSubdomainFromSuspension, takedownSubdomainRecords } from "@/lib/url-reputation";
+import { cleanupDomainVerificationsForSubdomains } from "@/lib/platform-verifications";
 
 export async function PATCH(
   req: Request,
@@ -79,6 +80,15 @@ export async function PATCH(
       );
     }
     restoredRecords = restoreRes.restoredRecords;
+    delete updateData.status;
+  } else if (
+    currentSub.status !== "SUSPENDED" &&
+    updateData.status === "SUSPENDED"
+  ) {
+    await takedownSubdomainRecords({
+      supabase,
+      subdomainId: id,
+    });
     delete updateData.status;
   }
 
@@ -164,6 +174,12 @@ export async function DELETE(
       }
     }
   }
+
+  await cleanupDomainVerificationsForSubdomains({
+    subdomainIds: [id],
+    mode: "delete",
+    deleteDnsRecord,
+  });
 
   const dbDel = await deleteSubdomainRows([id]);
   if (!dbDel.ok) {

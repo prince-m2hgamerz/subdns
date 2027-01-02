@@ -28,12 +28,18 @@ import {
   isProxiableRecordType,
   parseCaaValue,
   parseSrvValue,
+  resolveOwnedSubdomainTarget,
   splitTxtInto255ByteChunks,
   unformatTxtFromCloudflare,
   utf8ByteLength,
   validateDnsComment,
   validateDnsRecordInput,
 } from "@/lib/dns-validation";
+import {
+  buildCnameConflictResponsePayload,
+  findCnameConflicts,
+  type DetectedDnsConflict,
+} from "@/lib/dns-conflicts";
 import { PresetSelector } from "./preset-selector";
 import type { DnsRecord } from "./types";
 
@@ -270,6 +276,7 @@ export function DnsRecordFormModal({
   subdomainName,
   domain,
   record,
+  existingRecords,
   adminSubdomains,
   apiEndpoint = "/api/dns",
   onSaved,
@@ -281,6 +288,7 @@ export function DnsRecordFormModal({
   subdomainName: string;
   domain?: string;
   record?: DnsRecord;
+  existingRecords?: DnsRecord[];
   adminSubdomains?: Array<{ id: string; name: string; domain: string }>;
   apiEndpoint?: "/api/dns" | "/api/admin/dns";
   onSaved: (savedRecord?: unknown) => void;
@@ -334,9 +342,15 @@ export function DnsRecordFormModal({
   const [comment, setComment] = useState<string>(record?.comment || "");
 
   const [loading, setLoading] = useState(false);
+  const [resolvingConflict, setResolvingConflict] = useState(false);
   const [touched, setTouched] = useState(false);
   const [formError, setFormError] = useState("");
   const [upgradeUrl, setUpgradeUrl] = useState<string | null>(null);
+  const [serverConflict, setServerConflict] = useState<{
+    plainExplanation: string;
+    suggestedChild: string;
+    conflicts: DetectedDnsConflict[];
+  } | null>(null);
 
   const isEdit = mode === "edit";
   const upperType = type.toUpperCase();
@@ -345,30 +359,60 @@ export function DnsRecordFormModal({
 
   const baseHost = effectiveDomain ? `${effectiveSubName}.${effectiveDomain}` : effectiveSubName;
 
-  const fullHostname = useMemo(() => {
-    const clean = name.trim().replace(/\.+$/, "");
-    if (!clean || clean === "@" || clean === effectiveSubName || clean === baseHost) {
-      return upperType === "NS" ? "" : baseHost;
-    }
-    if (effectiveDomain && clean.endsWith(`.${baseHost}`)) return clean;
-    if (clean.endsWith(`.${effectiveSubName}`)) {
-      return effectiveDomain ? `${clean}.${effectiveDomain}` : clean;
-    }
-    return `${clean}.${baseHost}`;
-  }, [name, effectiveSubName, effectiveDomain, baseHost, upperType]);
-
-  const apiName = useMemo(() => {
+  const hostResolution = useMemo(() => {
     const clean = name.trim();
-    if (!clean || clean === "@") return effectiveSubName;
-    if (effectiveDomain && clean.endsWith(`.${baseHost}`)) {
-      return clean.slice(0, -(effectiveDomain.length + 1));
+    if (upperType === "NS" && (!clean || clean === "@")) {
+      return {
+        ok: false as const,
+        error: "NS records require a child name (e.g. sub). Use Delegated mode for @.",
+      };
     }
-    if (clean === baseHost) return effectiveSubName;
-    if (clean === effectiveSubName || clean.endsWith(`.${effectiveSubName}`)) return clean;
-    return `${clean}.${effectiveSubName}`;
-  }, [name, effectiveSubName, effectiveDomain, baseHost]);
+    return resolveOwnedSubdomainTarget(
+      clean || "@",
+      effectiveSubName,
+      effectiveDomain || "local.invalid",
+    );
+  }, [name, effectiveSubName, effectiveDomain, upperType]);
+
+  const fullHostname = hostResolution.ok
+    ? effectiveDomain
+      ? hostResolution.fqdn
+      : hostResolution.relativeName
+    : "";
+
+  const apiName = hostResolution.ok ? hostResolution.relativeName : name.trim();
+
+  const nameError = !hostResolution.ok ? hostResolution.error : null;
+
+  const preflightConflict = useMemo(() => {
+    if (!hostResolution.ok || !existingRecords || existingRecords.length === 0 || !effectiveDomain) {
+      return null;
+    }
+    const found = findCnameConflicts({
+      proposedType: upperType,
+      targetName: hostResolution.relativeName,
+      subdomainName: effectiveSubName,
+      rootDomain: effectiveDomain,
+      records: existingRecords,
+      excludeRecordId: isEdit ? record?.id : undefined,
+      excludeCloudflareId: isEdit ? record?.cloudflareId ?? undefined : undefined,
+    });
+    if (found.length === 0) return null;
+    return buildCnameConflictResponsePayload({
+      proposedType: upperType,
+      fqdn: hostResolution.fqdn,
+      subdomainName: effectiveSubName,
+      rootDomain: effectiveDomain,
+      conflicts: found,
+    });
+  }, [hostResolution, existingRecords, effectiveDomain, upperType, effectiveSubName, isEdit, record?.id, record?.cloudflareId]);
+
+  const activeConflict = serverConflict ?? preflightConflict;
 
   const validation = useMemo(() => {
+    if (!hostResolution.ok) {
+      return { valid: false, error: hostResolution.error };
+    }
     const cleanName = name.trim();
     if (upperType === "NS") {
       if (!cleanName || cleanName === "@" || apiName === effectiveSubName) {
@@ -546,10 +590,74 @@ export function DnsRecordFormModal({
     }
   };
 
+  const buildSubmitPayload = () => {
+    const parsedTtl = isProxiable && proxied ? 1 : (parseInt(effectiveTtl, 10) || 1);
+    const parsedPriority =
+      upperType === "MX" || upperType === "SRV"
+        ? Number(priority.trim())
+        : undefined;
+
+    return {
+      ...(isEdit
+        ? apiEndpoint === "/api/admin/dns"
+          ? { id: record!.id }
+          : {}
+        : { subdomainId: selectedSubdomainId }),
+      type: upperType,
+      name: apiName,
+      content: validation.normalizedContent ?? (upperType === "TXT" ? formatTxtForCloudflare(content) : content.trim()),
+      ...(validation.cfData ? { data: validation.cfData } : {}),
+      ...(parsedPriority !== undefined ? { priority: parsedPriority } : {}),
+      ttl: parsedTtl,
+      proxied: isProxiable ? proxied : false,
+      comment: comment.trim() || null,
+    };
+  };
+
+  const submitPayload = async (payload: Record<string, unknown>) => {
+    const targetUrl =
+      apiEndpoint === "/api/admin/dns"
+        ? "/api/admin/dns"
+        : isEdit
+          ? `/api/dns/${record!.id}`
+          : "/api/dns";
+
+    const res = await fetch(targetUrl, {
+      method: isEdit ? "PATCH" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const resData = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 409 && resData.code === "CNAME_CONFLICT") {
+        setServerConflict({
+          plainExplanation: resData.plainExplanation || resData.error,
+          suggestedChild: resData.suggestedChild || (upperType === "CNAME" ? "www" : "send"),
+          conflicts: Array.isArray(resData.conflicts) ? resData.conflicts : [],
+        });
+      }
+      const errMsg = resData.error || `Failed to ${isEdit ? "update" : "add"} record (${res.status})`;
+      setFormError(errMsg);
+      setUpgradeUrl(
+        resData.upgradeUrl ||
+          (res.status === 429 || res.status === 403 ? "/dashboard/upgrade" : null),
+      );
+      throw new Error(errMsg);
+    }
+
+    toast({
+      title: isEdit ? "Record updated" : "Record added",
+      variant: "success",
+    });
+    onOpenChange(false);
+    onSaved(resData.record);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setTouched(true);
     setFormError("");
+    setServerConflict(null);
     setUpgradeUrl(null);
 
     if (!validation.valid) {
@@ -559,57 +667,7 @@ export function DnsRecordFormModal({
 
     setLoading(true);
     try {
-      const parsedTtl = isProxiable && proxied ? 1 : (parseInt(effectiveTtl, 10) || 1);
-      const parsedPriority =
-        upperType === "MX" || upperType === "SRV"
-          ? Number(priority.trim())
-          : undefined;
-
-      const payload: Record<string, unknown> = {
-        ...(isEdit
-          ? apiEndpoint === "/api/admin/dns"
-            ? { id: record!.id }
-            : {}
-          : { subdomainId: selectedSubdomainId }),
-        type: upperType,
-        name: apiName,
-        content: validation.normalizedContent ?? (upperType === "TXT" ? formatTxtForCloudflare(content) : content.trim()),
-        ...(validation.cfData ? { data: validation.cfData } : {}),
-        ...(parsedPriority !== undefined ? { priority: parsedPriority } : {}),
-        ttl: parsedTtl,
-        proxied: isProxiable ? proxied : false,
-        comment: comment.trim() || null,
-      };
-
-      const targetUrl =
-        apiEndpoint === "/api/admin/dns"
-          ? "/api/admin/dns"
-          : isEdit
-            ? `/api/dns/${record!.id}`
-            : "/api/dns";
-
-      const res = await fetch(targetUrl, {
-        method: isEdit ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const resData = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const errMsg = resData.error || `Failed to ${isEdit ? "update" : "add"} record (${res.status})`;
-        setFormError(errMsg);
-        setUpgradeUrl(
-          resData.upgradeUrl ||
-            (res.status === 429 || res.status === 403 ? "/dashboard/upgrade" : null),
-        );
-        throw new Error(errMsg);
-      }
-
-      toast({
-        title: isEdit ? "Record updated" : "Record added",
-        variant: "success",
-      });
-      onOpenChange(false);
-      onSaved(resData.record);
+      await submitPayload(buildSubmitPayload());
     } catch (err) {
       const message =
         err instanceof Error
@@ -618,6 +676,32 @@ export function DnsRecordFormModal({
       toast({ title: "Error", description: message, variant: "destructive" });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRemoveConflictsAndSave = async () => {
+    if (!activeConflict) return;
+    const deletable = activeConflict.conflicts.filter((c) => c.canDeleteViaSubdns && c.id);
+    if (deletable.length === 0) return;
+
+    setResolvingConflict(true);
+    setFormError("");
+    try {
+      for (const item of deletable) {
+        const delRes = await fetch(`/api/dns/${item.id}`, { method: "DELETE" });
+        if (!delRes.ok) {
+          const delData = await delRes.json().catch(() => ({}));
+          throw new Error(delData.error || `Could not delete conflicting ${item.type} record.`);
+        }
+      }
+      setServerConflict(null);
+      await submitPayload(buildSubmitPayload());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed resolving CNAME conflict";
+      setFormError(msg);
+      toast({ title: "Conflict fix failed", description: msg, variant: "destructive" });
+    } finally {
+      setResolvingConflict(false);
     }
   };
 
@@ -815,11 +899,12 @@ export function DnsRecordFormModal({
               subdomainName={effectiveSubName}
               onSelect={(p) => {
                 setType(p.type);
-                setName("@");
+                setName(p.name || "@");
                 setContent(p.content);
                 setTtl(String(p.ttl ?? "1"));
                 setPriority(p.priority != null ? String(p.priority) : "10");
-                setProxied(isProxiableRecordType(p.type) ? p.proxied : false);
+                setProxied(false);
+                setServerConflict(null);
                 setTouched(true);
                 setFormError("");
               }}
@@ -866,7 +951,9 @@ export function DnsRecordFormModal({
                 className="font-mono"
               />
               <p className="text-xs text-muted-foreground">
-                {upperType === "NS" ? (
+                {nameError ? (
+                  <span className="text-danger">{nameError}</span>
+                ) : upperType === "NS" ? (
                   <>
                     Child names only (e.g. <span className="font-mono">sub.{baseHost}</span>);{" "}
                     <span className="font-mono">@</span> stays with Delegated mode.
@@ -2442,6 +2529,58 @@ export function DnsRecordFormModal({
 
           {touched && !validation.valid && !formError && validation.error && (
             <p className="text-xs text-muted-foreground">{validation.error}</p>
+          )}
+
+          {activeConflict && (
+            <div className="space-y-3 rounded-2xl border border-warning/40 bg-warning-muted px-4 py-3 text-sm text-foreground">
+              <div className="space-y-1">
+                <p className="font-medium text-warning">CNAME Conflict Detected</p>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {activeConflict.plainExplanation}
+                </p>
+              </div>
+              {activeConflict.conflicts.length > 0 && (
+                <div className="space-y-1 rounded-xl border border-border bg-card/80 p-2.5 text-xs">
+                  {activeConflict.conflicts.map((c, idx) => (
+                    <div key={`${c.id || c.cloudflareId || idx}`} className="flex flex-wrap items-center justify-between gap-2 font-mono">
+                      <span>
+                        <strong className="text-warning">{c.type}</strong> {c.fqdn}
+                      </span>
+                      <span className="truncate text-muted-foreground">{c.content}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {apiEndpoint === "/api/dns" && activeConflict.conflicts.some((c) => c.canDeleteViaSubdns && c.id) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    onClick={handleRemoveConflictsAndSave}
+                    disabled={resolvingConflict || loading || !validation.valid}
+                  >
+                    {resolvingConflict && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Remove conflicting record(s) &amp; save
+                  </Button>
+                )}
+                {!isEdit && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setName(activeConflict.suggestedChild || "www");
+                      setServerConflict(null);
+                      setFormError("");
+                      setTouched(true);
+                    }}
+                  >
+                    Use &ldquo;{activeConflict.suggestedChild || "www"}&rdquo; instead
+                  </Button>
+                )}
+              </div>
+            </div>
           )}
 
           {formError && (

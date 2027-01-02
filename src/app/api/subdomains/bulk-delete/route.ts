@@ -4,6 +4,7 @@ import { deleteDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import { deleteSubdomainRows } from "@/lib/subdomain-delete";
+import { cleanupDomainVerificationsForSubdomains } from "@/lib/platform-verifications";
 
 export async function POST(req: NextRequest) {
   const auth = await resolveAuthContext(req);
@@ -96,6 +97,11 @@ export async function POST(req: NextRequest) {
     }
 
     const subIds = subdomains.map((s) => s.id);
+    await cleanupDomainVerificationsForSubdomains({
+      subdomainIds: subIds,
+      mode: "delete",
+      deleteDnsRecord,
+    });
     const dbDel = await deleteSubdomainRows(subIds);
     if (!dbDel.ok) {
       return NextResponse.json({ error: dbDel.error }, { status: 500 });

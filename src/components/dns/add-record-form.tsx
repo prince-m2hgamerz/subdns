@@ -5,15 +5,19 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DnsRecordFormModal } from "./dns-record-form-modal";
 
+import type { DnsRecord } from "./types";
+
 export function AddRecordForm({
   subdomainId,
   subdomainName,
   domain,
+  existingRecords,
   onAdded,
 }: {
   subdomainId: string;
   subdomainName: string;
   domain?: string;
+  existingRecords?: DnsRecord[];
   onAdded: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -41,6 +45,7 @@ export function AddRecordForm({
           subdomainId={subdomainId}
           subdomainName={subdomainName}
           domain={domain}
+          existingRecords={existingRecords}
           onSaved={onAdded}
         />
       )}

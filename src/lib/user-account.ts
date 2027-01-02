@@ -1,6 +1,7 @@
 import "server-only";
 import { supabase } from "./supabase";
 import { deleteDnsRecord } from "./cloudflare";
+import { cleanupDomainVerificationsForSubdomains } from "./platform-verifications";
 
 export async function deleteUserAccount(userId: string): Promise<{ success: boolean; error?: string }> {
   const tables = ["subscriptions", "api_keys"] as const;
@@ -39,6 +40,12 @@ export async function deleteUserAccount(userId: string): Promise<{ success: bool
         }
       }
     }
+
+    await cleanupDomainVerificationsForSubdomains({
+      subdomainIds: subdomains.map((s) => s.id),
+      mode: "delete",
+      deleteDnsRecord,
+    });
   }
 
   const { error: subdomainErr } = await supabase.from("subdomains").delete().eq("user_id", userId);

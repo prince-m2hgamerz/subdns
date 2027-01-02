@@ -6,6 +6,7 @@ import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import { hasUnresolvedAbuseFlags, inspectDnsTargetSafety } from "@/lib/abuse-detection";
 import { isCloudflareRecordMissingError, validateDnsRecordInput } from "@/lib/dns-validation";
 import { deleteSubdomainRows } from "@/lib/subdomain-delete";
+import { cleanupDomainVerificationsForSubdomains } from "@/lib/platform-verifications";
 import { camelCaseKeys } from "@/lib/transform";
 import { validateNameservers } from "@/lib/validate-nameservers";
 import { notify } from "@/lib/notifications";
@@ -417,6 +418,12 @@ export async function DELETE(
         }
       }
     }
+
+    await cleanupDomainVerificationsForSubdomains({
+      subdomainIds: [id],
+      mode: "delete",
+      deleteDnsRecord: cloudflare.deleteDnsRecord,
+    });
 
     const dbDel = await deleteSubdomainRows([id]);
     if (!dbDel.ok) {

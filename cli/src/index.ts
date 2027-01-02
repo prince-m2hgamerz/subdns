@@ -697,7 +697,7 @@ dnsCmd
   .command("add <subdomainIdOrName>")
   .description("Add a DNS record (A, AAAA, CNAME, TXT, MX, NS, SRV, CAA)")
   .requiredOption("-t, --type <type>", "Record type")
-  .option("-n, --name <name>", "Host label relative to subdomain")
+  .option("-n, --name <name>", "Host name (@, short name e.g. resend._domainkey, subdomain name, or full FQDN)")
   .option("-c, --content <content>", "Record content/value")
   .option("-v, --value <value>", "Alias for --content")
   .option("--data <json>", "Structured record data JSON (e.g. SRV/CAA fields)")
@@ -756,7 +756,7 @@ dnsCmd
           ttl: Number(opts.ttl ?? 1) || 1,
           proxied: Boolean(opts.proxied),
         };
-        if (opts.name) payload.name = opts.name;
+        if (opts.name !== undefined) payload.name = opts.name;
         if (opts.priority !== undefined) payload.priority = Number(opts.priority);
         if (opts.leaseDays !== undefined) payload.leaseDays = Number(opts.leaseDays);
         if (opts.staleWarnDays !== undefined) payload.staleWarnDays = Number(opts.staleWarnDays);
@@ -787,7 +787,7 @@ dnsCmd
 dnsCmd
   .command("update <recordId>")
   .description("Update an existing DNS record")
-  .option("-n, --name <name>", "Host label relative to subdomain")
+  .option("-n, --name <name>", "Host name (@, short name e.g. resend._domainkey, subdomain name, or full FQDN)")
   .option("-c, --content <content>", "New record value")
   .option("-v, --value <value>", "Alias for --content")
   .option("--data <json>", "Structured record data JSON")
@@ -881,6 +881,72 @@ dnsCmd
       handleError(err);
     }
   });
+
+dnsCmd
+  .command("verify <subdomain>")
+  .description("Add or list platform domain verifications (vercel or netlify)")
+  .option("-p, --provider <provider>", "Platform provider: vercel | netlify")
+  .option("-v, --value <value>", "Verification string copied from platform (e.g. vc-domain-verify=<host>,<token>)")
+  .option("--rm <verificationId>", "Delete your verification record by ID")
+  .option("--json", "Output JSON")
+  .action(
+    async (
+      subdomainIdOrName: string,
+      opts: { provider?: string; value?: string; rm?: string; json?: boolean },
+    ) => {
+      try {
+        const sub = await resolveSubdomain(subdomainIdOrName);
+        if (opts.rm) {
+          await api.delete(
+            `/api/subdomains/${encodeURIComponent(sub.id)}/verifications/${encodeURIComponent(opts.rm)}`,
+          );
+          if (opts.json) {
+            console.log(JSON.stringify({ deleted: true, id: opts.rm }));
+          } else {
+            console.log(chalk.green(`Deleted verification ${opts.rm}`));
+          }
+          return;
+        }
+        if (opts.provider && opts.value) {
+          const res = await api.post<{ verification: Record<string, unknown>; message?: string }>(
+            `/api/subdomains/${encodeURIComponent(sub.id)}/verifications`,
+            { provider: opts.provider, value: opts.value },
+          );
+          if (opts.json) {
+            console.log(JSON.stringify(res, null, 2));
+          } else {
+            console.log(chalk.green(res.message || "Verification submitted."));
+          }
+          return;
+        }
+        const res = await api.get<{ verifications: Array<Record<string, unknown>> }>(
+          `/api/subdomains/${encodeURIComponent(sub.id)}/verifications`,
+        );
+        if (opts.json) {
+          console.log(JSON.stringify(res, null, 2));
+          return;
+        }
+        printHeader("Platform Verifications", `${sub.name}.${sub.domain}`);
+        if (!res.verifications || res.verifications.length === 0) {
+          console.log(chalk.dim("No verification records found."));
+          return;
+        }
+        renderTable(
+          ["ID", "PROVIDER", "STATUS", "FQDN", "TARGET", "VALUE"],
+          res.verifications.map((v) => [
+            String(v.id || ""),
+            String(v.provider || ""),
+            String(v.status || ""),
+            String(v.fqdn || ""),
+            String(v.targetHostname || ""),
+            String(v.value || ""),
+          ]),
+        );
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
 
 dnsCmd
   .command("propagation <recordId>")

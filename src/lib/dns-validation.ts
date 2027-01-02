@@ -48,7 +48,10 @@ export type OwnedHostResolution =
 /**
  * Validates that a caller-supplied DNS record `name` stays strictly within
  * the owned `<subdomainName>.<rootDomain>` boundary (exact apex or valid child labels).
- * Prevents sibling subdomain writes, root-zone (`@` / `rootDomain`) writes, and prefix lookalikes.
+ * Supports `@` / blank (resolves to user's own subdomain apex), short single/multi-label
+ * child names (e.g. `www`, `resend._domainkey`), subdomain-suffixed names (`www.app`),
+ * and full hostnames within `<subdomainName>.<rootDomain>`.
+ * Prevents sibling subdomain writes, root-domain writes, and prefix lookalikes.
  */
 export function resolveOwnedSubdomainTarget(
   requestedName: string | undefined | null,
@@ -64,8 +67,12 @@ export function resolveOwnedSubdomainTarget(
   }
 
   const raw = requestedName.trim().toLowerCase();
+  if (raw === "@" || raw === "@.") {
+    return { ok: true, relativeName: sub, fqdn: baseFqdn };
+  }
+
   if (
-    raw === "@" ||
+    raw.includes("@") ||
     raw.includes("*") ||
     raw.includes("/") ||
     raw.includes("\\") ||
@@ -74,7 +81,7 @@ export function resolveOwnedSubdomainTarget(
   ) {
     return {
       ok: false,
-      error: "Invalid DNS record name: wildcards, '@', whitespace, and path characters are not allowed.",
+      error: "Invalid DNS record name: wildcards, embedded '@', whitespace, and path characters are not allowed.",
       status: 400,
     };
   }
@@ -84,36 +91,34 @@ export function resolveOwnedSubdomainTarget(
     return { ok: true, relativeName: sub, fqdn: baseFqdn };
   }
 
-  if (clean === root) {
-    return {
-      ok: false,
-      error: `Unauthorized DNS target "${clean}": root domain modifications are not permitted.`,
-      status: 403,
-    };
-  }
-
   let relativeName: string;
   let fqdn: string;
 
-  if (clean === sub || clean === baseFqdn) {
+  if (clean === root || clean.endsWith(`.${root}`)) {
+    if (clean === baseFqdn) {
+      relativeName = sub;
+      fqdn = baseFqdn;
+    } else if (clean.endsWith(`.${baseFqdn}`)) {
+      relativeName = clean.slice(0, -(root.length + 1));
+      fqdn = clean;
+    } else {
+      return {
+        ok: false,
+        error: `Unauthorized DNS target "${clean}": root domain and sibling subdomain modifications are not permitted.`,
+        status: 403,
+      };
+    }
+  } else if (clean === sub) {
     relativeName = sub;
     fqdn = baseFqdn;
-  } else if (clean.endsWith(`.${baseFqdn}`)) {
-    relativeName = clean.slice(0, -(root.length + 1));
-    fqdn = clean;
   } else if (clean.endsWith(`.${sub}`)) {
     relativeName = clean;
     fqdn = `${clean}.${root}`;
-  } else if (!clean.includes(".")) {
-    // Single relative child label (e.g. "www", "_verify") nests strictly under owned subdomain
+  } else {
+    // Short single or multi-label name (e.g. "www", "resend._domainkey", "_dmarc")
+    // nests strictly inside the user's owned subdomain.
     relativeName = `${clean}.${sub}`;
     fqdn = `${relativeName}.${root}`;
-  } else {
-    return {
-      ok: false,
-      error: `DNS record name "${clean}" is outside your owned subdomain "${baseFqdn}".`,
-      status: 403,
-    };
   }
 
   if (!isValidCanonicalFqdn(fqdn)) {

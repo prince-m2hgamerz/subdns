@@ -9,6 +9,7 @@ import { inspectDnsTargetSafety } from "@/lib/abuse-detection";
 import { logActivity } from "@/lib/activity";
 import { sendCustomAdminEmail, sendNotificationEmail } from "@/lib/email";
 import { getSettings, updateSetting } from "@/lib/settings-store";
+import { cleanupDomainVerificationsForSubdomains } from "@/lib/platform-verifications";
 
 export type ReputationCheckStatus = "malicious" | "clean" | "unchecked" | "error" | "review";
 
@@ -709,6 +710,13 @@ export async function takedownSubdomainRecords(params: {
     );
     await sb.from("dns_records").update({ status: "SUSPENDED" }).eq("subdomain_id", sub.id);
     await sb.from("subdomains").update({ status: "SUSPENDED" }).eq("id", sub.id);
+    await cleanupDomainVerificationsForSubdomains({
+      subdomainIds: [sub.id],
+      mode: "suspend",
+      supabase: sb,
+      deleteDnsRecord: delDns,
+      warnLog,
+    });
     return {
       ok: false,
       removedRecords: 0,
@@ -794,6 +802,16 @@ export async function takedownSubdomainRecords(params: {
       await updateSettingFn("reputation_pending_cf_deletes", JSON.stringify(pending.slice(-500)));
     } catch {}
   }
+
+  const verCleanup = await cleanupDomainVerificationsForSubdomains({
+    subdomainIds: [sub.id],
+    mode: "suspend",
+    supabase: sb,
+    deleteDnsRecord: delDns,
+    warnLog,
+  });
+  removedRecords += verCleanup.removedCount;
+  failedDeletions += verCleanup.failedCount;
 
   return { ok: true, removedRecords, failedDeletions };
 }

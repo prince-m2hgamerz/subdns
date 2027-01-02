@@ -38,6 +38,7 @@ const navItems = [
   { href: "/admin/subdomains", label: "Subdomains", icon: Globe },
   { href: "/admin/dns", label: "DNS Records", icon: Server },
   { href: "/admin/domains", label: "Domains", icon: Server },
+  { href: "/admin/verifications", label: "Verifications", icon: ShieldCheck },
   { href: "/admin/reserved", label: "Reserved Names", icon: Lock },
   { href: "/admin/activity", label: "Activity", icon: Activity },
   { href: "/admin/analytics", label: "Analytics", icon: BarChart3 },

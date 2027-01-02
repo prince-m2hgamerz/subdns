@@ -14,6 +14,10 @@ import {
   validateDnsRecordInput,
 } from "@/lib/dns-validation";
 import { buildDnsDryRunDiff, computeLeaseUpdateFields } from "@/lib/dns-ownership";
+import {
+  buildCnameConflictResponsePayload,
+  findCnameConflicts,
+} from "@/lib/dns-conflicts";
 import { inspectDnsTargetSafety } from "@/lib/abuse-detection";
 import { camelCaseKeys } from "@/lib/transform";
 import { notify } from "@/lib/notifications";
@@ -51,7 +55,7 @@ export async function PATCH(
 
   const { data: record } = await supabase
     .from("dns_records")
-    .select("*, subdomains!inner(user_id, name, domain, status)")
+    .select("*, subdomains!inner(user_id, name, domain, status, cloudflare_id)")
     .eq("id", id)
     .eq("subdomains.user_id", userId)
     .single();
@@ -226,6 +230,35 @@ export async function PATCH(
     clearLease,
   });
 
+  if (subInfo) {
+    const { data: siblingRecords } = await supabase
+      .from("dns_records")
+      .select("id, type, name, content, cloudflare_id, managed_by_subdns")
+      .eq("subdomain_id", record.subdomain_id);
+
+    const conflicts = findCnameConflicts({
+      proposedType: recordType,
+      targetName: nextName,
+      subdomainName: subInfo.name,
+      rootDomain: subInfo.domain,
+      records: siblingRecords || [],
+      excludeRecordId: id,
+      excludeCloudflareId: record.cloudflare_id ? String(record.cloudflare_id) : undefined,
+    });
+    if (conflicts.length > 0) {
+      return NextResponse.json(
+        buildCnameConflictResponsePayload({
+          proposedType: recordType,
+          fqdn,
+          subdomainName: subInfo.name,
+          rootDomain: subInfo.domain,
+          conflicts,
+        }),
+        { status: 409 },
+      );
+    }
+  }
+
   if (dryRun) {
     const unchanged =
       nextName === record.name &&
@@ -381,7 +414,7 @@ export async function DELETE(
 
   const { data: record } = await supabase
     .from("dns_records")
-    .select("*, subdomains!inner(user_id, name, domain, status)")
+    .select("*, subdomains!inner(user_id, name, domain, status, cloudflare_id)")
     .eq("id", id)
     .eq("subdomains.user_id", userId)
     .single();
@@ -391,8 +424,8 @@ export async function DELETE(
   }
 
   const subInfo = Array.isArray(record.subdomains)
-    ? (record.subdomains[0] as { name: string; domain: string; status?: string } | undefined)
-    : (record.subdomains as { name: string; domain: string; status?: string } | undefined);
+    ? (record.subdomains[0] as { name: string; domain: string; status?: string; cloudflare_id?: string | null } | undefined)
+    : (record.subdomains as { name: string; domain: string; status?: string; cloudflare_id?: string | null } | undefined);
 
   if (subInfo?.status === "SUSPENDED") {
     return NextResponse.json(
@@ -450,6 +483,12 @@ export async function DELETE(
     const { error: delError } = await supabase.from("dns_records").delete().eq("id", id);
     if (delError) {
       return NextResponse.json({ error: delError.message }, { status: 500 });
+    }
+    if (record.cloudflare_id && subInfo?.cloudflare_id === record.cloudflare_id) {
+      await supabase
+        .from("subdomains")
+        .update({ cloudflare_id: "" })
+        .eq("id", record.subdomain_id);
     }
     const subdomainName = subInfo ? `${subInfo.name}.${subInfo.domain}` : String(record.name);
 

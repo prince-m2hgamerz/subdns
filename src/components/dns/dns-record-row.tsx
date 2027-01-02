@@ -40,6 +40,7 @@ export function DnsRecordRow({
   subdomainName,
   domain,
   rootDomain,
+  existingRecords,
   selected,
   onToggleSelect,
   onEdit,
@@ -49,6 +50,7 @@ export function DnsRecordRow({
   subdomainName: string;
   domain: string;
   rootDomain?: string;
+  existingRecords?: DnsRecord[];
   selected: boolean;
   onToggleSelect: (id: string) => void;
   onEdit: () => void;
@@ -247,6 +249,7 @@ export function DnsRecordRow({
           record={record}
           subdomainName={subdomainName}
           domain={rootDomain || domain.replace(`${subdomainName}.`, "")}
+          existingRecords={existingRecords}
           onSaved={() => { setEditing(false); onEdit(); }}
           onCancel={() => setEditing(false)}
         />

@@ -12,7 +12,8 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/state";
 import { toast } from "@/components/ui/use-toast";
 import { AddRecordForm } from "@/components/dns/add-record-form";
 import { DnsRecordRow } from "@/components/dns/dns-record-row";
-import type { Subdomain } from "@/components/dns/types";
+import { PlatformSetupPanel } from "@/components/dns/platform-setup-panel";
+import type { DomainVerification, Subdomain } from "@/components/dns/types";
 
 export default function SubdomainDetailPage() {
   const router = useRouter();
@@ -20,6 +21,7 @@ export default function SubdomainDetailPage() {
   const id = params.id as string;
 
   const [subdomain, setSubdomain] = useState<Subdomain | null>(null);
+  const [verifications, setVerifications] = useState<DomainVerification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -48,10 +50,17 @@ export default function SubdomainDetailPage() {
 
   const fetchSubdomain = useCallback(async () => {
     try {
-      const res = await fetch(`/api/subdomains/${id}`);
-      if (!res.ok) throw new Error("Not found");
-      const data = await res.json();
+      const [subRes, verRes] = await Promise.all([
+        fetch(`/api/subdomains/${id}`),
+        fetch(`/api/subdomains/${id}/verifications`),
+      ]);
+      if (!subRes.ok) throw new Error("Not found");
+      const data = await subRes.json();
       setSubdomain(data.subdomain);
+      if (verRes.ok) {
+        const verData = await verRes.json().catch(() => ({}));
+        setVerifications(Array.isArray(verData.verifications) ? verData.verifications : []);
+      }
     } catch {
       setError("Failed to load subdomain");
     } finally {
@@ -61,10 +70,16 @@ export default function SubdomainDetailPage() {
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/subdomains/${id}`)
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Not found"))))
-      .then((data) => {
-        if (active) setSubdomain(data.subdomain);
+    Promise.all([
+      fetch(`/api/subdomains/${id}`).then((res) => (res.ok ? res.json() : Promise.reject(new Error("Not found")))),
+      fetch(`/api/subdomains/${id}/verifications`)
+        .then((res) => (res.ok ? res.json() : { verifications: [] }))
+        .catch(() => ({ verifications: [] })),
+    ])
+      .then(([data, verData]) => {
+        if (!active) return;
+        setSubdomain(data.subdomain);
+        setVerifications(Array.isArray(verData?.verifications) ? verData.verifications : []);
       })
       .catch(() => {
         if (active) setError("Failed to load subdomain");
@@ -267,63 +282,76 @@ export default function SubdomainDetailPage() {
       )}
 
       {subdomain.dnsMode === "STANDARD" && (
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between gap-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Globe className="h-4 w-4" /> DNS Records
-            </CardTitle>
-            <AddRecordForm
-              subdomainId={id}
-              subdomainName={subdomain.name}
-              domain={subdomain.domain}
-              onAdded={fetchSubdomain}
-            />
-          </CardHeader>
-          <CardContent className="p-0">
-            {subdomain.dnsRecords.length === 0 ? (
-              <div className="p-6">
-                <EmptyState
-                  icon={Globe}
-                  title="No DNS records yet"
-                  description="Add your first A, AAAA, CNAME, or TXT record above."
-                />
-              </div>
-            ) : (
-              <div>
-                {selectedIds.size > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-5 py-3">
-                    <Button variant="destructive" size="sm" onClick={handleBulkDelete} disabled={bulkDeleting}>
-                      {bulkDeleting ? "Deleting..." : `Delete Selected (${selectedIds.size})`}
-                    </Button>
-                    <Button variant="secondary" size="sm" onClick={() => setSelectedIds(new Set())}>
-                      Clear Selection
-                    </Button>
-                  </div>
-                )}
-                <div className="flex items-center gap-3 border-b border-border bg-surface px-5 py-2.5 text-xs font-medium text-muted-foreground">
-                  <Checkbox
-                    checked={subdomain.dnsRecords.length > 0 && selectedIds.size === subdomain.dnsRecords.length}
-                    onCheckedChange={toggleSelectAll}
+        <>
+          <PlatformSetupPanel
+            subdomainId={id}
+            subdomainName={subdomain.name}
+            domain={subdomain.domain}
+            existingRecords={subdomain.dnsRecords}
+            verifications={verifications}
+            onChanged={fetchSubdomain}
+          />
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between gap-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Globe className="h-4 w-4" /> DNS Records
+              </CardTitle>
+              <AddRecordForm
+                subdomainId={id}
+                subdomainName={subdomain.name}
+                domain={subdomain.domain}
+                existingRecords={subdomain.dnsRecords}
+                onAdded={fetchSubdomain}
+              />
+            </CardHeader>
+            <CardContent className="p-0">
+              {subdomain.dnsRecords.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState
+                    icon={Globe}
+                    title="No DNS records yet"
+                    description="Add your first A, AAAA, CNAME, or TXT record above."
                   />
-                  <span>Select all</span>
                 </div>
-                {subdomain.dnsRecords.map((record) => (
-                  <DnsRecordRow
-                    key={record.id}
-                    record={record}
-                    subdomainName={subdomain.name}
-                    domain={`${subdomain.name}.${subdomain.domain}`}
-                    rootDomain={subdomain.domain}
-                    selected={selectedIds.has(record.id)}
-                    onToggleSelect={toggleSelect}
-                    onEdit={fetchSubdomain}
-                    onDelete={fetchSubdomain}
-                  />
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+              ) : (
+                <div>
+                  {selectedIds.size > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-5 py-3">
+                      <Button variant="destructive" size="sm" onClick={handleBulkDelete} disabled={bulkDeleting}>
+                        {bulkDeleting ? "Deleting..." : `Delete Selected (${selectedIds.size})`}
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={() => setSelectedIds(new Set())}>
+                        Clear Selection
+                      </Button>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-3 border-b border-border bg-surface px-5 py-2.5 text-xs font-medium text-muted-foreground">
+                    <Checkbox
+                      checked={subdomain.dnsRecords.length > 0 && selectedIds.size === subdomain.dnsRecords.length}
+                      onCheckedChange={toggleSelectAll}
+                    />
+                    <span>Select all</span>
+                  </div>
+                  {subdomain.dnsRecords.map((record) => (
+                    <DnsRecordRow
+                      key={record.id}
+                      record={record}
+                      subdomainName={subdomain.name}
+                      domain={`${subdomain.name}.${subdomain.domain}`}
+                      rootDomain={subdomain.domain}
+                      existingRecords={subdomain.dnsRecords}
+                      selected={selectedIds.has(record.id)}
+                      onToggleSelect={toggleSelect}
+                      onEdit={fetchSubdomain}
+                      onDelete={fetchSubdomain}
+                    />
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </>
       )}
 
       <Card>

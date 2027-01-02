@@ -643,7 +643,7 @@ async function runTests() {
     );
     assert.equal(crossRes.status, 403);
 
-    // Root-zone write via "@"
+    // "@" resolves inside user's owned subdomain (alpha.example.com), NEVER root domain (example.com)
     const apexRes = await dnsRoute.POST(
       new Request("http://localhost/api/dns", {
         method: "POST",
@@ -656,7 +656,26 @@ async function runTests() {
         }),
       }),
     );
-    assert.equal(apexRes.status, 400);
+    assert.equal(apexRes.status, 201);
+    const apexJson = await apexRes.json();
+    assert.equal(apexJson.record.name, "alpha");
+    // Remove that test record so later tests start clean
+    cfCalls.length = 0;
+
+    // Embedded "@" still rejected 400
+    const embeddedAtRes = await dnsRoute.POST(
+      new Request("http://localhost/api/dns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subdomainId: "sub-alpha",
+          type: "A",
+          name: "bad@alpha",
+          content: "198.51.100.1",
+        }),
+      }),
+    );
+    assert.equal(embeddedAtRes.status, 400);
 
     // Root-zone write via root domain FQDN
     const rootRes = await dnsRoute.POST(
