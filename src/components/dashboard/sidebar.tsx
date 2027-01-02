@@ -22,6 +22,7 @@ import {
   Bot,
   LifeBuoy,
   Lock,
+  Clock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/logo";
@@ -31,6 +32,7 @@ const links = [
   { href: "/dashboard", icon: LayoutDashboard, label: "Overview" },
   { href: "/dashboard/subdomains", icon: Globe, label: "Subdomains" },
   { href: "/dashboard/ddns", icon: RefreshCw, label: "Dynamic DNS" },
+  { href: "/dashboard/stale-records", icon: Clock, label: "Stale Records" },
   { href: "/dashboard/domains", icon: Globe, label: "Custom Domains" },
   { href: "/dashboard/activity", icon: Activity, label: "Activity" },
   { href: "/dashboard/analytics", icon: BarChart3, label: "DNS Analytics" },

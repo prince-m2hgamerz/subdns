@@ -3,6 +3,8 @@ import { supabase } from "@/lib/supabase";
 import { logActivity } from "@/lib/activity";
 import { requireAdmin } from "@/lib/admin-auth-guard";
 import { sanitizeSearchTerm } from "@/lib/utils";
+import { deleteDnsRecord } from "@/lib/cloudflare";
+import { notify } from "@/lib/notifications";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAdmin();
@@ -52,10 +54,20 @@ export async function PATCH(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.allowed) return auth.response;
 
-  const { id, reviewStatus, reviewNote } = await req.json();
+  const { id, reviewStatus, reviewNote, takedown, banUser } = await req.json();
 
   if (!id || !reviewStatus || !["approved", "rejected"].includes(reviewStatus)) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  }
+
+  const { data: flag } = await supabase
+    .from("abuse_flags")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (!flag) {
+    return NextResponse.json({ error: "Abuse flag not found" }, { status: 404 });
   }
 
   const { error } = await supabase
@@ -72,12 +84,83 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Failed to update abuse flag" }, { status: 500 });
   }
 
+  let suspendedSubdomain = false;
+  let removedRecords = 0;
+
+  if (reviewStatus === "rejected" && takedown !== false) {
+    const { data: subs } = await supabase
+      .from("subdomains")
+      .select("id, name, domain, user_id, cloudflare_id, dns_records(id, cloudflare_id)")
+      .eq("name", flag.subdomain_name)
+      .eq("domain", flag.target_domain);
+
+    if (Array.isArray(subs) && subs.length > 0) {
+      const { data: rootDomain } = await supabase
+        .from("root_domains")
+        .select("zone_id")
+        .eq("domain", flag.target_domain)
+        .maybeSingle();
+      const zoneId = rootDomain?.zone_id || undefined;
+
+      for (const sub of subs) {
+        const cfIds = new Set<string>();
+        if (sub.cloudflare_id) cfIds.add(sub.cloudflare_id);
+        for (const rec of sub.dns_records || []) {
+          if (rec.cloudflare_id) cfIds.add(rec.cloudflare_id);
+        }
+
+        for (const cfId of cfIds) {
+          try {
+            await deleteDnsRecord(cfId, zoneId);
+            removedRecords += 1;
+          } catch {
+            // Best-effort cleanup of already-absent CF records
+          }
+        }
+
+        await supabase
+          .from("dns_records")
+          .update({ status: "SUSPENDED" })
+          .eq("subdomain_id", sub.id);
+        await supabase
+          .from("subdomains")
+          .update({ status: "SUSPENDED" })
+          .eq("id", sub.id);
+        suspendedSubdomain = true;
+      }
+    }
+
+    if (banUser && flag.user_id) {
+      await supabase
+        .from("users")
+        .update({ is_banned: true })
+        .eq("id", flag.user_id);
+      try {
+        await notify(flag.user_id, "account_banned", {
+          reason: reviewNote || `DNS abuse takedown for ${flag.subdomain_name}.${flag.target_domain}`,
+        });
+      } catch {}
+    }
+  }
+
   await logActivity({
     userId: auth.userId,
     event: "SECURITY_EVENT",
-    description: `Abuse flag ${reviewStatus}: ${id}`,
-    metadata: { abuseFlagId: id, reviewStatus, reviewNote },
+    description: `Abuse flag ${reviewStatus}: ${id}${suspendedSubdomain ? ` (suspended & removed ${removedRecords} DNS records)` : ""}`,
+    metadata: {
+      abuseFlagId: id,
+      reviewStatus,
+      reviewNote,
+      suspendedSubdomain,
+      removedRecords,
+      bannedUser: Boolean(banUser),
+    },
   });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({
+    ok: true,
+    suspendedSubdomain,
+    removedRecords,
+    bannedUser: Boolean(banUser),
+  });
 }

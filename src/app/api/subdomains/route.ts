@@ -13,6 +13,7 @@ import {
   checkAbuseVelocity,
   scoreTargetDomain,
   computeVerdict,
+  inspectDnsTargetSafety,
 } from "@/lib/abuse-detection";
 import { getSettings } from "@/lib/settings-store";
 import { classifyAbuse } from "@/lib/abuse-llm";
@@ -215,7 +216,41 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const nameSignals = scoreSubdomainName(name, domain, null);
+  if (dnsMode !== "DELEGATED" && target) {
+    const targetSafety = inspectDnsTargetSafety({
+      type,
+      name,
+      content: target,
+      targetDomain: domain,
+    });
+    if (!targetSafety.allowed) {
+      try {
+        await supabase.from("abuse_flags").insert({
+          subdomain_name: name,
+          target_domain: domain,
+          user_id: userId,
+          score: targetSafety.score,
+          signals: targetSafety.signals,
+          verdict: "block",
+          review_status: "pending",
+        });
+        await logActivity({
+          userId,
+          event: "SECURITY_EVENT",
+          description: `Blocked unsafe DNS target on "${name}.${domain}": ${targetSafety.reason}`,
+          metadata: { name, domain, type, target, signals: targetSafety.signals },
+          ip: req.headers.get("x-forwarded-for") ?? undefined,
+          userAgent: req.headers.get("user-agent") ?? undefined,
+        });
+      } catch {}
+      return NextResponse.json(
+        { error: targetSafety.reason || "Unsafe DNS target blocked by security moderation." },
+        { status: 403 },
+      );
+    }
+  }
+
+  const nameSignals = scoreSubdomainName(name, domain, target || null);
   const velocitySignals = await checkAbuseVelocity(userId);
   const targetSignals = scoreTargetDomain(domain);
   const allSignals = [...nameSignals, ...velocitySignals, ...targetSignals];

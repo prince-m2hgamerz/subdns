@@ -14,6 +14,8 @@ export interface DnsTokenPolicy {
   allowedDomains?: string[];
   allowedHostnames?: string[];
   allowedPrefixes?: string[];
+  lockedHostnames?: string[];
+  lockSubdomainApex?: boolean;
   allowedRecordTypes?: string[];
   allowedOperations?: DnsOperation[];
   allowWildcardCerts?: boolean;
@@ -61,6 +63,7 @@ export function sanitizeDnsPolicy(raw: unknown): DnsTokenPolicy {
   const allowedDomains = parseList(obj.allowedDomains)?.map(normalizeDnsName);
   const allowedHostnames = parseList(obj.allowedHostnames)?.map(normalizeDnsName);
   const allowedPrefixes = parseList(obj.allowedPrefixes)?.map(normalizeDnsName);
+  const lockedHostnames = parseList(obj.lockedHostnames)?.map(normalizeDnsName);
   const allowedRecordTypes = parseList(obj.allowedRecordTypes)?.map((t) => t.toUpperCase());
 
   const policy: DnsTokenPolicy = {};
@@ -68,6 +71,8 @@ export function sanitizeDnsPolicy(raw: unknown): DnsTokenPolicy {
   if (allowedDomains) policy.allowedDomains = allowedDomains;
   if (allowedHostnames) policy.allowedHostnames = allowedHostnames;
   if (allowedPrefixes) policy.allowedPrefixes = allowedPrefixes;
+  if (lockedHostnames) policy.lockedHostnames = lockedHostnames;
+  if (obj.lockSubdomainApex === true) policy.lockSubdomainApex = true;
   if (allowedRecordTypes) policy.allowedRecordTypes = allowedRecordTypes;
   if (validOps && validOps.length > 0) policy.allowedOperations = validOps;
   if (obj.allowWildcardCerts === true) policy.allowWildcardCerts = true;
@@ -83,6 +88,8 @@ function policyHasConstraints(policy: DnsTokenPolicy, scopes: string[]): boolean
       policy.allowedDomains?.length ||
       policy.allowedHostnames?.length ||
       policy.allowedPrefixes?.length ||
+      policy.lockedHostnames?.length ||
+      policy.lockSubdomainApex ||
       policy.allowedRecordTypes?.length ||
       policy.allowedOperations?.length,
   );
@@ -372,6 +379,40 @@ export async function authorizeTokenScope(
 
       if (!exactMatch && !prefixMatch) {
         return deny(`Hostname "${candidateHost}" is outside this API key's allowed hostnames/prefixes`);
+      }
+    }
+
+    // Per-prefix apex & explicit hostname write locks (protects project apex from staging app tokens)
+    if (check.operation !== "READ") {
+      if (
+        policy.lockedHostnames?.some((locked) => {
+          const cleanLocked = normalizeDnsName(locked);
+          return (
+            candidateHost === cleanLocked ||
+            (check.resource === "certificates" &&
+              candidateHost === `_acme-challenge.${cleanLocked}`)
+          );
+        })
+      ) {
+        return deny(`Hostname "${candidateHost}" is locked against mutations by this API key policy`);
+      }
+
+      if (
+        policy.lockSubdomainApex &&
+        check.resource !== "certificates" &&
+        policy.allowedPrefixes?.some((prefix) => {
+          const cleanPrefix = normalizeDnsName(prefix);
+          const anchored = cleanPrefix.includes(".")
+            ? cleanPrefix
+            : normalizedDomain
+              ? `${cleanPrefix}.${normalizedDomain}`
+              : "";
+          return Boolean(anchored && candidateHost === anchored);
+        })
+      ) {
+        return deny(
+          `Apex record "${candidateHost}" is locked by lockSubdomainApex; only child/challenge records may be modified`,
+        );
       }
     }
   }

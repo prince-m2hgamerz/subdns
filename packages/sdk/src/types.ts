@@ -100,6 +100,12 @@ export interface CreateDnsRecordParams {
   ttl?: number;
   priority?: number;
   proxied?: boolean;
+  dryRun?: boolean;
+  adopt?: boolean;
+  leaseHours?: number;
+  leaseDays?: number;
+  staleWarnDays?: number;
+  autoDeleteStale?: boolean;
 }
 
 export interface UpdateDnsRecordParams {
@@ -109,6 +115,12 @@ export interface UpdateDnsRecordParams {
   ttl?: number;
   priority?: number;
   proxied?: boolean;
+  dryRun?: boolean;
+  leaseHours?: number;
+  leaseDays?: number;
+  staleWarnDays?: number;
+  autoDeleteStale?: boolean;
+  clearLease?: boolean;
 }
 
 export interface DnsPropagationResult {
@@ -128,6 +140,8 @@ export interface DnsTokenPolicy {
   allowedDomains?: string[];
   allowedHostnames?: string[];
   allowedPrefixes?: string[];
+  lockedHostnames?: string[];
+  lockSubdomainApex?: boolean;
   allowedRecordTypes?: string[];
   allowedOperations?: Array<"CREATE" | "READ" | "UPDATE" | "DELETE">;
   allowRootZoneAccess?: boolean;
@@ -312,6 +326,12 @@ export interface DdnsUpdateParams {
   hostname: string;
   /** Target IPv4/IPv6 address, or `"AUTO"` / omitted to use caller IP. */
   ip?: string;
+  dryRun?: boolean;
+  adopt?: boolean;
+  leaseHours?: number;
+  leaseDays?: number;
+  staleWarnDays?: number;
+  autoDeleteStale?: boolean;
 }
 
 export interface DdnsUpdateResult {

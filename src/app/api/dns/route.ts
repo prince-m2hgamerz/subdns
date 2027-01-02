@@ -1,9 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { createDnsRecord, detectDuplicateRecords, validateDnsRecord } from "@/lib/cloudflare";
+import {
+  createDnsRecord,
+  detectDuplicateRecords,
+  listDnsRecords,
+  updateDnsRecord,
+  validateDnsRecord,
+} from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
 import { resolveOwnedSubdomainTarget } from "@/lib/dns-validation";
+import {
+  buildDnsDryRunDiff,
+  classifyCloudflareRecordOwnership,
+  computeLeaseUpdateFields,
+} from "@/lib/dns-ownership";
+import { inspectDnsTargetSafety } from "@/lib/abuse-detection";
 import { camelCaseKeys } from "@/lib/transform";
 import { getEffectiveUserPlan } from "@/lib/subscription";
 import { planLimitResponse } from "@/lib/limit-errors";
@@ -16,7 +28,26 @@ export async function POST(req: NextRequest) {
   }
   const userId = auth.context.userId;
 
-  const { subdomainId, type, name, content, ttl = 1, priority, proxied = false } = await req.json();
+  const urlObj = new URL(req.url);
+  const body = await req.json();
+  const {
+    subdomainId,
+    type,
+    name,
+    content,
+    ttl = 1,
+    priority,
+    proxied = false,
+    dryRun: bodyDryRun,
+    adopt: bodyAdopt,
+    leaseHours,
+    leaseDays,
+    staleWarnDays,
+    autoDeleteStale,
+  } = body;
+
+  const dryRun = bodyDryRun === true || urlObj.searchParams.get("dryRun") === "true";
+  const adopt = bodyAdopt === true || urlObj.searchParams.get("adopt") === "true";
 
   if (!subdomainId || !type || !content) {
     return NextResponse.json(
@@ -78,6 +109,38 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: perm.error }, { status: perm.status });
   }
 
+  // Malware, internal/metadata IP, and phishing forwarder moderation check before Cloudflare
+  const targetSafety = inspectDnsTargetSafety({
+    type: normalizedType,
+    name: hostResolution.relativeName,
+    content: String(content),
+    targetDomain: subdomain.domain,
+  });
+  if (!targetSafety.allowed) {
+    try {
+      await supabase.from("abuse_flags").insert({
+        subdomain_name: subdomain.name,
+        target_domain: subdomain.domain,
+        user_id: userId,
+        score: targetSafety.score,
+        signals: targetSafety.signals,
+        verdict: "block",
+        review_status: "pending",
+      });
+      await logActivity({
+        userId,
+        subdomainId,
+        event: "SECURITY_EVENT",
+        description: `Blocked unsafe DNS record on ${hostResolution.fqdn}: ${targetSafety.reason}`,
+        metadata: { fqdn: hostResolution.fqdn, type: normalizedType, content, signals: targetSafety.signals },
+      });
+    } catch {}
+    return NextResponse.json(
+      { error: targetSafety.reason || "DNS record target blocked by security moderation." },
+      { status: 403 },
+    );
+  }
+
   if ((recordCount ?? 0) >= plan.maxDnsRecords) {
     return planLimitResponse({
       resource: "DNS Records",
@@ -89,47 +152,190 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const isDuplicate = await detectDuplicateRecords(
-    normalizedType,
-    hostResolution.relativeName,
-    content,
-    zoneId,
+  // Ownership check: inspect Cloudflare for pre-existing unmanaged records at this name & type
+  const [{ data: trackedRows }, cfExistingRes] = await Promise.all([
+    supabase
+      .from("dns_records")
+      .select("id, cloudflare_id, managed_by_subdns")
+      .eq("subdomain_id", subdomainId),
+    listDnsRecords({ type: normalizedType, name: hostResolution.fqdn }, zoneId).catch(() => ({
+      result: [],
+    })),
+  ]);
+
+  const matchingCf = (cfExistingRes.result || []).find(
+    (r) =>
+      r.name.toLowerCase() === hostResolution.fqdn.toLowerCase() ||
+      r.name.toLowerCase() === hostResolution.relativeName.toLowerCase(),
   );
+  const ownershipStatus = classifyCloudflareRecordOwnership({
+    cfRecordId: matchingCf?.id,
+    subdomainCloudflareId: subdomain.cloudflare_id,
+    trackedRows: trackedRows || [],
+  });
+
+  const leaseFields = computeLeaseUpdateFields({
+    leaseHours,
+    leaseDays,
+    staleWarnDays,
+    autoDeleteStale,
+  });
+
+  if (matchingCf && ownershipStatus === "unmanaged") {
+    if (dryRun) {
+      return NextResponse.json(
+        buildDnsDryRunDiff({
+          action: adopt ? "adopt_and_update" : "blocked_unmanaged",
+          ownershipStatus: "unmanaged",
+          fqdn: hostResolution.fqdn,
+          type: normalizedType,
+          before: {
+            cloudflareId: matchingCf.id,
+            content: matchingCf.content,
+            ttl: matchingCf.ttl,
+            proxied: matchingCf.proxied,
+          },
+          after: {
+            content: String(content),
+            ttl,
+            proxied,
+            leaseExpiresAt: (leaseFields.lease_expires_at as string | undefined) ?? null,
+          },
+          warnings: adopt
+            ? [`Will adopt existing unmanaged Cloudflare record (${matchingCf.id}) into SubDNS tracking.`]
+            : [
+                `Unmanaged Cloudflare ${normalizedType} record (${matchingCf.id}) already exists for ${hostResolution.fqdn}. Pass adopt: true to claim and manage it.`,
+              ],
+        }),
+      );
+    }
+
+    if (!adopt) {
+      return NextResponse.json(
+        {
+          error: `An unmanaged ${normalizedType} record already exists in Cloudflare for "${hostResolution.fqdn}". Refusing to overwrite a record SubDNS did not create unless adopt: true is explicitly passed.`,
+          code: "UNMANAGED_RECORD_EXISTS",
+          ownershipStatus: "unmanaged",
+          existingRecordId: matchingCf.id,
+        },
+        { status: 409 },
+      );
+    }
+  }
+
+  const isDuplicate = !matchingCf
+    ? await detectDuplicateRecords(
+        normalizedType,
+        hostResolution.relativeName,
+        content,
+        zoneId,
+      )
+    : false;
 
   if (isDuplicate) {
     return NextResponse.json({ error: "This DNS record already exists" }, { status: 409 });
   }
 
-  try {
-    const cfRecord = await createDnsRecord({
-      type: normalizedType,
-      name: hostResolution.relativeName,
-      content,
-      proxied,
-      ttl,
-      ...(priority !== undefined ? { priority } : {}),
-    }, zoneId);
+  if (dryRun) {
+    return NextResponse.json(
+      buildDnsDryRunDiff({
+        action: matchingCf ? "update" : "create",
+        ownershipStatus,
+        fqdn: hostResolution.fqdn,
+        type: normalizedType,
+        before: matchingCf
+          ? {
+              cloudflareId: matchingCf.id,
+              content: matchingCf.content,
+              ttl: matchingCf.ttl,
+              proxied: matchingCf.proxied,
+            }
+          : null,
+        after: {
+          content: String(content),
+          ttl,
+          proxied,
+          leaseExpiresAt: (leaseFields.lease_expires_at as string | undefined) ?? null,
+        },
+        warnings: targetSafety.signals.map((s) => s.detail),
+      }),
+    );
+  }
 
-    const { data: record } = await supabase
-      .from("dns_records")
-      .insert({
+  try {
+    let cfId = "";
+    if (matchingCf && ownershipStatus === "unmanaged" && adopt) {
+      await updateDnsRecord(
+        matchingCf.id,
+        {
+          type: normalizedType,
+          name: hostResolution.relativeName,
+          content,
+          proxied,
+          ttl,
+          ...(priority !== undefined ? { priority } : {}),
+        },
+        zoneId,
+      );
+      cfId = matchingCf.id;
+    } else {
+      const cfRecord = await createDnsRecord({
         type: normalizedType,
         name: hostResolution.relativeName,
         content,
-        ttl,
-        priority,
         proxied,
-        status: "ACTIVE",
-        cloudflare_id: cfRecord.result?.id ?? "",
-        subdomain_id: subdomainId,
+        ttl,
+        ...(priority !== undefined ? { priority } : {}),
+      }, zoneId);
+      cfId = cfRecord.result?.id ?? "";
+    }
+
+    const baseInsert = {
+      type: normalizedType,
+      name: hostResolution.relativeName,
+      content,
+      ttl,
+      priority,
+      proxied,
+      status: "ACTIVE",
+      cloudflare_id: cfId,
+      subdomain_id: subdomainId,
+    };
+
+    const nowIso = new Date().toISOString();
+    const firstInsert = await supabase
+      .from("dns_records")
+      .insert({
+        ...baseInsert,
+        managed_by_subdns: true,
+        ...(adopt ? { adopted_at: nowIso } : {}),
+        ...leaseFields,
       })
       .select("*")
       .single();
+    let record = firstInsert.data;
+
+    if (firstInsert.error) {
+      const fallback = await supabase
+        .from("dns_records")
+        .insert(baseInsert)
+        .select("*")
+        .single();
+      record = fallback.data;
+    }
 
     await logActivity({
       userId,
-      event: "DNS_CREATED",
-      metadata: { subdomainId, type: normalizedType, name: hostResolution.relativeName, fqdn: hostResolution.fqdn, content },
+      subdomainId,
+      event: adopt && ownershipStatus === "unmanaged" ? "DNS_RECORD_ADOPTED" : "DNS_CREATED",
+      metadata: {
+        subdomainId,
+        type: normalizedType,
+        name: hostResolution.relativeName,
+        fqdn: hostResolution.fqdn,
+        content,
+        adopted: Boolean(adopt && ownershipStatus === "unmanaged"),
+      },
       ip: req.headers.get("x-forwarded-for") ?? undefined,
       userAgent: req.headers.get("user-agent") ?? undefined,
     });

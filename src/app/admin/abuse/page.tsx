@@ -96,12 +96,23 @@ export default function AdminAbusePage() {
     }
   };
 
-  const handleReview = async (id: string, reviewStatus: string) => {
+  const handleReview = async (
+    id: string,
+    reviewStatus: string,
+    options?: { takedown?: boolean; banUser?: boolean },
+  ) => {
     const note = window.prompt(`Enter a note for ${reviewStatus} (optional):`);
+    if (note === null) return;
     const res = await fetch("/api/admin/abuse", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, reviewStatus, reviewNote: note || null }),
+      body: JSON.stringify({
+        id,
+        reviewStatus,
+        reviewNote: note || null,
+        takedown: options?.takedown ?? true,
+        banUser: options?.banUser ?? false,
+      }),
     });
     if (res.ok) {
       await reloadFlags(page);
@@ -202,7 +213,7 @@ export default function AdminAbusePage() {
                         </td>
                         <td className="px-3 py-3">
                           {f.reviewStatus === "pending" ? (
-                            <div className="flex gap-1.5">
+                            <div className="flex flex-wrap gap-1.5">
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -215,9 +226,19 @@ export default function AdminAbusePage() {
                                 variant="outline"
                                 size="sm"
                                 className="border-danger/40 text-danger hover:bg-danger-muted"
-                                onClick={() => handleReview(f.id, "rejected")}
+                                onClick={() => handleReview(f.id, "rejected", { takedown: true })}
                               >
-                                Reject
+                                Takedown
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="border-danger/60 text-danger hover:bg-danger-muted"
+                                onClick={() =>
+                                  handleReview(f.id, "rejected", { takedown: true, banUser: true })
+                                }
+                              >
+                                Takedown + Ban
                               </Button>
                             </div>
                           ) : (

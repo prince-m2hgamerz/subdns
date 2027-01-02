@@ -30,6 +30,8 @@ interface DnsTokenPolicy {
   allowedDomains?: string[];
   allowedHostnames?: string[];
   allowedPrefixes?: string[];
+  lockedHostnames?: string[];
+  lockSubdomainApex?: boolean;
   allowedRecordTypes?: string[];
   allowedOperations?: string[];
   allowRootZoneAccess?: boolean;
@@ -64,6 +66,8 @@ export default function ApiKeysPage() {
   const [keyAllowedDomains, setKeyAllowedDomains] = useState("");
   const [keyAllowedHostnames, setKeyAllowedHostnames] = useState("");
   const [keyAllowedPrefixes, setKeyAllowedPrefixes] = useState("");
+  const [keyLockedHostnames, setKeyLockedHostnames] = useState("");
+  const [keyLockSubdomainApex, setKeyLockSubdomainApex] = useState(false);
   const [keyAllowedRecordTypes, setKeyAllowedRecordTypes] = useState<string[]>([]);
   const [keyAllowedOperations, setKeyAllowedOperations] = useState<string[]>([]);
   const [keyAllowWildcardCerts, setKeyAllowWildcardCerts] = useState(false);
@@ -147,12 +151,15 @@ export default function ApiKeysPage() {
       const allowedDomains = splitCsv(keyAllowedDomains);
       const allowedHostnames = splitCsv(keyAllowedHostnames);
       const allowedPrefixes = splitCsv(keyAllowedPrefixes);
+      const lockedHostnames = splitCsv(keyLockedHostnames);
 
       if (
         allowedZones.length ||
         allowedDomains.length ||
         allowedHostnames.length ||
         allowedPrefixes.length ||
+        lockedHostnames.length ||
+        keyLockSubdomainApex ||
         keyAllowedRecordTypes.length ||
         keyAllowedOperations.length ||
         keyAllowWildcardCerts ||
@@ -163,6 +170,8 @@ export default function ApiKeysPage() {
           ...(allowedDomains.length ? { allowedDomains } : {}),
           ...(allowedHostnames.length ? { allowedHostnames } : {}),
           ...(allowedPrefixes.length ? { allowedPrefixes } : {}),
+          ...(lockedHostnames.length ? { lockedHostnames } : {}),
+          ...(keyLockSubdomainApex ? { lockSubdomainApex: true } : {}),
           ...(keyAllowedRecordTypes.length ? { allowedRecordTypes: keyAllowedRecordTypes } : {}),
           ...(keyAllowedOperations.length ? { allowedOperations: keyAllowedOperations } : {}),
           allowWildcardCerts: keyAllowWildcardCerts,
@@ -411,9 +420,18 @@ export default function ApiKeysPage() {
                     <Label htmlFor="key-prefixes">Allowed Hostname Prefixes</Label>
                     <Input
                       id="key-prefixes"
-                      placeholder="alpha.m2hio.in"
+                      placeholder="staging.alpha.m2hio.in"
                       value={keyAllowedPrefixes}
                       onChange={(e) => setKeyAllowedPrefixes(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="key-locked">Locked Hostnames (protect apex/production records)</Label>
+                    <Input
+                      id="key-locked"
+                      placeholder="alpha.m2hio.in, prod.alpha.m2hio.in"
+                      value={keyLockedHostnames}
+                      onChange={(e) => setKeyLockedHostnames(e.target.value)}
                     />
                   </div>
                 </div>
@@ -464,6 +482,14 @@ export default function ApiKeysPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-4 pt-1 text-xs text-muted-foreground">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={keyLockSubdomainApex}
+                      onChange={(e) => setKeyLockSubdomainApex(e.target.checked)}
+                    />
+                    Lock prefix apex records (child &amp; ACME TXT only)
+                  </label>
                   <label className="inline-flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"

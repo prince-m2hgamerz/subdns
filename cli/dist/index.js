@@ -542,6 +542,11 @@ dnsCmd
     .option("--ttl <ttl>", "TTL in seconds (1 = Auto)", "1")
     .option("-p, --priority <priority>", "Priority (MX / SRV)")
     .option("--proxied", "Proxy record through Cloudflare")
+    .option("--lease-days <days>", "Auto-expire lease window in days")
+    .option("--stale-warn-days <days>", "Days of inactivity before stale warning")
+    .option("--auto-delete-stale", "Allow automatic cleanup when lease expires")
+    .option("--adopt", "Explicitly claim & update an existing unmanaged Cloudflare record")
+    .option("--dry-run", "Preview DNS diff without modifying Cloudflare or database")
     .option("--json", "Output JSON")
     .action(async (subdomainIdOrName, opts) => {
     try {
@@ -561,12 +566,23 @@ dnsCmd
             payload.name = opts.name;
         if (opts.priority !== undefined)
             payload.priority = Number(opts.priority);
+        if (opts.leaseDays !== undefined)
+            payload.leaseDays = Number(opts.leaseDays);
+        if (opts.staleWarnDays !== undefined)
+            payload.staleWarnDays = Number(opts.staleWarnDays);
+        if (opts.autoDeleteStale)
+            payload.autoDeleteStale = true;
+        if (opts.adopt)
+            payload.adopt = true;
+        if (opts.dryRun)
+            payload.dryRun = true;
         const res = await api.post("/api/dns", payload);
-        if (opts.json) {
-            console.log(JSON.stringify(res.record, null, 2));
+        if (opts.json || res.dryRun) {
+            console.log(JSON.stringify(res, null, 2));
             return;
         }
-        console.log(chalk.green(`Added ${res.record.type} record "${res.record.name}" -> ${res.record.content} (${res.record.id})`));
+        const rec = res.record;
+        console.log(chalk.green(`Added ${rec.type} record "${rec.name}" -> ${rec.content} (${rec.id})`));
     }
     catch (err) {
         handleError(err);
@@ -581,6 +597,8 @@ dnsCmd
     .option("-p, --priority <priority>", "New priority")
     .option("--proxied", "Enable Cloudflare proxy")
     .option("--no-proxied", "Disable Cloudflare proxy")
+    .option("--lease-days <days>", "Update lease expiration window in days")
+    .option("--dry-run", "Preview DNS diff without applying changes")
     .option("--json", "Output JSON")
     .action(async (recordId, opts) => {
     try {
@@ -594,12 +612,16 @@ dnsCmd
             payload.priority = Number(opts.priority);
         if (opts.proxied !== undefined)
             payload.proxied = opts.proxied;
+        if (opts.leaseDays !== undefined)
+            payload.leaseDays = Number(opts.leaseDays);
+        if (opts.dryRun)
+            payload.dryRun = true;
         if (Object.keys(payload).length === 0) {
-            throw new CliApiError("Specify at least one field (--content, --ttl, --priority, --proxied).", 400);
+            throw new CliApiError("Specify at least one field (--content, --ttl, --priority, --proxied, --lease-days).", 400);
         }
         const res = await api.patch(`/api/dns/${encodeURIComponent(recordId)}`, payload);
-        if (opts.json) {
-            console.log(JSON.stringify(res.record, null, 2));
+        if (opts.json || res.dryRun) {
+            console.log(JSON.stringify(res, null, 2));
             return;
         }
         console.log(chalk.green(`Updated DNS record ${recordId}`));
@@ -798,6 +820,77 @@ certsCmd
             return;
         }
         console.log(chalk.green(`Renewal triggered for ${res.certificate.commonName} (${res.certificate.status})`));
+    }
+    catch (err) {
+        handleError(err);
+    }
+});
+const staleCmd = program
+    .command("stale")
+    .description("Inspect DNS ownership, heartbeat last-seen timestamps, and stale leases");
+staleCmd
+    .command("list")
+    .alias("ls")
+    .description("List DNS records with last-seen heartbeat and lease status")
+    .option("--stale-only", "Show only stale or expired records")
+    .option("--json", "Output JSON")
+    .action(async (opts) => {
+    try {
+        const res = await api.get("/api/dns/stale");
+        let items = res.records || [];
+        if (opts.staleOnly) {
+            items = items.filter((r) => r.leaseStatus === "warning" || r.leaseStatus === "expired");
+        }
+        if (opts.json) {
+            console.log(JSON.stringify({ records: items }, null, 2));
+            return;
+        }
+        printHeader("DNS Record Leases", `${items.length} tracked`);
+        if (items.length === 0) {
+            console.log(chalk.dim("  No matching records."));
+            console.log("");
+            return;
+        }
+        renderTable(["ID", "FQDN", "Type", "Status", "Last Seen"], items.map((r) => [
+            chalk.dim(r.id),
+            r.fqdn,
+            r.type,
+            r.leaseStatus === "expired"
+                ? chalk.red(r.leaseStatus)
+                : r.leaseStatus === "warning"
+                    ? chalk.yellow(r.leaseStatus)
+                    : chalk.green(r.leaseStatus),
+            r.lastSeenAt ? new Date(r.lastSeenAt).toISOString().slice(0, 19) : "-",
+        ]));
+        console.log("");
+    }
+    catch (err) {
+        handleError(err);
+    }
+});
+staleCmd
+    .command("prune")
+    .description("Delete all stale or expired leased DNS records")
+    .option("--json", "Output JSON")
+    .action(async (opts) => {
+    try {
+        const res = await api.get("/api/dns/stale");
+        const targetIds = (res.records || [])
+            .filter((r) => r.leaseStatus === "warning" || r.leaseStatus === "expired")
+            .map((r) => r.id);
+        if (targetIds.length === 0) {
+            console.log(chalk.dim("No stale or expired records to prune."));
+            return;
+        }
+        const delRes = await api.post("/api/dns/stale", {
+            action: "delete",
+            recordIds: targetIds,
+        });
+        if (opts.json) {
+            console.log(JSON.stringify(delRes, null, 2));
+            return;
+        }
+        console.log(chalk.green(`Pruned ${delRes.deleted} stale DNS record(s).`));
     }
     catch (err) {
         handleError(err);

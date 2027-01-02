@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { supabase } from "./supabase";
 
 export interface AbuseResult {
@@ -222,4 +223,196 @@ export function computeVerdict(score: number): AbuseResult["verdict"] {
   if (score >= 60) return "review_sync";
   if (score >= 30) return "review_async";
   return "allow";
+}
+
+const SHORTENER_AND_ABUSE_FORWARDERS = new Set([
+  "bit.ly",
+  "tinyurl.com",
+  "t.co",
+  "ow.ly",
+  "is.gd",
+  "rebrand.ly",
+  "cutt.ly",
+  "rb.gy",
+  "shorturl.at",
+  "tiny.cc",
+  "0x0.st",
+  "transfer.sh",
+  "iplogger.org",
+  "grabify.link",
+]);
+
+const HIGH_RISK_FORWARDER_TLDS = [".tk", ".ml", ".ga", ".cf", ".gq", ".icu", ".buzz", ".top"];
+
+/**
+ * Checks whether an IP address belongs to loopback, private RFC1918,
+ * link-local / cloud metadata (169.254.0.0/16), CGNAT (100.64.0.0/10),
+ * or non-routable space. Documentation ranges (192.0.2/24, 198.51.100/24, 203.0.113/24)
+ * remain permitted.
+ */
+export function isDisallowedPublicIp(rawIp: string): string | null {
+  const ip = rawIp.trim().toLowerCase();
+  const family = isIP(ip);
+  if (family === 4) {
+    const parts = ip.split(".").map((n) => Number(n));
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return "Malformed IPv4 target";
+    }
+    const [a, b] = parts;
+    if (a === 0) return "Unspecified network 0.0.0.0/8 is not allowed";
+    if (a === 10) return "Private RFC1918 IPv4 (10.0.0.0/8) is not allowed on public DNS";
+    if (a === 100 && b >= 64 && b <= 127) {
+      return "Shared CGNAT space (100.64.0.0/10) is not allowed on public DNS";
+    }
+    if (a === 127) return "Loopback IPv4 (127.0.0.0/8) is not allowed on public DNS";
+    if (a === 169 && b === 254) {
+      return "Link-local / cloud metadata IP (169.254.0.0/16) is blocked";
+    }
+    if (a === 172 && b >= 16 && b <= 31) {
+      return "Private RFC1918 IPv4 (172.16.0.0/12) is not allowed on public DNS";
+    }
+    if (a === 192 && b === 168) {
+      return "Private RFC1918 IPv4 (192.168.0.0/16) is not allowed on public DNS";
+    }
+    if (a >= 224) return "Multicast/reserved IPv4 space is not allowed";
+    return null;
+  }
+
+  if (family === 6) {
+    const compact = ip.replace(/^\[|\]$/g, "");
+    if (compact === "::" || compact === "::1" || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(compact)) {
+      return "Loopback/unspecified IPv6 (:: / ::1) is not allowed on public DNS";
+    }
+    if (/^(fc|fd)[0-9a-f]{2}:/i.test(compact)) {
+      return "Unique-local private IPv6 (fc00::/7) is not allowed on public DNS";
+    }
+    if (/^fe[89ab][0-9a-f]:/i.test(compact)) {
+      return "Link-local IPv6 (fe80::/10) is not allowed on public DNS";
+    }
+    if (compact.startsWith("::ffff:")) {
+      const mappedV4 = compact.slice("::ffff:".length);
+      return isDisallowedPublicIp(mappedV4);
+    }
+    return null;
+  }
+
+  return null;
+}
+
+export interface DnsTargetSafetyResult {
+  allowed: boolean;
+  score: number;
+  signals: AbuseSignal[];
+  verdict: AbuseResult["verdict"];
+  reason?: string;
+}
+
+export function inspectDnsTargetSafety(params: {
+  type: string;
+  name?: string;
+  content: string;
+  targetDomain?: string;
+  blockedIps?: string[];
+  blockedDomains?: string[];
+}): DnsTargetSafetyResult {
+  const type = String(params.type || "").trim().toUpperCase();
+  const content = String(params.content || "").trim();
+  const cleanHost = content.toLowerCase().replace(/\.+$/, "");
+  const signals: AbuseSignal[] = [];
+
+  if (type === "A" || type === "AAAA") {
+    const ipProblem = isDisallowedPublicIp(content);
+    if (ipProblem) {
+      signals.push({
+        name: "disallowed_internal_ip",
+        points: 95,
+        detail: ipProblem,
+      });
+    }
+    if (KNOWN_MALICIOUS_IPS.has(cleanHost) || params.blockedIps?.includes(cleanHost)) {
+      signals.push({
+        name: "blocklisted_target_ip",
+        points: 100,
+        detail: `Target IP "${content}" is blocklisted for abuse`,
+      });
+    }
+  }
+
+  if (type === "CNAME" || type === "MX" || type === "NS" || type === "SRV") {
+    const hostPart = cleanHost.split(/\s+/).pop() || cleanHost;
+    if (
+      SHORTENER_AND_ABUSE_FORWARDERS.has(hostPart) ||
+      Array.from(SHORTENER_AND_ABUSE_FORWARDERS).some((d) => hostPart.endsWith(`.${d}`))
+    ) {
+      signals.push({
+        name: "malware_or_shortener_forwarder",
+        points: 90,
+        detail: `${type} target "${hostPart}" is a prohibited URL-shortener or abuse forwarder domain`,
+      });
+    }
+
+    if (
+      params.blockedDomains?.some(
+        (d) => hostPart === d.toLowerCase() || hostPart.endsWith(`.${d.toLowerCase()}`),
+      )
+    ) {
+      signals.push({
+        name: "blocklisted_target_domain",
+        points: 100,
+        detail: `Target domain "${hostPart}" is on the platform abuse blocklist`,
+      });
+    }
+
+    if (isIP(hostPart)) {
+      signals.push({
+        name: "ip_literal_in_hostname_record",
+        points: 45,
+        detail: `${type} target "${hostPart}" should be a hostname rather than a raw IP literal`,
+      });
+    }
+
+    const combined = `${params.name || ""} ${hostPart}`.toLowerCase();
+    const hasHighRiskTld = HIGH_RISK_FORWARDER_TLDS.some((tld) => hostPart.endsWith(tld));
+    const hasPhishKw = PHISHING_KEYWORDS.some((kw) => combined.includes(kw));
+    if (hasHighRiskTld && hasPhishKw) {
+      signals.push({
+        name: "phishing_forwarder_combo",
+        points: 90,
+        detail: `High-risk TLD + phishing pattern detected in ${type} target "${hostPart}"`,
+      });
+    }
+  }
+
+  if (type === "TXT") {
+    const lowerTxt = content.toLowerCase();
+    if (
+      /powershell\s+-(e|enc|encodedcommand)|curl\s+.*\|\s*(sh|bash)|wget\s+.*\|\s*(sh|bash)|mshta\s+http|<script[\s>]/i.test(
+        lowerTxt,
+      )
+    ) {
+      signals.push({
+        name: "malicious_txt_payload",
+        points: 95,
+        detail: "TXT record contains executable stager / script delivery pattern",
+      });
+    }
+  }
+
+  const score = signals.reduce((s, x) => s + x.points, 0);
+  const verdict = computeVerdict(score);
+  const blocked = verdict === "block";
+
+  return {
+    allowed: !blocked,
+    score,
+    signals,
+    verdict,
+    ...(blocked
+      ? {
+          reason:
+            signals[0]?.detail ||
+            "DNS target blocked by SubDNS anti-malware and phishing protection.",
+        }
+      : {}),
+  };
 }

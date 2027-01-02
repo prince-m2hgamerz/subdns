@@ -7,6 +7,8 @@ export type WebhookEvent =
   | "dns.created"
   | "dns.updated"
   | "dns.deleted"
+  | "dns.stale_warning"
+  | "dns.lease_expired"
   | "dns.record.created"
   | "dns.record.updated"
   | "dns.record.deleted"
@@ -43,6 +45,8 @@ export const ALL_WEBHOOK_EVENTS: WebhookEvent[] = [
   "dns.record.created",
   "dns.record.updated",
   "dns.record.deleted",
+  "dns.stale_warning",
+  "dns.lease_expired",
   "ssl.issued",
   "ssl.renewed",
   "ssl.failed",
@@ -77,6 +81,8 @@ export const WEBHOOK_EVENT_LABELS: Record<WebhookEvent, string> = {
   "dns.record.created": "DNS Record Created",
   "dns.record.updated": "DNS Record Updated",
   "dns.record.deleted": "DNS Record Deleted",
+  "dns.stale_warning": "DNS Lease Stale Warning",
+  "dns.lease_expired": "DNS Lease Expired",
   "ssl.issued": "SSL Certificate Issued",
   "ssl.renewed": "SSL Certificate Renewed",
   "ssl.failed": "SSL Certificate Failed",
@@ -106,6 +112,8 @@ export const DEVELOPER_WEBHOOK_EVENTS: WebhookEvent[] = [
   "dns.record.created",
   "dns.record.updated",
   "dns.record.deleted",
+  "dns.stale_warning",
+  "dns.lease_expired",
   "ssl.issued",
   "ssl.renewed",
   "ssl.failed",
@@ -119,6 +127,8 @@ export const DEVELOPER_EVENT_LABELS: Record<string, string> = {
   "dns.record.created": "DNS Record Created",
   "dns.record.updated": "DNS Record Updated",
   "dns.record.deleted": "DNS Record Deleted",
+  "dns.stale_warning": "DNS Lease Stale Warning",
+  "dns.lease_expired": "DNS Lease Expired",
   "ssl.issued": "SSL Certificate Issued",
   "ssl.renewed": "SSL Certificate Renewed",
   "ssl.failed": "SSL Certificate Failed",

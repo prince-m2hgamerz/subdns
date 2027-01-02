@@ -13,6 +13,13 @@ import {
   authorizeTokenScope,
   type AuthContext,
 } from "@/lib/api-key-auth";
+import {
+  buildDnsDryRunDiff,
+  classifyCloudflareRecordOwnership,
+  computeLeaseUpdateFields,
+  type DnsDryRunDiffResult,
+} from "@/lib/dns-ownership";
+import { inspectDnsTargetSafety } from "@/lib/abuse-detection";
 
 function detectIp(req: NextRequest, myip?: string): string | null {
   if (myip && myip !== "AUTO") return myip.trim();
@@ -89,6 +96,225 @@ function ddnsResponse(text: string, status: number) {
   });
 }
 
+async function performSharedDdnsUpdate(params: {
+  req: NextRequest;
+  userId: string;
+  subdomain: {
+    id: string;
+    name: string;
+    domain: string;
+    full_domain: string;
+    cloudflare_id?: string | null;
+  };
+  zoneId?: string;
+  hostname: string;
+  type: string;
+  ip: string;
+  dryRun: boolean;
+  adopt: boolean;
+  leaseHours?: number | null;
+  leaseDays?: number | null;
+  staleWarnDays?: number | null;
+  autoDeleteStale?: boolean;
+}): Promise<
+  | { kind: "dry_run"; diff: DnsDryRunDiffResult }
+  | { kind: "conflict"; error: string; existingRecordId: string }
+  | { kind: "unsafe"; error: string }
+  | { kind: "ok"; changed: boolean; adopted: boolean; ownershipStatus: "owned" | "unmanaged" | "none" }
+> {
+  const { req, userId, subdomain, zoneId, hostname, type, ip, dryRun, adopt } = params;
+
+  const ipSafety = inspectDnsTargetSafety({
+    type,
+    name: subdomain.name,
+    content: ip,
+    targetDomain: subdomain.domain,
+  });
+  if (!ipSafety.allowed) {
+    return { kind: "unsafe", error: ipSafety.reason || "Disallowed IP address for public DNS" };
+  }
+
+  const [{ data: trackedRows }, existing] = await Promise.all([
+    supabase
+      .from("dns_records")
+      .select("id, cloudflare_id, managed_by_subdns")
+      .eq("subdomain_id", subdomain.id),
+    listDnsRecords({ type, name: subdomain.name }, zoneId),
+  ]);
+
+  const record = existing.result?.find(
+    (r) => r.name === hostname || r.name === subdomain.name,
+  );
+  const ownershipStatus = classifyCloudflareRecordOwnership({
+    cfRecordId: record?.id,
+    subdomainCloudflareId: subdomain.cloudflare_id,
+    trackedRows: trackedRows || [],
+  });
+
+  const leaseFields = computeLeaseUpdateFields({
+    leaseHours: params.leaseHours,
+    leaseDays: params.leaseDays,
+    staleWarnDays: params.staleWarnDays,
+    autoDeleteStale: params.autoDeleteStale,
+  });
+
+  if (record && ownershipStatus === "unmanaged") {
+    if (dryRun) {
+      return {
+        kind: "dry_run",
+        diff: buildDnsDryRunDiff({
+          action: adopt ? "adopt_and_update" : "blocked_unmanaged",
+          ownershipStatus: "unmanaged",
+          fqdn: hostname,
+          type,
+          before: {
+            cloudflareId: record.id,
+            content: record.content,
+            ttl: record.ttl,
+            proxied: record.proxied,
+          },
+          after: {
+            content: ip,
+            ttl: record.ttl,
+            proxied: record.proxied,
+            leaseExpiresAt: (leaseFields.lease_expires_at as string | undefined) ?? null,
+          },
+          warnings: adopt
+            ? [`Will adopt existing Cloudflare record (${record.id}) into SubDNS ownership tracking.`]
+            : [`Unmanaged Cloudflare record (${record.id}) exists; refusing to overwrite without adopt=true.`],
+        }),
+      };
+    }
+
+    if (!adopt) {
+      return {
+        kind: "conflict",
+        error: `Refusing to overwrite unmanaged Cloudflare ${type} record for ${hostname}. Pass adopt=true to claim it.`,
+        existingRecordId: record.id,
+      };
+    }
+  }
+
+  if (dryRun) {
+    return {
+      kind: "dry_run",
+      diff: buildDnsDryRunDiff({
+        action: !record ? "create" : record.content === ip ? "unchanged" : "update",
+        ownershipStatus,
+        fqdn: hostname,
+        type,
+        before: record
+          ? {
+              cloudflareId: record.id,
+              content: record.content,
+              ttl: record.ttl,
+              proxied: record.proxied,
+            }
+          : null,
+        after: {
+          content: ip,
+          ttl: record?.ttl ?? 1,
+          proxied: record?.proxied ?? false,
+          leaseExpiresAt: (leaseFields.lease_expires_at as string | undefined) ?? null,
+        },
+      }),
+    };
+  }
+
+  let changed = true;
+  let adoptedNow = false;
+  const nowIso = new Date().toISOString();
+
+  if (record) {
+    if (ownershipStatus === "unmanaged" && adopt) {
+      adoptedNow = true;
+      await updateDnsRecord(record.id, { type, content: ip }, zoneId);
+      const baseInsert = {
+        type,
+        name: subdomain.name,
+        content: ip,
+        ttl: record.ttl || 1,
+        proxied: Boolean(record.proxied),
+        status: "ACTIVE",
+        cloudflare_id: record.id,
+        subdomain_id: subdomain.id,
+      };
+      const { error: insErr } = await supabase.from("dns_records").insert({
+        ...baseInsert,
+        managed_by_subdns: true,
+        adopted_at: nowIso,
+        ...leaseFields,
+      });
+      if (insErr) {
+        await supabase.from("dns_records").insert(baseInsert);
+      }
+    } else if (record.content === ip) {
+      changed = false;
+      const { error: hbErr } = await supabase
+        .from("dns_records")
+        .update({ status: "ACTIVE", ...leaseFields })
+        .eq("cloudflare_id", record.id);
+      if (hbErr) {
+        await supabase
+          .from("dns_records")
+          .update({ status: "ACTIVE" })
+          .eq("cloudflare_id", record.id);
+      }
+    } else {
+      await updateDnsRecord(record.id, { type, content: ip }, zoneId);
+      const { error: updErr } = await supabase
+        .from("dns_records")
+        .update({ content: ip, status: "ACTIVE", ...leaseFields })
+        .eq("cloudflare_id", record.id);
+      if (updErr) {
+        await supabase
+          .from("dns_records")
+          .update({ content: ip, status: "ACTIVE" })
+          .eq("cloudflare_id", record.id);
+      }
+    }
+  } else {
+    const cfRecord = await createDnsRecord(
+      { type, name: subdomain.name, content: ip, ttl: 1 },
+      zoneId,
+    );
+    if (cfRecord.result?.id) {
+      const baseInsert = {
+        type,
+        name: subdomain.name,
+        content: ip,
+        ttl: 1,
+        proxied: false,
+        status: "ACTIVE",
+        cloudflare_id: cfRecord.result.id,
+        subdomain_id: subdomain.id,
+      };
+      const { error: insErr } = await supabase.from("dns_records").insert({
+        ...baseInsert,
+        managed_by_subdns: true,
+        ...leaseFields,
+      });
+      if (insErr) {
+        await supabase.from("dns_records").insert(baseInsert);
+      }
+    }
+  }
+
+  await logActivity({
+    userId,
+    subdomainId: subdomain.id,
+    event: adoptedNow ? "DNS_RECORD_ADOPTED" : "DNS_UPDATED",
+    description: adoptedNow
+      ? `DDNS adopted & updated ${hostname} -> ${ip}`
+      : `DDNS ${changed ? "update" : "heartbeat"} for ${hostname} -> ${ip}`,
+    metadata: { type, ip, hostname, changed, adopted: adoptedNow },
+    ip: req.headers.get("x-forwarded-for") ?? undefined,
+    userAgent: req.headers.get("user-agent") ?? undefined,
+  });
+
+  return { kind: "ok", changed, adopted: adoptedNow, ownershipStatus };
+}
+
 export async function GET(req: NextRequest) {
   const { authContext, userId, error, status } = await authenticate(req);
   if (!userId || !authContext) {
@@ -104,6 +330,11 @@ export async function GET(req: NextRequest) {
   const hostname = url.searchParams.get("hostname") || "";
   const myip = url.searchParams.get("myip") || undefined;
   const type = (url.searchParams.get("type") || "A").toUpperCase();
+  const dryRun = url.searchParams.get("dryRun") === "true";
+  const adopt = url.searchParams.get("adopt") === "true";
+  const leaseHoursRaw = url.searchParams.get("leaseHours");
+  const leaseHours = leaseHoursRaw ? Number(leaseHoursRaw) : null;
+  const autoDeleteStale = url.searchParams.get("autoDeleteStale") === "true";
 
   if (!hostname) {
     return ddnsResponse("notfqdn", 400);
@@ -161,67 +392,30 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const existing = await listDnsRecords(
-      { type, name: subdomain.name },
-      zoneId
-    );
-
-    const record = existing.result?.find(
-      (r) => r.name === hostname || r.name === subdomain.name
-    );
-
-    if (record) {
-      if (record.content === ip) {
-        await logActivity({
-          userId,
-          subdomainId: subdomain.id,
-          event: "DNS_UPDATED",
-          description: `DDNS no-change for ${hostname} -> ${ip}`,
-          metadata: { type, ip, hostname, changed: false },
-          ip: req.headers.get("x-forwarded-for") ?? undefined,
-          userAgent: req.headers.get("user-agent") ?? undefined,
-        });
-
-        return ddnsResponse(`nochg ${ip}`, 200);
-      }
-
-      await updateDnsRecord(record.id, { type, content: ip }, zoneId);
-
-      await supabase
-        .from("dns_records")
-        .update({ content: ip, status: "ACTIVE" })
-        .eq("cloudflare_id", record.id);
-    } else {
-      const cfRecord = await createDnsRecord(
-        { type, name: subdomain.name, content: ip, ttl: 1 },
-        zoneId
-      );
-
-      if (cfRecord.result?.id) {
-        await supabase.from("dns_records").insert({
-          type,
-          name: subdomain.name,
-          content: ip,
-          ttl: 1,
-          proxied: false,
-          status: "ACTIVE",
-          cloudflare_id: cfRecord.result.id,
-          subdomain_id: subdomain.id,
-        });
-      }
-    }
-
-    await logActivity({
+    const outcome = await performSharedDdnsUpdate({
+      req,
       userId,
-      subdomainId: subdomain.id,
-      event: "DNS_UPDATED",
-      description: `DDNS update for ${hostname} -> ${ip}`,
-      metadata: { type, ip, hostname, changed: true },
-      ip: req.headers.get("x-forwarded-for") ?? undefined,
-      userAgent: req.headers.get("user-agent") ?? undefined,
+      subdomain,
+      zoneId,
+      hostname,
+      type,
+      ip,
+      dryRun,
+      adopt,
+      leaseHours,
+      autoDeleteStale,
     });
 
-    return ddnsResponse(`good ${ip}`, 200);
+    if (outcome.kind === "dry_run") {
+      return NextResponse.json(outcome.diff, { status: 200 });
+    }
+    if (outcome.kind === "unsafe") {
+      return ddnsResponse("badparam", 403);
+    }
+    if (outcome.kind === "conflict") {
+      return ddnsResponse("conflict", 409);
+    }
+    return ddnsResponse(`${outcome.changed ? "good" : "nochg"} ${ip}`, 200);
   } catch (err) {
     console.error("DDNS update error:", err);
     return ddnsResponse("911", 500);
@@ -239,7 +433,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "abuse" }, { status: 429, headers: rl.headers });
   }
 
-  let body: { hostname?: string; myip?: string; type?: string };
+  let body: {
+    hostname?: string;
+    myip?: string;
+    type?: string;
+    dryRun?: boolean;
+    adopt?: boolean;
+    leaseHours?: number;
+    leaseDays?: number;
+    staleWarnDays?: number;
+    autoDeleteStale?: boolean;
+  };
   try {
     body = await req.json();
   } catch {
@@ -305,56 +509,46 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const existing = await listDnsRecords(
-      { type, name: subdomain.name },
-      zoneId
-    );
-    const record = existing.result?.find(
-      (r) => r.name === hostname || r.name === subdomain.name
-    );
-
-    let changed = true;
-
-    if (record) {
-      if (record.content === ip) {
-        changed = false;
-      } else {
-        await updateDnsRecord(record.id, { type, content: ip }, zoneId);
-        await supabase
-          .from("dns_records")
-          .update({ content: ip, status: "ACTIVE" })
-          .eq("cloudflare_id", record.id);
-      }
-    } else {
-      const cfRecord = await createDnsRecord(
-        { type, name: subdomain.name, content: ip, ttl: 1 },
-        zoneId
-      );
-      if (cfRecord.result?.id) {
-        await supabase.from("dns_records").insert({
-          type,
-          name: subdomain.name,
-          content: ip,
-          ttl: 1,
-          proxied: false,
-          status: "ACTIVE",
-          cloudflare_id: cfRecord.result.id,
-          subdomain_id: subdomain.id,
-        });
-      }
-    }
-
-    await logActivity({
+    const outcome = await performSharedDdnsUpdate({
+      req,
       userId,
-      subdomainId: subdomain.id,
-      event: "DNS_UPDATED",
-      description: `DDNS update for ${hostname} -> ${ip}`,
-      metadata: { type, ip, hostname, changed },
-      ip: req.headers.get("x-forwarded-for") ?? undefined,
-      userAgent: req.headers.get("user-agent") ?? undefined,
+      subdomain,
+      zoneId,
+      hostname,
+      type,
+      ip,
+      dryRun: body.dryRun === true,
+      adopt: body.adopt === true,
+      leaseHours: body.leaseHours,
+      leaseDays: body.leaseDays,
+      staleWarnDays: body.staleWarnDays,
+      autoDeleteStale: body.autoDeleteStale,
     });
 
-    return NextResponse.json({ status: changed ? "good" : "nochg", ip, hostname, type });
+    if (outcome.kind === "dry_run") {
+      return NextResponse.json(outcome.diff, { status: 200 });
+    }
+    if (outcome.kind === "unsafe") {
+      return NextResponse.json({ error: outcome.error }, { status: 403 });
+    }
+    if (outcome.kind === "conflict") {
+      return NextResponse.json(
+        {
+          error: outcome.error,
+          code: "UNMANAGED_RECORD_EXISTS",
+          existingRecordId: outcome.existingRecordId,
+        },
+        { status: 409 },
+      );
+    }
+
+    return NextResponse.json({
+      status: outcome.changed ? "good" : "nochg",
+      ip,
+      hostname,
+      type,
+      adopted: outcome.adopted,
+    });
   } catch (err) {
     console.error("DDNS update error:", err);
     return NextResponse.json({ error: "911" }, { status: 500 });

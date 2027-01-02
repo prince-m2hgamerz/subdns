@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { processSubscriptionLifecycle } from "@/lib/billing-engine";
 import { isAcmeEncryptionConfigured } from "@/lib/crypto-envelope";
 import { runCertificateRenewalSweep } from "@/lib/acme-service";
+import { runStaleRecordsSweep } from "@/lib/stale-records";
 
 function timingSafeSecretMatch(expected: string, provided: string): boolean {
   const a = Buffer.from(expected, "utf-8");
@@ -50,7 +51,18 @@ export async function GET(req: NextRequest) {
       console.error("ACME renewal sweep in daily cron failed:", err);
     }
   }
-  return NextResponse.json({ ok: true, ...summary, ...(acme ? { acme } : {}) });
+  let staleRecords: Awaited<ReturnType<typeof runStaleRecordsSweep>> | null = null;
+  try {
+    staleRecords = await runStaleRecordsSweep();
+  } catch (err) {
+    console.error("Stale DNS lease sweep in daily cron failed:", err);
+  }
+  return NextResponse.json({
+    ok: true,
+    ...summary,
+    ...(acme ? { acme } : {}),
+    ...(staleRecords ? { staleRecords } : {}),
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -66,5 +78,16 @@ export async function POST(req: NextRequest) {
       console.error("ACME renewal sweep in daily cron failed:", err);
     }
   }
-  return NextResponse.json({ ok: true, ...summary, ...(acme ? { acme } : {}) });
+  let staleRecords: Awaited<ReturnType<typeof runStaleRecordsSweep>> | null = null;
+  try {
+    staleRecords = await runStaleRecordsSweep();
+  } catch (err) {
+    console.error("Stale DNS lease sweep in daily cron failed:", err);
+  }
+  return NextResponse.json({
+    ok: true,
+    ...summary,
+    ...(acme ? { acme } : {}),
+    ...(staleRecords ? { staleRecords } : {}),
+  });
 }
