@@ -3,6 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/admin-auth-guard";
 import { deleteDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
+import { restoreSubdomainFromSuspension } from "@/lib/url-reputation";
 
 export async function PATCH(
   req: Request,
@@ -17,6 +18,17 @@ export async function PATCH(
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
 
+  const { data: currentSub } = await supabase
+    .from("subdomains")
+    .select("id, status")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (!currentSub) {
+    return NextResponse.json({ error: "Subdomain not found" }, { status: 404 });
+  }
+
+  const requestedAction = typeof body.action === "string" ? body.action.trim().toLowerCase() : "";
   const VALID_STATUSES = ["ACTIVE", "SUSPENDED", "PENDING"];
   const updateData: Record<string, unknown> = {};
   if (body.status) {
@@ -38,16 +50,49 @@ export async function PATCH(
     updateData.domain = body.domain;
   }
 
+  if (requestedAction === "restore") {
+    updateData.status = "ACTIVE";
+  }
+
   if (Object.keys(updateData).length === 0) {
     return NextResponse.json({ error: "No valid fields to update" }, { status: 400 });
   }
 
-  const { data: subdomain } = await supabase
-    .from("subdomains")
-    .update(updateData)
-    .eq("id", id)
-    .select("*, user:users(email, name)")
-    .single();
+  let restoredRecords = 0;
+  if (
+    currentSub.status === "SUSPENDED" &&
+    (updateData.status === "ACTIVE" || requestedAction === "restore")
+  ) {
+    const restoreRes = await restoreSubdomainFromSuspension(id, {
+      actorUserId: auth.userId ?? undefined,
+      reason:
+        typeof body.reason === "string" && body.reason.trim()
+          ? body.reason.trim()
+          : "Admin restored suspended subdomain",
+    });
+    if (!restoreRes.ok) {
+      return NextResponse.json(
+        { error: restoreRes.error || "Failed to restore suspended subdomain" },
+        { status: 500 },
+      );
+    }
+    restoredRecords = restoreRes.restoredRecords;
+    delete updateData.status;
+  }
+
+  const { data: subdomain } =
+    Object.keys(updateData).length > 0
+      ? await supabase
+          .from("subdomains")
+          .update(updateData)
+          .eq("id", id)
+          .select("*, user:users(email, name)")
+          .single()
+      : await supabase
+          .from("subdomains")
+          .select("*, user:users(email, name)")
+          .eq("id", id)
+          .single();
 
   if (!subdomain) {
     return NextResponse.json({ error: "Subdomain not found" }, { status: 404 });
@@ -61,6 +106,7 @@ export async function PATCH(
     cloudflareId: cloudflare_id,
     userId: user_id,
     createdAt: created_at,
+    restoredRecords,
   });
 }
 

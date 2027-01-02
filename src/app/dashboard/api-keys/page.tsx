@@ -32,6 +32,7 @@ interface DnsTokenPolicy {
   allowedPrefixes?: string[];
   lockedHostnames?: string[];
   lockSubdomainApex?: boolean;
+  acmeChallengeOnly?: boolean;
   allowedRecordTypes?: string[];
   allowedOperations?: string[];
   allowRootZoneAccess?: boolean;
@@ -68,6 +69,7 @@ export default function ApiKeysPage() {
   const [keyAllowedPrefixes, setKeyAllowedPrefixes] = useState("");
   const [keyLockedHostnames, setKeyLockedHostnames] = useState("");
   const [keyLockSubdomainApex, setKeyLockSubdomainApex] = useState(false);
+  const [keyAcmeChallengeOnly, setKeyAcmeChallengeOnly] = useState(false);
   const [keyAllowedRecordTypes, setKeyAllowedRecordTypes] = useState<string[]>([]);
   const [keyAllowedOperations, setKeyAllowedOperations] = useState<string[]>([]);
   const [keyAllowWildcardCerts, setKeyAllowWildcardCerts] = useState(false);
@@ -160,6 +162,7 @@ export default function ApiKeysPage() {
         allowedPrefixes.length ||
         lockedHostnames.length ||
         keyLockSubdomainApex ||
+        keyAcmeChallengeOnly ||
         keyAllowedRecordTypes.length ||
         keyAllowedOperations.length ||
         keyAllowWildcardCerts ||
@@ -172,6 +175,7 @@ export default function ApiKeysPage() {
           ...(allowedPrefixes.length ? { allowedPrefixes } : {}),
           ...(lockedHostnames.length ? { lockedHostnames } : {}),
           ...(keyLockSubdomainApex ? { lockSubdomainApex: true } : {}),
+          ...(keyAcmeChallengeOnly ? { acmeChallengeOnly: true } : {}),
           ...(keyAllowedRecordTypes.length ? { allowedRecordTypes: keyAllowedRecordTypes } : {}),
           ...(keyAllowedOperations.length ? { allowedOperations: keyAllowedOperations } : {}),
           allowWildcardCerts: keyAllowWildcardCerts,
@@ -205,6 +209,8 @@ export default function ApiKeysPage() {
       setKeyAllowedOperations([]);
       setKeyAllowWildcardCerts(false);
       setKeyAllowPrivateKeyDownload(false);
+      setKeyLockSubdomainApex(false);
+      setKeyAcmeChallengeOnly(false);
       setKeyExpiresAt("");
       setShowCreate(false);
       void fetchKeys();
@@ -380,13 +386,29 @@ export default function ApiKeysPage() {
                 )}
               </div>
               <div className="space-y-3 rounded-xl border border-border bg-surface-subtle/50 p-3.5">
-                <div>
-                  <p className="text-xs font-medium text-foreground">
-                    Scoped DNS Policy (Optional)
-                  </p>
-                  <p className="text-xs text-subtle-foreground">
-                    Restrict this application credential to specific domains, hostnames, record types, or CRUD actions.
-                  </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">
+                      Scoped DNS Policy (Optional)
+                    </p>
+                    <p className="text-xs text-subtle-foreground">
+                      Restrict this application credential to specific domains, hostnames, record types, or CRUD actions.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setKeyScopes(["subdomains:read", "dns:read", "dns:write"]);
+                      setKeyAllowedRecordTypes(["TXT"]);
+                      setKeyAllowedOperations(["CREATE", "READ", "DELETE"]);
+                      setKeyLockSubdomainApex(true);
+                      setKeyAcmeChallengeOnly(true);
+                    }}
+                  >
+                    Certbot DNS-01 Preset
+                  </Button>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
@@ -489,6 +511,14 @@ export default function ApiKeysPage() {
                       onChange={(e) => setKeyLockSubdomainApex(e.target.checked)}
                     />
                     Lock prefix apex records (child &amp; ACME TXT only)
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={keyAcmeChallengeOnly}
+                      onChange={(e) => setKeyAcmeChallengeOnly(e.target.checked)}
+                    />
+                    _acme-challenge TXT only (Certbot mode)
                   </label>
                   <label className="inline-flex items-center gap-2 cursor-pointer">
                     <input

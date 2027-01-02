@@ -2,8 +2,10 @@ import { supabase as defaultSupabase } from "@/lib/supabase";
 import { deleteDnsRecord as cfDeleteDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { deliverWebhooks } from "@/lib/webhooks";
+import { sendNotificationEmail } from "@/lib/email";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+export const PRE_DELETE_NOTICE_MS = 72 * 60 * 60 * 1000; // 72 hours mandatory notice before opt-in auto-delete
 
 export type RecordLeaseStatus = "fresh" | "warning" | "expired" | "permanent";
 
@@ -24,6 +26,7 @@ export interface LeaseAwareDnsRecord {
   stale_warn_days?: number | null;
   auto_delete_stale?: boolean | null;
   stale_notified_at?: string | null;
+  pre_delete_notified_at?: string | null;
   created_at?: string;
 }
 
@@ -63,16 +66,18 @@ export interface StaleSweepDeps {
   deleteDnsRecord?: typeof cfDeleteDnsRecord;
   logActivity?: typeof logActivity;
   deliverWebhooks?: typeof deliverWebhooks;
+  sendNotificationEmail?: typeof sendNotificationEmail;
   now?: () => Date;
 }
 
 export async function runStaleRecordsSweep(
   deps: StaleSweepDeps = {},
-): Promise<{ checked: number; warned: number; reaped: number }> {
+): Promise<{ checked: number; warned: number; preDeleteWarned: number; reaped: number }> {
   const sb = deps.supabase ?? defaultSupabase;
   const delDns = deps.deleteDnsRecord ?? cfDeleteDnsRecord;
   const logFn = deps.logActivity ?? logActivity;
   const webhookFn = deps.deliverWebhooks ?? deliverWebhooks;
+  const emailFn = deps.sendNotificationEmail ?? sendNotificationEmail;
   const now = deps.now?.() ?? new Date();
   const nowIso = now.toISOString();
 
@@ -84,7 +89,7 @@ export async function runStaleRecordsSweep(
     .neq("status", "SUSPENDED");
 
   if (error || !Array.isArray(rows)) {
-    return { checked: 0, warned: 0, reaped: 0 };
+    return { checked: 0, warned: 0, preDeleteWarned: 0, reaped: 0 };
   }
 
   const { data: rootDomains } = await sb.from("root_domains").select("domain, zone_id");
@@ -95,8 +100,18 @@ export async function runStaleRecordsSweep(
     ]),
   );
 
+  const ownerEmailCache = new Map<string, string | null>();
+  async function getOwnerEmail(uid: string): Promise<string | null> {
+    if (ownerEmailCache.has(uid)) return ownerEmailCache.get(uid)!;
+    const { data: u } = await sb.from("users").select("email").eq("id", uid).maybeSingle();
+    const em = u?.email ? String(u.email) : null;
+    ownerEmailCache.set(uid, em);
+    return em;
+  }
+
   let checked = 0;
   let warned = 0;
+  let preDeleteWarned = 0;
   let reaped = 0;
 
   for (const row of rows as Array<
@@ -125,7 +140,141 @@ export async function runStaleRecordsSweep(
         ? sub.full_domain
         : `${row.name}.${sub.domain}`;
 
-    if (leaseStatus === "expired" && row.auto_delete_stale) {
+    // Stage 1: Send stale heartbeat email + webhook once when record turns stale
+    if ((leaseStatus === "warning" || leaseStatus === "expired") && !row.stale_notified_at) {
+      const ownerEmail = await getOwnerEmail(sub.user_id);
+      let staleEmailSent = false;
+      if (ownerEmail) {
+        try {
+          staleEmailSent = Boolean(
+            await emailFn(
+              ownerEmail,
+              "dns_stale_warning",
+              {
+                fqdn,
+                subdomainName: sub.full_domain,
+                recordType: row.type,
+                content: row.content,
+                lastSeenAt: row.last_seen_at || "Unknown",
+                leaseExpiresAt: row.lease_expires_at || "Not set",
+              },
+              { recipientUserId: sub.user_id, mode: "notification" },
+            ),
+          );
+        } catch (err) {
+          console.warn(
+            `[stale-records] Failed sending dns_stale_warning for ${fqdn}:`,
+            err instanceof Error ? err.message : String(err),
+          );
+          staleEmailSent = false;
+        }
+      }
+
+      if (staleEmailSent) {
+        await sb
+          .from("dns_records")
+          .update({ stale_notified_at: nowIso })
+          .eq("id", row.id);
+
+        await logFn({
+          userId: sub.user_id,
+          subdomainId: sub.id,
+          type: "DNS_LEASE_WARNED",
+          description: `Stale heartbeat warning for ${fqdn} (${row.type})`,
+          metadata: {
+            recordId: row.id,
+            fqdn,
+            type: row.type,
+            lastSeenAt: row.last_seen_at,
+            leaseExpiresAt: row.lease_expires_at,
+            status: leaseStatus,
+          },
+        });
+
+        await webhookFn(sub.user_id, "dns.stale_warning", {
+          recordId: row.id,
+          subdomainId: sub.id,
+          fqdn,
+          type: row.type,
+          content: row.content,
+          lastSeenAt: row.last_seen_at,
+          leaseExpiresAt: row.lease_expires_at,
+          leaseStatus,
+        });
+
+        warned += 1;
+      }
+    }
+
+    // Opt-in gate: never auto-delete unless auto_delete_stale is explicitly true
+    if (!row.auto_delete_stale) {
+      continue;
+    }
+
+    const expMs = row.lease_expires_at ? new Date(row.lease_expires_at).getTime() : NaN;
+    const within24hOfExpiry =
+      Number.isFinite(expMs) && expMs - now.getTime() <= DAY_MS;
+
+    // Stage 2: Send pre-auto-delete warning email FIRST when expired or within 24h of expiry;
+    // only mark pre_delete_notified_at if email delivery succeeded.
+    if ((leaseStatus === "expired" || within24hOfExpiry) && !row.pre_delete_notified_at) {
+      const ownerEmail = await getOwnerEmail(sub.user_id);
+      if (!ownerEmail) {
+        console.warn(
+          `[stale-records] Cannot send pre-delete warning for ${fqdn}: owner email missing; auto-delete blocked.`,
+        );
+        continue;
+      }
+
+      let preDeleteSent = false;
+      try {
+        preDeleteSent = Boolean(
+          await emailFn(
+            ownerEmail,
+            "dns_auto_delete_warning",
+            {
+              fqdn,
+              subdomainName: sub.full_domain,
+              recordType: row.type,
+              content: row.content,
+              lastSeenAt: row.last_seen_at || "Unknown",
+              leaseExpiresAt: row.lease_expires_at || "Expired",
+            },
+            { recipientUserId: sub.user_id, mode: "notification" },
+          ),
+        );
+      } catch (err) {
+        console.warn(
+          `[stale-records] Failed sending dns_auto_delete_warning for ${fqdn}; auto-delete withheld:`,
+          err instanceof Error ? err.message : String(err),
+        );
+        preDeleteSent = false;
+      }
+
+      if (!preDeleteSent) {
+        console.warn(
+          `[stale-records] dns_auto_delete_warning delivery did not succeed for ${fqdn}; pre_delete_notified_at not set.`,
+        );
+        continue;
+      }
+
+      await sb
+        .from("dns_records")
+        .update({ pre_delete_notified_at: nowIso })
+        .eq("id", row.id);
+
+      preDeleteWarned += 1;
+      // Mandatory 72h cooling-off window after successful pre-delete email before deletion can run
+      continue;
+    }
+
+    // Stage 3: Delete ONLY when expired AND pre-delete email succeeded >= 72 hours earlier
+    const preNotifiedMs = row.pre_delete_notified_at
+      ? new Date(row.pre_delete_notified_at).getTime()
+      : NaN;
+    const noticeAgeMs = Number.isFinite(preNotifiedMs) ? now.getTime() - preNotifiedMs : -1;
+
+    if (leaseStatus === "expired" && noticeAgeMs >= PRE_DELETE_NOTICE_MS) {
       if (row.cloudflare_id) {
         try {
           await delDns(row.cloudflare_id, zoneId);
@@ -167,44 +316,8 @@ export async function runStaleRecordsSweep(
       });
 
       reaped += 1;
-      continue;
-    }
-
-    if ((leaseStatus === "warning" || leaseStatus === "expired") && !row.stale_notified_at) {
-      await sb
-        .from("dns_records")
-        .update({ stale_notified_at: nowIso })
-        .eq("id", row.id);
-
-      await logFn({
-        userId: sub.user_id,
-        subdomainId: sub.id,
-        type: "DNS_LEASE_WARNED",
-        description: `Stale heartbeat warning for ${fqdn} (${row.type})`,
-        metadata: {
-          recordId: row.id,
-          fqdn,
-          type: row.type,
-          lastSeenAt: row.last_seen_at,
-          leaseExpiresAt: row.lease_expires_at,
-          status: leaseStatus,
-        },
-      });
-
-      await webhookFn(sub.user_id, "dns.stale_warning", {
-        recordId: row.id,
-        subdomainId: sub.id,
-        fqdn,
-        type: row.type,
-        content: row.content,
-        lastSeenAt: row.last_seen_at,
-        leaseExpiresAt: row.lease_expires_at,
-        leaseStatus,
-      });
-
-      warned += 1;
     }
   }
 
-  return { checked, warned, reaped };
+  return { checked, warned, preDeleteWarned, reaped };
 }

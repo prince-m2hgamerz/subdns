@@ -49,7 +49,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     .select("*")
     .single();
 
-  if (status && existing) {
+  if (status && existing?.user_id) {
     try {
       await notify(existing.user_id, "report_status", {
         reportId: id,

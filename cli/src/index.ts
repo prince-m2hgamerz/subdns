@@ -2,6 +2,9 @@
 
 import { Command } from "commander";
 import chalk from "chalk";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { api, CliApiError } from "./api.js";
@@ -33,6 +36,8 @@ interface SubdomainItem {
   id: string;
   name: string;
   domain: string;
+  full_domain?: string;
+  fullDomain?: string;
   target: string;
   type: string;
   proxied?: boolean;
@@ -1144,6 +1149,232 @@ staleCmd
       handleError(err);
     }
   });
+
+const acmeCmd = program
+  .command("acme")
+  .description("ACME DNS-01 auth/cleanup hooks for Certbot and external ACME clients");
+
+interface CertbotHookRecord {
+  recordId: string;
+  subdomainId: string;
+  fqdn: string;
+  value: string;
+  createdAt: string;
+}
+
+function getDefaultHookStatePath(customPath?: string): string {
+  return customPath?.trim() || path.join(os.homedir(), ".subdns", "certbot-hooks.json");
+}
+
+function readHookState(filePath: string): CertbotHookRecord[] {
+  try {
+    if (!fs.existsSync(filePath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeHookState(filePath: string, entries: CertbotHookRecord[]) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(entries, null, 2), "utf8");
+}
+
+function getSubdomainFqdn(s: SubdomainItem): string {
+  return (s.full_domain || s.fullDomain || `${s.name}.${s.domain}`).toLowerCase();
+}
+
+function normalizeChallengeTarget(rawDomain: string, subdomains: SubdomainItem[]) {
+  const cleanDomain = rawDomain.trim().toLowerCase().replace(/^\*\./, "").replace(/\.+$/, "");
+  const sorted = [...subdomains].sort((a, b) => getSubdomainFqdn(b).length - getSubdomainFqdn(a).length);
+  const match = sorted.find((s) => {
+    const subFull = getSubdomainFqdn(s);
+    return cleanDomain === subFull || cleanDomain.endsWith(`.${subFull}`);
+  });
+  if (!match) {
+    throw new CliApiError(
+      `No authorized owned SubDNS subdomain matches "${cleanDomain}". Check your API key scopes and subdomain list.`,
+      404,
+    );
+  }
+  const subFull = getSubdomainFqdn(match);
+  const childPrefix = cleanDomain === subFull ? "" : cleanDomain.slice(0, -(subFull.length + 1));
+  const relativeName = childPrefix ? `_acme-challenge.${childPrefix}` : "_acme-challenge";
+  const challengeFqdn = `_acme-challenge.${cleanDomain}`;
+  return { subdomain: match, relativeName, challengeFqdn };
+}
+
+acmeCmd
+  .command("auth-hook")
+  .description("Certbot --manual-auth-hook: creates only the _acme-challenge TXT record for CERTBOT_DOMAIN")
+  .option("-d, --domain <domain>", "Target domain (defaults to CERTBOT_DOMAIN)")
+  .option("-v, --value <token>", "TXT validation token (defaults to CERTBOT_VALIDATION)")
+  .option("--state-file <path>", "State file tracking records created by this run")
+  .option("--wait <seconds>", "Seconds to wait after creating TXT record", "0")
+  .option("--json", "Output JSON")
+  .action(
+    async (opts: {
+      domain?: string;
+      value?: string;
+      stateFile?: string;
+      wait?: string;
+      json?: boolean;
+    }) => {
+      try {
+        const domain = (opts.domain || process.env.CERTBOT_DOMAIN || "").trim();
+        const value = (opts.value || process.env.CERTBOT_VALIDATION || "").trim();
+        if (!domain || !value) {
+          throw new CliApiError(
+            "Domain and validation token are required (--domain/--value or CERTBOT_DOMAIN/CERTBOT_VALIDATION).",
+            400,
+          );
+        }
+
+        const subsRes = await api.get<{ subdomains: SubdomainItem[] }>("/api/subdomains");
+        const { subdomain, relativeName, challengeFqdn } = normalizeChallengeTarget(
+          domain,
+          subsRes.subdomains || [],
+        );
+
+        const created = await api.post<{ record: DnsRecordItem }>("/api/dns", {
+          subdomainId: subdomain.id,
+          type: "TXT",
+          name: relativeName,
+          content: value,
+          ttl: 60,
+        });
+
+        const statePath = getDefaultHookStatePath(opts.stateFile);
+        const state = readHookState(statePath);
+        state.push({
+          recordId: created.record.id,
+          subdomainId: subdomain.id,
+          fqdn: challengeFqdn,
+          value,
+          createdAt: new Date().toISOString(),
+        });
+        writeHookState(statePath, state);
+
+        const waitSec = Number(opts.wait || 0);
+        if (waitSec > 0) {
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+        }
+
+        if (opts.json) {
+          console.log(
+            JSON.stringify(
+              {
+                recordId: created.record.id,
+                subdomainId: subdomain.id,
+                fqdn: challengeFqdn,
+                name: relativeName,
+                value,
+              },
+              null,
+              2,
+            ),
+          );
+          return;
+        }
+        // Print exact record ID so Certbot passes it in CERTBOT_AUTH_OUTPUT
+        console.log(created.record.id);
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
+
+acmeCmd
+  .command("cleanup-hook")
+  .description("Certbot --manual-cleanup-hook: deletes only the exact _acme-challenge TXT value created by this run")
+  .option("-d, --domain <domain>", "Target domain (defaults to CERTBOT_DOMAIN)")
+  .option("-v, --value <token>", "TXT validation token (defaults to CERTBOT_VALIDATION)")
+  .option("--record-id <id>", "Record ID created by auth-hook (defaults to CERTBOT_AUTH_OUTPUT)")
+  .option("--state-file <path>", "State file tracking records created by this run")
+  .option("--json", "Output JSON")
+  .action(
+    async (opts: {
+      domain?: string;
+      value?: string;
+      recordId?: string;
+      stateFile?: string;
+      json?: boolean;
+    }) => {
+      try {
+        const domain = (opts.domain || process.env.CERTBOT_DOMAIN || "").trim();
+        const value = (opts.value || process.env.CERTBOT_VALIDATION || "").trim();
+        const explicitId = (opts.recordId || process.env.CERTBOT_AUTH_OUTPUT || "").trim();
+        if (!domain || !value) {
+          throw new CliApiError(
+            "Domain and exact validation token are required to ensure cleanup deletes only the value created by this run.",
+            400,
+          );
+        }
+
+        const subsRes = await api.get<{ subdomains: SubdomainItem[] }>("/api/subdomains");
+        const { subdomain, relativeName, challengeFqdn } = normalizeChallengeTarget(
+          domain,
+          subsRes.subdomains || [],
+        );
+
+        const detailRes = await api.get<{ subdomain: SubdomainItem }>(
+          `/api/subdomains/${encodeURIComponent(subdomain.id)}`,
+        );
+        const liveRecords = detailRes.subdomain.dnsRecords || [];
+
+        const statePath = getDefaultHookStatePath(opts.stateFile);
+        const state = readHookState(statePath);
+        const trackedIds = new Set(
+          state
+            .filter((e) => e.fqdn === challengeFqdn && e.value === value)
+            .map((e) => e.recordId),
+        );
+        if (explicitId) trackedIds.add(explicitId);
+
+        const matchingChallengeRecords = liveRecords.filter((r) => {
+          const isTxt = String(r.type).toUpperCase() === "TXT";
+          const recName = String(r.name || "").toLowerCase();
+          const isChallengeName =
+            recName === challengeFqdn ||
+            recName === relativeName ||
+            recName === `${relativeName}.${subdomain.name.toLowerCase()}` ||
+            recName.startsWith("_acme-challenge");
+          const exactValueMatch = r.content === value;
+          const idAllowed = trackedIds.size === 0 || trackedIds.has(r.id);
+          return isTxt && isChallengeName && exactValueMatch && idAllowed;
+        });
+
+        const deletedIds: string[] = [];
+        for (const rec of matchingChallengeRecords) {
+          await api.delete(`/api/dns/${encodeURIComponent(rec.id)}`);
+          deletedIds.push(rec.id);
+        }
+
+        if (deletedIds.length > 0 && state.length > 0) {
+          const deletedSet = new Set(deletedIds);
+          writeHookState(
+            statePath,
+            state.filter((e) => !deletedSet.has(e.recordId)),
+          );
+        }
+
+        if (opts.json) {
+          console.log(
+            JSON.stringify({ fqdn: challengeFqdn, value, deletedIds }, null, 2),
+          );
+          return;
+        }
+        console.log(
+          deletedIds.length > 0
+            ? chalk.green(`Cleaned up _acme-challenge TXT record(s): ${deletedIds.join(", ")}`)
+            : chalk.dim(`No matching _acme-challenge TXT record found for that token value.`),
+        );
+      } catch (err) {
+        handleError(err);
+      }
+    },
+  );
 
 program
   .command("logs")

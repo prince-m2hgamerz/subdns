@@ -53,6 +53,7 @@ const FOOTER_COLUMNS = [
       { label: "About", href: "/about" },
       { label: "Enterprise", href: "/enterprise" },
       { label: "Security", href: "/security" },
+      { label: "Report Abuse", href: "/report-abuse" },
       { label: "Contact", href: "/contact" },
     ],
   },

@@ -16,6 +16,9 @@ interface Report {
   description: string;
   status: string;
   priority: string;
+  userId?: string | null;
+  reporterEmail?: string | null;
+  reportedDomain?: string | null;
   createdAt: string;
   user?: { name: string | null; email: string } | null;
 }
@@ -116,7 +119,12 @@ export default function AdminReportsPage() {
                     <CardTitle className="text-base">{r.subject}</CardTitle>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <span>{(r.type ?? "").replace("_", " ")}</span>
-                      <span>by {r.user?.name || r.user?.email || "unknown"}</span>
+                      <span>by {r.user?.name || r.user?.email || r.reporterEmail || "Anonymous reporter"}</span>
+                      {r.reportedDomain && (
+                        <span className="rounded-md bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                          {r.reportedDomain}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">

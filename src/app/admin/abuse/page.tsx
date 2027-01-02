@@ -99,7 +99,7 @@ export default function AdminAbusePage() {
   const handleReview = async (
     id: string,
     reviewStatus: string,
-    options?: { takedown?: boolean; banUser?: boolean },
+    options?: { takedown?: boolean; banUser?: boolean; restore?: boolean },
   ) => {
     const note = window.prompt(`Enter a note for ${reviewStatus} (optional):`);
     if (note === null) return;
@@ -112,6 +112,7 @@ export default function AdminAbusePage() {
         reviewNote: note || null,
         takedown: options?.takedown ?? true,
         banUser: options?.banUser ?? false,
+        restore: options?.restore ?? false,
       }),
     });
     if (res.ok) {
@@ -244,6 +245,18 @@ export default function AdminAbusePage() {
                                 }
                               >
                                 Takedown + Ban
+                              </Button>
+                            </div>
+                          ) : f.reviewStatus === "rejected" ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs text-muted-foreground">{f.reviewStatus}</span>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="border-success/40 text-success hover:bg-success-muted"
+                                onClick={() => handleReview(f.id, "approved", { restore: true })}
+                              >
+                                Restore
                               </Button>
                             </div>
                           ) : (

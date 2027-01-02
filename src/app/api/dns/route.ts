@@ -173,11 +173,22 @@ export async function POST(req: NextRequest) {
     })),
   ]);
 
-  const matchingCf = (cfExistingRes.result || []).find(
+  const isMultiValueAcmeTxt =
+    normalizedType === "TXT" &&
+    (hostResolution.relativeName === "_acme-challenge" ||
+      hostResolution.relativeName.startsWith("_acme-challenge."));
+
+  const matchingCfList = (cfExistingRes.result || []).filter(
     (r) =>
       r.name.toLowerCase() === hostResolution.fqdn.toLowerCase() ||
       r.name.toLowerCase() === hostResolution.relativeName.toLowerCase(),
   );
+  // For _acme-challenge TXT (e.g. apex + wildcard certs sharing _acme-challenge.<host>),
+  // only match an existing Cloudflare record when its value also matches so distinct tokens coexist.
+  const matchingCf = isMultiValueAcmeTxt
+    ? matchingCfList.find((r) => r.content === content)
+    : matchingCfList[0];
+
   const ownershipStatus = classifyCloudflareRecordOwnership({
     cfRecordId: matchingCf?.id,
     subdomainCloudflareId: subdomain.cloudflare_id,
@@ -233,14 +244,16 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const isDuplicate = !matchingCf
-    ? await detectDuplicateRecords(
-        normalizedType,
-        hostResolution.relativeName,
-        content,
-        zoneId,
-      )
-    : false;
+  const isDuplicate =
+    matchingCfList.some((r) => r.content === content) ||
+    (!matchingCf
+      ? await detectDuplicateRecords(
+          normalizedType,
+          hostResolution.relativeName,
+          content,
+          zoneId,
+        )
+      : false);
 
   if (isDuplicate) {
     return NextResponse.json({ error: "This DNS record already exists" }, { status: 409 });

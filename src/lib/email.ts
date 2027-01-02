@@ -9,6 +9,8 @@ export type EmailTemplate =
   | "dns_created"
   | "dns_updated"
   | "dns_deleted"
+  | "dns_stale_warning"
+  | "dns_auto_delete_warning"
   | "subdomain_down"
   | "account_banned"
   | "account_unbanned"
@@ -114,6 +116,8 @@ export function getSubject(template: EmailTemplate, data: EmailData): string {
     dns_created: `DNS record created: ${[recType, recName].filter(Boolean).join(" ") || subFull}`,
     dns_updated: `DNS record updated: ${[recType, recName].filter(Boolean).join(" ") || subFull}`,
     dns_deleted: `DNS record deleted: ${[recType, recName].filter(Boolean).join(" ") || subFull}`,
+    dns_stale_warning: `Stale DNS record warning: ${subFull}`,
+    dns_auto_delete_warning: `Final notice before auto-delete: ${subFull}`,
     subdomain_down: `Uptime alert: ${subFull} is down`,
     account_banned: `Your ${appName} account has been suspended`,
     account_unbanned: `Your ${appName} account has been restored`,
@@ -607,6 +611,53 @@ export function buildHtml(template: EmailTemplate, data: EmailData, accountEmail
           ctaHtml: pillButton(`${baseUrl}/dashboard/reports`, "View Reports", "primary"),
           showNotificationSettings: true,
         };
+
+      case "dns_stale_warning": {
+        const fqdnVal = strVal(data, "fqdn") || subFull;
+        return {
+          eyebrow: "Stale Record Warning",
+          eyebrowTone: "danger",
+          heading: `DNS record heartbeat stale: ${fqdnVal}`,
+          bodyHtml: `
+            <p style="margin:0;">A leased DNS record has not checked in recently. Refresh its heartbeat or remove it if the underlying host was decommissioned.</p>
+            ${detailCard([
+              { label: "Hostname", value: fqdnVal, mono: true },
+              { label: "Record Type", value: strVal(data, "recordType", "type") || "A", mono: true },
+              { label: "Target", value: strVal(data, "content", "recordContent"), mono: true },
+              { label: "Last Seen", value: strVal(data, "lastSeenAt") || "Inactive" },
+              { label: "Lease Expires", value: strVal(data, "leaseExpiresAt") || "Not set" },
+            ])}
+          `,
+          ctaHtml: pillButton(`${baseUrl}/dashboard/stale-records`, "Refresh Heartbeat or Clean Up", "primary"),
+          footnote: "Auto-delete only runs on records where you explicitly enabled opt-in lease cleanup.",
+          showNotificationSettings: true,
+        };
+      }
+
+      case "dns_auto_delete_warning": {
+        const fqdnVal = strVal(data, "fqdn") || subFull;
+        return {
+          eyebrow: "Final Notice Before Auto-Delete",
+          eyebrowTone: "danger",
+          heading: `Opt-in lease deletion pending for ${fqdnVal}`,
+          bodyHtml: `
+            <p style="margin:0;">You enabled opt-in automatic cleanup on this leased DNS record, and its lease is expiring or expired without a heartbeat. It will be removed on the next cleanup sweep unless you refresh the heartbeat now.</p>
+            ${detailCard(
+              [
+                { label: "Hostname", value: fqdnVal, mono: true },
+                { label: "Record Type", value: strVal(data, "recordType", "type") || "A", mono: true },
+                { label: "Target", value: strVal(data, "content", "recordContent"), mono: true },
+                { label: "Last Seen", value: strVal(data, "lastSeenAt") || "Inactive" },
+                { label: "Lease Expires", value: strVal(data, "leaseExpiresAt") || "Expired" },
+              ],
+              "danger",
+            )}
+          `,
+          ctaHtml: `${pillButton(`${baseUrl}/dashboard/stale-records`, "Keep Record (Ping Heartbeat)", "primary")}&nbsp;&nbsp;${pillButton(`${baseUrl}/dashboard/stale-records`, "Manage Leases", "secondary")}`,
+          footnote: "Opt-in auto-delete removes both the DNS record from Cloudflare and the tracked row from SubDNS.",
+          showNotificationSettings: true,
+        };
+      }
 
       case "api_key_created":
         return {

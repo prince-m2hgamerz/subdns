@@ -668,6 +668,7 @@ async function runTests() {
   await test("Stale record heartbeat warning + auto-reap of expired leased records + /api/dns/stale", async () => {
     // Seed a warning-stale record & an expired auto-delete record
     const now = new Date();
+    let currentTime = now;
     const fiveDaysAgo = new Date(now.getTime() - 5 * 86400_000).toISOString();
     const pastExpiry = new Date(now.getTime() - 3600_000).toISOString();
     supabase.db.dns_records.push(
@@ -707,7 +708,8 @@ async function runTests() {
       { id: "cf-reap-1", type: "A", name: "ephem.app.example.com", content: "198.51.100.121" },
     );
 
-    const sweep = await staleLib.runStaleRecordsSweep({
+    const sentEmails = [];
+    const sweepOpts = {
       supabase,
       deleteDnsRecord: async (id) => {
         const idx = cfRecords.findIndex((r) => r.id === id);
@@ -716,13 +718,26 @@ async function runTests() {
       },
       logActivity: async () => {},
       deliverWebhooks: async (uid, ev, data) => webhookEvents.push({ uid, ev, data }),
-      now: () => now,
-    });
+      sendNotificationEmail: async (to, template, data) => {
+        sentEmails.push({ to, template, data });
+        return true;
+      },
+      now: () => currentTime,
+    };
 
-    assert.equal(sweep.warned, 1);
-    assert.equal(sweep.reaped, 1);
+    const sweep1 = await staleLib.runStaleRecordsSweep(sweepOpts);
+    assert.equal(sweep1.warned, 2);
+    assert.equal(sweep1.preDeleteWarned, 1);
+    assert.equal(sweep1.reaped, 0);
+
+    // Advance clock >= 72 hours after pre-delete warning email was sent
+    currentTime = new Date(now.getTime() + 73 * 3600_000);
+    const sweep2 = await staleLib.runStaleRecordsSweep(sweepOpts);
+    assert.equal(sweep2.reaped, 1);
     assert.ok(!cfRecords.some((r) => r.id === "cf-reap-1"), "Expired autoDeleteStale record deleted");
     assert.ok(cfRecords.some((r) => r.id === "cf-warn-1"), "Warning-only record preserved");
+    assert.ok(sentEmails.some((e) => e.template === "dns_stale_warning"));
+    assert.ok(sentEmails.some((e) => e.template === "dns_auto_delete_warning"));
     assert.ok(webhookEvents.some((w) => w.ev === "dns.stale_warning"));
     assert.ok(webhookEvents.some((w) => w.ev === "dns.lease_expired"));
 

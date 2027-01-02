@@ -16,6 +16,7 @@ export interface DnsTokenPolicy {
   allowedPrefixes?: string[];
   lockedHostnames?: string[];
   lockSubdomainApex?: boolean;
+  acmeChallengeOnly?: boolean;
   allowedRecordTypes?: string[];
   allowedOperations?: DnsOperation[];
   allowWildcardCerts?: boolean;
@@ -73,6 +74,7 @@ export function sanitizeDnsPolicy(raw: unknown): DnsTokenPolicy {
   if (allowedPrefixes) policy.allowedPrefixes = allowedPrefixes;
   if (lockedHostnames) policy.lockedHostnames = lockedHostnames;
   if (obj.lockSubdomainApex === true) policy.lockSubdomainApex = true;
+  if (obj.acmeChallengeOnly === true) policy.acmeChallengeOnly = true;
   if (allowedRecordTypes) policy.allowedRecordTypes = allowedRecordTypes;
   if (validOps && validOps.length > 0) policy.allowedOperations = validOps;
   if (obj.allowWildcardCerts === true) policy.allowWildcardCerts = true;
@@ -90,6 +92,7 @@ function policyHasConstraints(policy: DnsTokenPolicy, scopes: string[]): boolean
       policy.allowedPrefixes?.length ||
       policy.lockedHostnames?.length ||
       policy.lockSubdomainApex ||
+      policy.acmeChallengeOnly ||
       policy.allowedRecordTypes?.length ||
       policy.allowedOperations?.length,
   );
@@ -395,6 +398,29 @@ export async function authorizeTokenScope(
         })
       ) {
         return deny(`Hostname "${candidateHost}" is locked against mutations by this API key policy`);
+      }
+
+      if (
+        policy.acmeChallengeOnly &&
+        check.resource === "subdomains"
+      ) {
+        return deny(
+          "ACME DNS-01 challenge token cannot create, modify, or delete subdomains",
+        );
+      }
+
+      if (
+        policy.acmeChallengeOnly &&
+        check.resource === "dns"
+      ) {
+        const reqType = (check.recordType || "").trim().toUpperCase();
+        const isChallengeHost =
+          candidateHost.startsWith("_acme-challenge.") || candidateHost === "_acme-challenge";
+        if (!isChallengeHost || (reqType && reqType !== "TXT")) {
+          return deny(
+            `ACME DNS-01 challenge token can only manage _acme-challenge TXT records (rejected ${reqType || "record"} "${candidateHost}")`,
+          );
+        }
       }
 
       if (

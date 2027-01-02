@@ -109,6 +109,22 @@ function AdminSubdomainsContent() {
     }
   };
 
+  const restoreSubdomain = async (id: string) => {
+    setActionLoading(id);
+    try {
+      const res = await fetch(`/api/admin/subdomains/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restore", status: "ACTIVE" }),
+      });
+      if (!res.ok) throw new Error("Failed to restore");
+      const data: Subdomain = await res.json();
+      setSubdomains((prev) => prev.map((s) => (s.id === id ? data : s)));
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   const deleteSubdomain = async (id: string) => {
     setActionLoading(id);
     try {
@@ -232,6 +248,17 @@ function AdminSubdomainsContent() {
                     </td>
                     <td className="px-3 py-3">
                       <div className="flex items-center gap-1.5">
+                        {s.status === "SUSPENDED" && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="border-success/40 text-success hover:bg-success-muted"
+                            disabled={actionLoading === s.id}
+                            onClick={() => restoreSubdomain(s.id)}
+                          >
+                            Restore
+                          </Button>
+                        )}
                         <Button
                           variant="outline"
                           size="sm"

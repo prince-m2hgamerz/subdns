@@ -3,6 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { updateDnsRecord, deleteDnsRecord, createDnsRecord } from "@/lib/cloudflare";
 import { logActivity } from "@/lib/activity";
 import { authorizeTokenScope, resolveAuthContext } from "@/lib/get-user-id";
+import { hasUnresolvedAbuseFlags, inspectDnsTargetSafety } from "@/lib/abuse-detection";
 import { camelCaseKeys } from "@/lib/transform";
 import { validateNameservers } from "@/lib/validate-nameservers";
 import { notify } from "@/lib/notifications";
@@ -100,6 +101,73 @@ export async function PATCH(
     return NextResponse.json({ error: updatePerm.error }, { status: updatePerm.status });
   }
 
+  // Gap 1: Re-run malware/internal-IP/phishing target safety checks on edits before touching Cloudflare
+  const isTargetDelegated = newDnsMode === "DELEGATED" || (newDnsMode === undefined && subdomain.dns_mode === "DELEGATED");
+  const candidateTarget = target !== undefined ? target : subdomain.target;
+
+  if (!isTargetDelegated && candidateTarget && (target !== undefined || type !== undefined || newDnsMode !== undefined)) {
+    const targetSafety = inspectDnsTargetSafety({
+      type: effectiveType,
+      name: subdomain.name,
+      content: String(candidateTarget),
+      targetDomain: subdomain.domain,
+    });
+    if (!targetSafety.allowed) {
+      try {
+        await supabase.from("abuse_flags").insert({
+          subdomain_name: subdomain.name,
+          target_domain: subdomain.domain,
+          user_id: userId,
+          score: targetSafety.score,
+          signals: targetSafety.signals,
+          verdict: "block",
+          review_status: "pending",
+        });
+        await logActivity({
+          userId,
+          subdomainId: id,
+          event: "SECURITY_EVENT",
+          description: `Blocked unsafe target update on "${subdomain.name}.${subdomain.domain}": ${targetSafety.reason}`,
+          metadata: { id, type: effectiveType, target: candidateTarget, signals: targetSafety.signals },
+          ip: req.headers.get("x-forwarded-for") ?? undefined,
+          userAgent: req.headers.get("user-agent") ?? undefined,
+        });
+      } catch {}
+      return NextResponse.json(
+        { error: targetSafety.reason || "Unsafe DNS target blocked by security moderation." },
+        { status: 403 },
+      );
+    }
+  }
+
+  if (isTargetDelegated && Array.isArray(rawNameservers)) {
+    for (const ns of rawNameservers) {
+      if (typeof ns !== "string") continue;
+      const nsSafety = inspectDnsTargetSafety({
+        type: "NS",
+        name: subdomain.name,
+        content: ns,
+        targetDomain: subdomain.domain,
+      });
+      if (!nsSafety.allowed) {
+        return NextResponse.json(
+          { error: nsSafety.reason || "Unsafe nameserver target blocked by security moderation." },
+          { status: 403 },
+        );
+      }
+    }
+  }
+
+  if (!isTargetDelegated && (proxied === true || (proxied === undefined && subdomain.proxied)) && (await hasUnresolvedAbuseFlags(userId))) {
+    return NextResponse.json(
+      {
+        error:
+          "Cloudflare orange-cloud proxy cannot be used while your account has pending or rejected abuse flags.",
+      },
+      { status: 403 },
+    );
+  }
+
   try {
     const isStandard = newDnsMode !== "DELEGATED" && subdomain.dns_mode !== "DELEGATED";
     const switchingToDelegated = newDnsMode === "DELEGATED" && subdomain.dns_mode !== "DELEGATED";
@@ -116,12 +184,17 @@ export async function PATCH(
       }
       nameservers = nsResult.nameservers;
 
-      if (subdomain.cloudflare_id) {
-        await deleteDnsRecord(subdomain.cloudflare_id, zoneId);
-      }
+      const cfIds = new Set<string>();
+      if (subdomain.cloudflare_id) cfIds.add(subdomain.cloudflare_id);
       for (const record of subdomain.dns_records || []) {
-        if (record.cloudflare_id) {
-          await deleteDnsRecord(record.cloudflare_id as string, zoneId);
+        if (record.cloudflare_id) cfIds.add(record.cloudflare_id as string);
+      }
+      for (const cfId of cfIds) {
+        try {
+          await deleteDnsRecord(cfId, zoneId);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!/record does not exist|not found/i.test(msg)) throw err;
         }
       }
       await supabase.from("dns_records").delete().eq("subdomain_id", id);

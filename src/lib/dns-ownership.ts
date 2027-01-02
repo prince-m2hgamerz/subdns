@@ -46,6 +46,7 @@ export function computeLeaseUpdateFields(
   const fields: Record<string, unknown> = {
     last_seen_at: now.toISOString(),
     stale_notified_at: null,
+    pre_delete_notified_at: null,
   };
 
   if (input.clearLease) {

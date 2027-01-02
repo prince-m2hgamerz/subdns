@@ -142,6 +142,7 @@ export interface DnsTokenPolicy {
   allowedPrefixes?: string[];
   lockedHostnames?: string[];
   lockSubdomainApex?: boolean;
+  acmeChallengeOnly?: boolean;
   allowedRecordTypes?: string[];
   allowedOperations?: Array<"CREATE" | "READ" | "UPDATE" | "DELETE">;
   allowRootZoneAccess?: boolean;

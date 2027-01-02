@@ -5,6 +5,7 @@ import { requireAdmin } from "@/lib/admin-auth-guard";
 import { sanitizeSearchTerm } from "@/lib/utils";
 import { deleteDnsRecord } from "@/lib/cloudflare";
 import { notify } from "@/lib/notifications";
+import { restoreSubdomainFromSuspension } from "@/lib/url-reputation";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAdmin();
@@ -65,7 +66,10 @@ export async function PATCH(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.allowed) return auth.response;
 
-  const { id, reviewStatus, reviewNote, takedown, banUser } = await req.json();
+  const { id, reviewStatus: rawReviewStatus, reviewNote, takedown, banUser, restore, action } =
+    await req.json();
+
+  const reviewStatus = action === "restore" ? "approved" : rawReviewStatus;
 
   if (!id || !reviewStatus || !["approved", "rejected"].includes(reviewStatus)) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
@@ -80,6 +84,8 @@ export async function PATCH(req: NextRequest) {
   if (!flag) {
     return NextResponse.json({ error: "Abuse flag not found" }, { status: 404 });
   }
+
+  const wasRejected = flag.review_status === "rejected";
 
   const { error } = await supabase
     .from("abuse_flags")
@@ -97,6 +103,28 @@ export async function PATCH(req: NextRequest) {
 
   let suspendedSubdomain = false;
   let removedRecords = 0;
+  let restoredSubdomain = false;
+  let restoredRecords = 0;
+
+  if (reviewStatus === "approved" && (wasRejected || restore === true || action === "restore")) {
+    const { data: suspendedSubs } = await supabase
+      .from("subdomains")
+      .select("id")
+      .eq("name", flag.subdomain_name)
+      .eq("domain", flag.target_domain)
+      .eq("status", "SUSPENDED");
+
+    for (const sub of suspendedSubs ?? []) {
+      const restoreRes = await restoreSubdomainFromSuspension(sub.id, {
+        actorUserId: auth.userId ?? undefined,
+        reason: reviewNote || `Admin approved & restored abuse flag ${id}`,
+      });
+      if (restoreRes.ok) {
+        restoredSubdomain = true;
+        restoredRecords += restoreRes.restoredRecords;
+      }
+    }
+  }
 
   if (reviewStatus === "rejected" && takedown !== false) {
     const { data: subs } = await supabase
@@ -131,11 +159,11 @@ export async function PATCH(req: NextRequest) {
 
         await supabase
           .from("dns_records")
-          .update({ status: "SUSPENDED" })
+          .update({ status: "SUSPENDED", cloudflare_id: "" })
           .eq("subdomain_id", sub.id);
         await supabase
           .from("subdomains")
-          .update({ status: "SUSPENDED" })
+          .update({ status: "SUSPENDED", cloudflare_id: "" })
           .eq("id", sub.id);
         suspendedSubdomain = true;
       }
@@ -157,13 +185,15 @@ export async function PATCH(req: NextRequest) {
   await logActivity({
     userId: auth.userId,
     event: "SECURITY_EVENT",
-    description: `Abuse flag ${reviewStatus}: ${id}${suspendedSubdomain ? ` (suspended & removed ${removedRecords} DNS records)` : ""}`,
+    description: `Abuse flag ${reviewStatus}: ${id}${suspendedSubdomain ? ` (suspended & removed ${removedRecords} DNS records)` : restoredSubdomain ? ` (restored ${restoredRecords} DNS records)` : ""}`,
     metadata: {
       abuseFlagId: id,
       reviewStatus,
       reviewNote,
       suspendedSubdomain,
       removedRecords,
+      restoredSubdomain,
+      restoredRecords,
       bannedUser: Boolean(banUser),
     },
   });
@@ -172,6 +202,8 @@ export async function PATCH(req: NextRequest) {
     ok: true,
     suspendedSubdomain,
     removedRecords,
+    restoredSubdomain,
+    restoredRecords,
     bannedUser: Boolean(banUser),
   });
 }

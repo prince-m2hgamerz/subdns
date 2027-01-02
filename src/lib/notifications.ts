@@ -35,6 +35,8 @@ const emailToWebhookEvent: Record<EmailEvent, WebhookEvent | null> = {
   dns_created: "dns.created",
   dns_updated: "dns.updated",
   dns_deleted: "dns.deleted",
+  dns_stale_warning: "dns.stale_warning",
+  dns_auto_delete_warning: "dns.stale_warning",
   subdomain_down: "subdomain.down",
   account_banned: "account.banned",
   account_unbanned: "account.unbanned",
@@ -106,6 +108,10 @@ function formatSmsMessage(event: EmailEvent, data: EmailData): string {
       return `[${appName}] DNS record ${data.recordType ?? data.record_type ?? ""} updated for ${subLabel}. New value: ${data.recordContent ?? data.record_content ?? ""}`;
     case "dns_deleted":
       return `[${appName}] DNS record ${data.recordType ?? data.record_type ?? ""} deleted from ${subLabel}.`;
+    case "dns_stale_warning":
+      return `[${appName}] Stale DNS heartbeat warning for ${data.fqdn || subLabel}. Refresh at ${baseUrl}/dashboard/stale-records`;
+    case "dns_auto_delete_warning":
+      return `[${appName}] Final notice: opt-in DNS lease cleanup pending for ${data.fqdn || subLabel}. Ping now: ${baseUrl}/dashboard/stale-records`;
     case "subdomain_down":
       return `[${appName}] ALERT: ${subLabel} is DOWN (HTTP ${data.statusCode ?? "0"}). Check: ${baseUrl}/dashboard/uptime`;
     case "account_banned":

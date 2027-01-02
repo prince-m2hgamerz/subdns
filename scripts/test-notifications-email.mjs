@@ -208,6 +208,8 @@ async function main() {
       ["dns_created", { subdomainName: "app.m2hio.in", recordType: "TXT", recordName: "_verify", recordContent: "ok", subdomainId: "sub-1" }],
       ["dns_updated", { subdomainName: "app.m2hio.in", recordType: "TXT", recordName: "_verify", recordContent: "updated", subdomainId: "sub-1" }],
       ["dns_deleted", { subdomainName: "app.m2hio.in", recordType: "TXT", recordName: "_verify", subdomainId: "sub-1" }],
+      ["dns_stale_warning", { fqdn: "staging.app.m2hio.in", subdomainName: "app.m2hio.in", recordType: "A", content: "198.51.100.10", lastSeenAt: "2026-12-20", leaseExpiresAt: "2027-01-03" }],
+      ["dns_auto_delete_warning", { fqdn: "staging.app.m2hio.in", subdomainName: "app.m2hio.in", recordType: "A", content: "198.51.100.10", lastSeenAt: "2026-12-20", leaseExpiresAt: "2027-01-02" }],
       ["subdomain_down", { subdomainName: "app.m2hio.in", monitorLabel: "API Health", url: "https://app.m2hio.in/health", status: "DOWN", subdomainId: "sub-1" }],
       ["api_key_created", { keyName: "CI Deployer" }],
       ["api_key_deleted", { keyName: "CI Deployer" }],
