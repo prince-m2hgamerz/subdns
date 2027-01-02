@@ -1181,6 +1181,71 @@ async function main() {
     assert.match(cliSrc, /\.option\("--wait <seconds>",[^\n]*"30"\)/, "Expected auth-hook --wait default to be \"30\"");
   });
 
+  // 10. Scanner local-policy hits on existing records must go to manual review, never auto-suspend
+  await check("10. Daily rescan routes local-policy hits on existing records to manual review (never auto-suspend)", async () => {
+    const lpCheck = await repMod.checkTargetReputation("127.0.0.1", "A", {
+      getSettings: async () => ({}),
+    });
+    assert.equal(lpCheck.malicious, false, "local-policy hit must not auto-suspend");
+    assert.equal(lpCheck.requiresManualReview, true, "local-policy hit must queue for manual review");
+    assert.equal(lpCheck.status, "review");
+
+    const localSb = createInMemorySupabase({
+      users: [{ id: "u-lp", email: "lp@example.com", role: "USER" }],
+      root_domains: [{ id: "rd-1", domain: "example.com", zone_id: "zone-1" }],
+      subdomains: [
+        {
+          id: "sub-lp",
+          user_id: "u-lp",
+          name: "loopbackbox",
+          domain: "example.com",
+          full_domain: "loopbackbox.example.com",
+          type: "A",
+          target: "127.0.0.1",
+          status: "ACTIVE",
+          cloudflare_id: "cf-lp-1",
+        },
+      ],
+      dns_records: [
+        {
+          id: "rec-lp",
+          subdomain_id: "sub-lp",
+          type: "A",
+          name: "loopbackbox",
+          content: "127.0.0.1",
+          ttl: 1,
+          proxied: false,
+          status: "ACTIVE",
+          cloudflare_id: "cf-lp-1",
+        },
+      ],
+    });
+    const lpCfDeletes = [];
+    const scanRes = await repMod.runTargetReputationRescan({
+      supabase: localSb,
+      getSettings: async () => ({}),
+      updateSetting: async () => ({}),
+      deleteDnsRecord: async (id) => {
+        lpCfDeletes.push(id);
+        return { result: { id } };
+      },
+      sendAdminAlert: async () => {},
+      logActivity: async () => {},
+    });
+
+    assert.equal(scanRes.suspendedSubdomains, 0, "Existing record hitting local-policy must NOT auto-suspend");
+    assert.equal(scanRes.removedRecords, 0, "No CF records may be deleted for local-policy review hit");
+    assert.equal(lpCfDeletes.length, 0);
+    assert.equal(scanRes.flaggedForReview, 1);
+    assert.equal(localSb.db.subdomains[0].status, "ACTIVE");
+    assert.ok(
+      localSb.db.abuse_flags.some(
+        (f) => f.subdomain_name === "loopbackbox" && f.review_status === "pending",
+      ),
+      "Expected pending abuse_flag created for manual admin review",
+    );
+  });
+
   console.log(`\nSummary: ${passes} passed, ${failures} failed\n`);
   if (failures > 0) process.exit(1);
 }
